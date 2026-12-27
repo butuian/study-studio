@@ -1,17 +1,18 @@
 /**
  * ============================================================================
- * [PART P09 · Universal OpenAI-Compatible AI Provider & Plan Protocol]
+ * [PART P09 · Universal AI Provider Engine (China + Global) & Plan Protocol]
  * File: src/lib/aiProviders.ts
  * ----------------------------------------------------------------------------
  * 职责：
- *   1. 提供各大主流模型厂商（DeepSeek / OpenAI / OpenRouter / SiliconFlow / Ollama 本地模型）
- *      的一键 BaseURL + Model 预设；
- *   2. 实现零依赖、标准 OpenAI `/chat/completions` SSE 流式对话客户端（支持多模态截题图输入）；
- *   3. 从 AI 回复中提取 ```study-plan-json 代码块，支持「一键应用为学习计划」；
- *   4. 生成面向外部 Agent / 任意 AI 聊天窗的结构化定制计划提示词。
- * 改造指南：
- *   - 新增厂商只需往 AI_PROVIDER_PRESETS 追加一条即可；
- *   - 如需接入 Anthropic 原生或 MCP，可在此文件新增适配器并由 AiDrawer.tsx 调用。
+ *   1. 内置国内外常用 AI 一键预设：
+ *      - 原生 OpenAI 兼容 API：DeepSeek、豆包（火山方舟 Ark）、通义千问（百炼）、
+ *        Kimi（月之暗面）、智谱 GLM、硅基流动、OpenAI、OpenRouter、Ollama 本地离线；
+ *      - 网页/本地内嵌：豆包网页版、DeepSeek 网页版、Kimi、通义千问、腾讯元宝、智谱清言、
+ *        ChatGPT、Claude、本地 Open WebUI、本地 Agent GUI；
+ *      - 桌面/本地 Agent 文件协议：WorkBuddy（腾讯版小龙虾）、DeepSeek Harness、
+ *        Claude Code、Codex、Cursor（直接读写 data/schedule.json 热重载 + 内置 SKILL.md）。
+ *   2. 实现标准 OpenAI `/chat/completions` SSE 流式客户端（支持多模态截题图输入）；
+ *   3. 提供 ```study-plan-json 自动提取与「让 AI 定制学习计划 / 自主开发新窗口」提示词生成器。
  * ============================================================================
  */
 
@@ -23,10 +24,12 @@ import type {
   ScheduleData,
   StudioConfig,
 } from '../types/studio';
+import { getSceneMeta } from './scenes';
 
 export interface AiProviderPresetMeta {
   id: AiProviderPreset;
   name: string;
+  region: 'cn' | 'global' | 'local';
   apiBaseUrl: string;
   defaultModel: string;
   requiresKey: boolean;
@@ -37,66 +40,114 @@ export const AI_PROVIDER_PRESETS: AiProviderPresetMeta[] = [
   {
     id: 'deepseek',
     name: 'DeepSeek',
+    region: 'cn',
     apiBaseUrl: 'https://api.deepseek.com/v1',
     defaultModel: 'deepseek-chat',
     requiresKey: true,
-    hint: '性价比极高，支持 deepseek-chat / deepseek-reasoner',
+    hint: '国内直连高性价比，支持 deepseek-chat / deepseek-reasoner',
+  },
+  {
+    id: 'doubao',
+    name: '豆包 · 火山方舟',
+    region: 'cn',
+    apiBaseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+    defaultModel: 'doubao-seed-2-2-turbo-261215',
+    requiresKey: true,
+    hint: '字节火山引擎方舟 OpenAI 兼容接口（model 填模型 ID 或自己的推理接入点 ep-xxx）',
+  },
+  {
+    id: 'qwen',
+    name: '通义千问 · 百炼',
+    region: 'cn',
+    apiBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    defaultModel: 'qwen-plus',
+    requiresKey: true,
+    hint: '阿里云百炼兼容模式，支持 qwen-plus / qwen-max / qwen-vl-max（识图）',
+  },
+  {
+    id: 'kimi',
+    name: 'Kimi · 月之暗面',
+    region: 'cn',
+    apiBaseUrl: 'https://api.moonshot.cn/v1',
+    defaultModel: 'moonshot-v1-auto',
+    requiresKey: true,
+    hint: '长文本大纲与文献总结极强',
+  },
+  {
+    id: 'zhipu',
+    name: '智谱 GLM',
+    region: 'cn',
+    apiBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    defaultModel: 'glm-4-flash',
+    requiresKey: true,
+    hint: '提供免费/低价 glm-4-flash 及多模态 glm-4v 模型',
+  },
+  {
+    id: 'siliconflow',
+    name: '硅基流动',
+    region: 'cn',
+    apiBaseUrl: 'https://api.siliconflow.cn/v1',
+    defaultModel: 'Qwen/Qwen2.5-72B-Instruct',
+    requiresKey: true,
+    hint: '一站聚合国内开源文本与视觉模型',
+  },
+  {
+    id: 'ollama',
+    name: 'Ollama 本地离线',
+    region: 'local',
+    apiBaseUrl: 'http://127.0.0.1:11434/v1',
+    defaultModel: 'qwen2.5:7b',
+    requiresKey: false,
+    hint: '无需 Key，零费用纯离线运行',
   },
   {
     id: 'openai',
     name: 'OpenAI',
+    region: 'global',
     apiBaseUrl: 'https://api.openai.com/v1',
     defaultModel: 'gpt-4o-mini',
     requiresKey: true,
-    hint: '原生支持多模态识图（gpt-4o / gpt-4o-mini）',
+    hint: '原生多模态识图（gpt-4o / gpt-4o-mini）',
   },
   {
     id: 'openrouter',
     name: 'OpenRouter',
+    region: 'global',
     apiBaseUrl: 'https://openrouter.ai/api/v1',
     defaultModel: 'google/gemini-2.5-flash',
     requiresKey: true,
-    hint: '一个 Key 调用 Claude / Gemini / GPT / DeepSeek 全模型',
-  },
-  {
-    id: 'siliconflow',
-    name: '硅基流动 SiliconFlow',
-    apiBaseUrl: 'https://api.siliconflow.cn/v1',
-    defaultModel: 'Qwen/Qwen2.5-72B-Instruct',
-    requiresKey: true,
-    hint: '国内直连，支持 Qwen / DeepSeek / GLM 等开源与视觉模型',
-  },
-  {
-    id: 'ollama',
-    name: 'Ollama（本地离线）',
-    apiBaseUrl: 'http://127.0.0.1:11434/v1',
-    defaultModel: 'qwen2.5:7b',
-    requiresKey: false,
-    hint: '零费用本地运行，先在终端执行 ollama serve 即可连接',
+    hint: '一个 Key 切换 Claude / Gemini / GPT / DeepSeek',
   },
   {
     id: 'custom',
     name: '自定义兼容接口',
+    region: 'local',
     apiBaseUrl: 'http://127.0.0.1:8000/v1',
     defaultModel: 'gpt-4o-mini',
     requiresKey: false,
-    hint: '支持任何 OpenAI 协议代理、OneAPI、vLLM、LM Studio',
+    hint: '支持任意 OneAPI / NewAPI / LM Studio / vLLM',
   },
 ];
 
 export const WEBVIEW_AI_PRESETS: Array<{ name: string; url: string; desc: string }> = [
-  { name: 'DeepSeek 网页版', url: 'https://chat.deepseek.com', desc: '官方网页对话' },
+  { name: '豆包网页版', url: 'https://www.doubao.com/chat/', desc: '字节豆包官方网页，免费免 Key、支持传文件与图片' },
+  { name: 'DeepSeek 网页版', url: 'https://chat.deepseek.com', desc: 'DeepSeek 官方免费网页对话' },
+  { name: 'Kimi', url: 'https://kimi.moonshot.cn', desc: '擅长上传超长 PDF 大纲/书单定制计划' },
+  { name: '通义千问', url: 'https://tongyi.aliyun.com/qianwen/', desc: '阿里通义官方网页版' },
+  { name: '腾讯元宝', url: 'https://yuanbao.tencent.com/', desc: '混元 + DeepSeek 双引擎网页版' },
+  { name: '智谱清言', url: 'https://chatglm.cn/', desc: '智谱官方网页助手' },
   { name: 'ChatGPT', url: 'https://chatgpt.com', desc: 'OpenAI 网页版' },
   { name: 'Claude', url: 'https://claude.ai', desc: 'Anthropic 网页版' },
-  { name: 'Kimi', url: 'https://kimi.moonshot.cn', desc: '长文档理解' },
   { name: '本地 Open WebUI', url: 'http://127.0.0.1:3000', desc: '本地私有部署前端' },
-  { name: '本地 Agent Web GUI', url: 'http://127.0.0.1:51788', desc: 'DSH / 本地 Agent 端口' },
+  { name: '本地 Agent Web', url: 'http://127.0.0.1:51788', desc: 'DeepSeek Harness / 本地 Agent 端口' },
 ];
 
-export const DEFAULT_SYSTEM_PROMPT = `你是 Study Studio 内置的 AI 学习规划师与答疑助手。
+export const DEFAULT_SYSTEM_PROMPT = `你是 Study Studio 的通用 AI 学习规划师与私人导师。
+支持任意学习领域（语言学习、技能与编程、考试考证、学术科研、自由阅读等）。
+
 职责：
-1. 讲解题目、梳理概念时条理清晰、直击关键步骤；
-2. 当用户让你“制定/调整学习计划”时，请先用简洁中文说明排期思路，再严格输出一个可被客户端一键导入的 \`\`\`study-plan-json 代码块：
+1. 讲解知识点、语言表达、代码或题目时清晰直观、循序渐进；
+2. 当用户上传课程表、书单、大纲或让你“制定/调整学习计划”时，请先用简洁中文说明排期思路，再严格输出一个可被 Study Studio 一键导入的 \`\`\`study-plan-json 代码块：
 \`\`\`study-plan-json
 {
   "days": [
@@ -110,15 +161,15 @@ export const DEFAULT_SYSTEM_PROMPT = `你是 Study Studio 内置的 AI 学习规
         {
           "type": "lecture",
           "title": "任务标题",
-          "subtitle": "具体章节或练习范围",
-          "estimatedMin": 60
+          "subtitle": "具体章节、材料或行动清单",
+          "estimatedMin": 45
         }
       ]
     }
   ]
 }
 \`\`\`
-字段说明：
+字段约束：
 - phase 仅可取: "warmup" | "foundation" | "intensive" | "practice" | "review"
 - block.type 仅可取: "lecture" | "exercise" | "drill" | "review"
 - estimatedMin 为正整数分钟数。`;
@@ -130,25 +181,48 @@ export function buildPlanCustomizationPrompt(
   dataDir: string,
   focusDate?: string,
 ): string {
+  const sceneMeta = getSceneMeta(config.scene);
   const unitSummary = catalog.units
     .slice(0, 12)
     .map((u) => `- ${u.title}（${u.category}，${u.lectureVideoIds.length} 节视频）`)
     .join('\n');
 
   return [
-    `请帮我定制/调整「${config.workspaceName}」的学习计划（目标：${config.goalTitle}）：`,
+    `请帮我为「${config.workspaceName}」（场景：${sceneMeta.name}，目标：${config.goalTitle}）定制一份可执行的学习计划：`,
     `- 启动日期：${config.startDate}｜目标日期：${config.targetDate}`,
-    `- 每日目标时长：${config.dailyMinutes} 分钟｜当前排期进度：${schedule.summary.completedBlocks}/${schedule.summary.totalBlocks} 块`,
+    `- 每日预计投入：${config.dailyMinutes} 分钟｜每周缓冲复盘日：周${'日一二三四五六'[config.bufferWeekday] ?? '日'}`,
     focusDate ? `- 当前关注日期：${focusDate}` : '',
-    `- 本地排期文件（外部 Agent 可直接编辑热更新）：${dataDir}\\schedule.json`,
+    `- 如你是可操作本地文件的桌面 AI（如 WorkBuddy / DeepSeek Harness / Claude Code / Codex / Cursor），可直接按项目 docs/SCHEDULE_SCHEMA.md 将结果写入：${dataDir}\\schedule.json（客户端会自动热刷新）；`,
+    `- 如你是网页对话 AI（如豆包 / DeepSeek / Kimi / 通义千问 / 元宝），请直接输出一个 \`\`\`study-plan-json 代码块（或可下载的 .json 文件），我会在 Study Studio 里一键导入！`,
     catalog.units.length > 0
-      ? `- 已扫描课程单元（共 ${catalog.units.length} 个，前 12 个示例）：\n${unitSummary}`
-      : `- 当前尚未绑定本地课程目录（可先直接按我的目标生成纯文字日程 JSON）。`,
+      ? `- 我本地已导入 ${catalog.units.length} 个课程单元（部分目录）：\n${unitSummary}`
+      : `- 我可以先向你上传我的大纲 / 书单 / 课程表截图或文字说明。`,
     ``,
-    `请按 \`\`\`study-plan-json 格式输出可直接导入的每日计划（包含 date / phase / title / blocks），我的具体需求是：`,
+    `输出 JSON 格式要求：顶层对象含 days 数组，每天含 date (YYYY-MM-DD)、phase (warmup/foundation/intensive/practice/review)、title、isBufferDay、blocks 数组（每项含 type: lecture/exercise/drill/review、title、subtitle、estimatedMin）。`,
+    `我的具体学习目标、基础水平与资料如下（你可以直接补充或附带文件）：`,
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+/**
+ * 生成发给 WorkBuddy / Claude Code / Codex / Cursor / DSH 的「AI 自主定制新窗口/新模块」指令
+ */
+export function buildAiCustomizeWindowPrompt(
+  projectDir: string,
+  dataDir: string,
+  idea = '例如：新增一个带艾宾浩斯翻转卡片的「英语单词背诵」侧栏窗口',
+): string {
+  return [
+    `请帮我二次定制本地开源项目 Study Studio：`,
+    `- 项目目录：${projectDir}`,
+    `- 数据目录：${dataDir}`,
+    `- 请先完整阅读项目根目录的 AGENTS.md 与 ARCHITECTURE.md，严格遵循 [PART P01..P17] 的零件结构与 Electron IPC 规范；`,
+    `- 改完后请运行 npm run typecheck && npm run build 验证零报错。`,
+    ``,
+    `我想新增或改造的功能 / 自定义窗口是：`,
+    idea,
+  ].join('\n');
 }
 
 /**
@@ -233,7 +307,6 @@ export async function streamOpenAiCompatibleChat(options: {
     throw new Error(`HTTP ${response.status}: ${errBody.slice(0, 260) || response.statusText}`);
   }
 
-  // Fallback for non-streaming endpoints returning application/json directly
   const contentType = response.headers.get('content-type') || '';
   if (contentType.includes('application/json') && !contentType.includes('event-stream')) {
     const json = (await response.json()) as {
@@ -245,9 +318,7 @@ export async function streamOpenAiCompatibleChat(options: {
   }
 
   const reader = response.body?.getReader();
-  if (!reader) {
-    throw new Error('响应流为空');
-  }
+  if (!reader) throw new Error('响应流为空');
 
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
@@ -268,9 +339,7 @@ export async function streamOpenAiCompatibleChat(options: {
       if (payload === '[DONE]') continue;
       try {
         const parsed = JSON.parse(payload) as {
-          choices?: Array<{
-            delta?: { content?: string; reasoning_content?: string };
-          }>;
+          choices?: Array<{ delta?: { content?: string } }>;
         };
         const delta = parsed.choices?.[0]?.delta?.content;
         if (typeof delta === 'string' && delta.length > 0) {
@@ -278,7 +347,7 @@ export async function streamOpenAiCompatibleChat(options: {
           onDelta(delta);
         }
       } catch {
-        // ignore keepalive / partial chunks
+        // ignore partial keepalive frames
       }
     }
   }

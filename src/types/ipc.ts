@@ -11,6 +11,8 @@ import type {
   AiChatMessage,
   AskAiPayload,
   CatalogData,
+  CustomBoardCard,
+  CustomBoardsData,
   MistakeItem,
   ProgressData,
   ScheduleData,
@@ -23,9 +25,11 @@ import type {
 export interface StudyApi {
   bootstrap(): Promise<StudioBootstrap>;
   pickStudyFolders(): Promise<string[]>;
+  pickAndImportScheduleFile(): Promise<ScheduleData | null>;
   rescanLibrary(): Promise<{ catalog: CatalogData; schedule: ScheduleData }>;
   loadSampleSchedule(): Promise<ScheduleData>;
   importScheduleJson(rawJson: string): Promise<ScheduleData>;
+  saveCustomBoard(tabId: string, cards: CustomBoardCard[]): Promise<CustomBoardsData>;
   updateConfig(patch: StudioConfigPatch, regenerateSchedule?: boolean): Promise<{
     config: StudioConfig;
     schedule: ScheduleData;

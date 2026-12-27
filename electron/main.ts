@@ -33,6 +33,8 @@ import type {
   AiChatMessage,
   AskAiPayload,
   CatalogData,
+  CustomBoardCard,
+  CustomBoardsData,
   MistakeItem,
   ProgressData,
   ScheduleData,
@@ -59,6 +61,7 @@ import {
   loadAiMessages,
   loadCatalog,
   loadConfig,
+  loadCustomBoards,
   loadMistakes,
   loadProgress,
   loadSchedule,
@@ -68,6 +71,7 @@ import {
   saveAiMessages,
   saveCatalog,
   saveConfig,
+  saveCustomBoards,
   saveMistakeImageBuffer,
   saveMistakeImageDataUrl,
   saveMistakes,
@@ -96,6 +100,7 @@ let currentSchedule: ScheduleData | null = loadSchedule();
 let currentProgress: ProgressData = loadProgress();
 let currentMistakes: MistakeItem[] = loadMistakes();
 let currentAiMessages: AiChatMessage[] = loadAiMessages();
+let currentCustomBoards: CustomBoardsData = loadCustomBoards();
 let savedClipboardText: string | null = null;
 
 const MEDIA_MIME_MAP: Record<string, string> = {
@@ -262,12 +267,14 @@ function registerIpcHandlers(): void {
     return {
       mediaOrigin,
       dataDir: DATA_DIR,
+      projectDir: path.resolve(__dirname, '..'),
       config: currentConfig,
       catalog,
       schedule,
       progress: currentProgress,
       mistakes: currentMistakes,
       aiMessages: currentAiMessages,
+      customBoards: currentCustomBoards,
     };
   });
 
@@ -279,6 +286,40 @@ function registerIpcHandlers(): void {
     if (res.canceled || !res.filePaths.length) return [];
     return res.filePaths;
   });
+
+  ipcMain.handle('study:pickAndImportScheduleFile', async (): Promise<ScheduleData | null> => {
+    const res = await dialog.showOpenDialog(mainWindow ?? undefined!, {
+      title: '上传 AI 生成的学习计划文件（支持 .json / .txt / .md）',
+      properties: ['openFile'],
+      filters: [
+        { name: '计划文件 (JSON / Markdown / TXT)', extensions: ['json', 'md', 'txt'] },
+        { name: '所有文件', extensions: ['*'] },
+      ],
+    });
+    if (res.canceled || !res.filePaths.length) return null;
+    const raw = fs.readFileSync(res.filePaths[0], 'utf8').trim();
+    // Support both pure JSON and Markdown/TXT files containing a ```study-plan-json or ```json block
+    const fenced =
+      /```study-plan-json\s*([\s\S]*?)```/i.exec(raw)?.[1] ??
+      /```json\s*([\s\S]*?)```/i.exec(raw)?.[1] ??
+      raw;
+    const next = parseAndNormalizeAiSchedule(fenced.trim(), currentConfig, currentSchedule);
+    currentSchedule = next;
+    saveSchedule(currentSchedule, true);
+    return currentSchedule;
+  });
+
+  ipcMain.handle(
+    'study:saveCustomBoard',
+    async (_event, tabId: string, cards: CustomBoardCard[]): Promise<CustomBoardsData> => {
+      currentCustomBoards = {
+        ...currentCustomBoards,
+        [tabId]: Array.isArray(cards) ? cards : [],
+      };
+      saveCustomBoards(currentCustomBoards);
+      return currentCustomBoards;
+    },
+  );
 
   ipcMain.handle('study:rescanLibrary', async () => {
     currentCatalog =

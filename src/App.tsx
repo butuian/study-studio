@@ -24,6 +24,7 @@ import type {
 } from './types/studio';
 import { todayIso } from './lib/format';
 import { buildPlanCustomizationPrompt } from './lib/aiProviders';
+import { getSceneMeta } from './lib/scenes';
 import { VIEW_SWAP_TRANSITION } from './lib/motion';
 import { useStudioData } from './hooks/useStudioData';
 import { useGestureDrawer } from './hooks/useGestureDrawer';
@@ -38,6 +39,9 @@ import { VideoCinemaView } from './components/VideoCinemaView';
 import { StudyReaderView } from './components/StudyReaderView';
 import { RoadmapView } from './components/RoadmapView';
 import { MistakesView } from './components/MistakesView';
+import { CustomTabView } from './components/CustomTabView';
+import { AddTabModal } from './components/AddTabModal';
+import { OnboardingWizard } from './components/OnboardingWizard';
 import { SettingsModal, type SettingsSectionId } from './components/SettingsView';
 import { AiDrawer, type AiAutoInjection } from './components/AiDrawer';
 
@@ -68,6 +72,9 @@ export const App: React.FC = () => {
   const [railExpanded, setRailExpanded] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('appearance');
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [onboardingAutoChecked, setOnboardingAutoChecked] = useState(false);
+  const [addTabOpen, setAddTabOpen] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string>(() => todayIso());
 
@@ -128,6 +135,15 @@ export const App: React.FC = () => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  // Auto-open the 4-step Onboarding Wizard on first launch when onboardingCompleted is false
+  useEffect(() => {
+    if (onboardingAutoChecked || studio.loading || !studio.config) return;
+    setOnboardingAutoChecked(true);
+    if (!studio.config.onboardingCompleted) {
+      setOnboardingOpen(true);
+    }
+  }, [onboardingAutoChecked, studio.loading, studio.config]);
 
   const handleOpenFocus = useCallback((target: FocusTarget) => {
     if (target.mode === 'video') {
@@ -211,34 +227,42 @@ export const App: React.FC = () => {
   }, [studio]);
 
   const topBarConfig = useMemo(() => {
+    const sceneMeta = getSceneMeta(studio.config?.scene);
+    if (activeTab.startsWith('custom:')) {
+      const tabId = activeTab.slice('custom:'.length);
+      const found = (studio.config?.customTabs ?? []).find((t) => t.id === tabId);
+      return { title: found?.title ?? '自定义栏目' };
+    }
     switch (activeTab) {
       case 'today':
-        return { title: '今日任务' };
+        return { title: `${sceneMeta.navLabels.today}任务` };
       case 'video':
-        return { title: '放映室' };
+        return { title: sceneMeta.navLabels.video };
       case 'study':
         return {
-          title: '资料与文档',
+          title: sceneMeta.navLabels.study,
           tabs: STUDY_TABS,
           activeTabId: studySubTab,
           onSelectTabId: (id: string) => setStudySubTab(id as StudySubTab),
         };
       case 'roadmap':
         return {
-          title: '排期与地图',
+          title: `${sceneMeta.navLabels.roadmap}与地图`,
           tabs: ROADMAP_TABS,
           activeTabId: roadmapSubTab,
           onSelectTabId: (id: string) => setRoadmapSubTab(id as RoadmapSubTab),
         };
       case 'mistakes':
         return {
-          title: '错题本',
+          title: sceneMeta.navLabels.mistakes,
           tabs: MISTAKES_TABS,
           activeTabId: mistakesFilter,
           onSelectTabId: (id: string) => setMistakesFilter(id as MistakesFilterTab),
         };
+      default:
+        return { title: studio.config?.workspaceName || 'Study Studio' };
     }
-  }, [activeTab, mistakesFilter, roadmapSubTab, studySubTab]);
+  }, [activeTab, mistakesFilter, roadmapSubTab, studio.config?.customTabs, studio.config?.scene, studio.config?.workspaceName, studySubTab]);
 
   if (studio.loading || !studio.config || !studio.catalog || !studio.schedule || !studio.progress) {
     return (
@@ -292,6 +316,10 @@ export const App: React.FC = () => {
           <SidebarRail
             activeTab={activeTab}
             onSelectTab={setActiveTab}
+            scene={studio.config.scene}
+            customTabs={studio.config.customTabs ?? []}
+            onOpenAddTab={() => setAddTabOpen(true)}
+            onOpenOnboarding={() => setOnboardingOpen(true)}
             expanded={railExpanded}
             onToggleExpanded={() => setRailExpanded((v) => !v)}
             isLowEnergyToday={Boolean(todayPlan?.isLowEnergy)}
@@ -409,6 +437,9 @@ export const App: React.FC = () => {
                         }
                         onOpenFocus={handleOpenFocus}
                         onAskAiCustomizePlan={() => handleAskAiCustomizePlan()}
+                        onPickPlanFile={() => void studio.pickAndImportScheduleFile()}
+                        onOpenOnboarding={() => setOnboardingOpen(true)}
+                        onOpenAddTab={() => setAddTabOpen(true)}
                         onPickFolders={() => void studio.pickAndAddFolders()}
                         onLoadSampleSchedule={() => void studio.loadSampleSchedule()}
                         focusTimerRunning={focusTimerRunning}
@@ -439,12 +470,32 @@ export const App: React.FC = () => {
                         mediaOrigin={studio.mediaOrigin}
                         mistakes={studio.mistakes}
                         filterTab={mistakesFilter}
+                        scene={studio.config.scene}
                         onAddMistake={(item) => void studio.addMistake(item)}
                         onUpdateMistake={(id, patch) => void studio.updateMistake(id, patch)}
                         onDeleteMistake={(id) => void studio.deleteMistake(id)}
                         onAskAi={(text) => void handleAskAi(text)}
                       />
                     )}
+
+                    {activeTab.startsWith('custom:') && (() => {
+                      const tabId = activeTab.slice('custom:'.length);
+                      const customTab = (studio.config.customTabs ?? []).find((t) => t.id === tabId);
+                      if (!customTab) return null;
+                      return (
+                        <CustomTabView
+                          key={customTab.id}
+                          tab={customTab}
+                          cards={studio.customBoards[customTab.id] ?? []}
+                          onSaveCards={(cards) => void studio.saveCustomBoard(customTab.id, cards)}
+                          onAskAi={(text) => void handleAskAi(text)}
+                          onRemoveTab={() => {
+                            void studio.removeCustomTab(customTab.id);
+                            setActiveTab('today');
+                          }}
+                        />
+                      );
+                    })()}
                   </motion.div>
                 </AnimatePresence>
               </div>
@@ -462,9 +513,24 @@ export const App: React.FC = () => {
             catalog={studio.catalog}
             schedule={studio.schedule}
             dataDir={studio.dataDir}
+            projectDir={studio.projectDir}
             messages={studio.aiMessages}
             onSaveMessages={studio.setAndSaveAiMessages}
             onImportScheduleJson={studio.importScheduleJson}
+            onPickPlanFile={studio.pickAndImportScheduleFile}
+            onQuickSwitchWebview={(name, url) =>
+              void studio.updateConfig(
+                {
+                  ai: {
+                    mode: 'webview',
+                    assistantName: name,
+                    webviewUrl: url,
+                    preloadWebview: true,
+                  },
+                },
+                false,
+              )
+            }
             onOpenAiSettings={() => {
               setSettingsSection('ai');
               setSettingsOpen(true);
@@ -477,6 +543,48 @@ export const App: React.FC = () => {
           />
         </div>
 
+        {/* Interactive 4-Step Onboarding Wizard */}
+        <AnimatePresence>
+          {onboardingOpen && (
+            <OnboardingWizard
+              config={studio.config}
+              catalog={studio.catalog}
+              schedule={studio.schedule}
+              dataDir={studio.dataDir}
+              projectDir={studio.projectDir}
+              resolvedTheme={studio.resolvedTheme}
+              onClose={() => setOnboardingOpen(false)}
+              onSelectScene={studio.applyScenePreset}
+              onUpdateAi={(aiPatch) => studio.updateConfig({ ai: aiPatch }, false)}
+              onPickFolders={studio.pickAndAddFolders}
+              onPickPlanFile={studio.pickAndImportScheduleFile}
+              onImportPlanText={studio.importScheduleJson}
+              onLoadSample={studio.loadSampleSchedule}
+              onFinish={async () => {
+                await studio.updateConfig({ onboardingCompleted: true }, false);
+                setOnboardingOpen(false);
+              }}
+              onOpenAiDrawer={() => drawer.setOpen(true)}
+            />
+          )}
+        </AnimatePresence>
+
+        {/* Add Custom Sidebar Tab Modal */}
+        <AnimatePresence>
+          {addTabOpen && (
+            <AddTabModal
+              projectDir={studio.projectDir}
+              dataDir={studio.dataDir}
+              resolvedTheme={studio.resolvedTheme}
+              onClose={() => setAddTabOpen(false)}
+              onCreate={async (tab) => {
+                const created = await studio.addCustomTab(tab);
+                if (created) setActiveTab(`custom:${created.id}`);
+              }}
+            />
+          )}
+        </AnimatePresence>
+
         {/* Floating Preferences Modal */}
         <AnimatePresence>
           {settingsOpen && (
@@ -487,8 +595,12 @@ export const App: React.FC = () => {
               catalog={studio.catalog}
               schedule={studio.schedule}
               dataDir={studio.dataDir}
+              projectDir={studio.projectDir}
               onClose={() => setSettingsOpen(false)}
               onUpdateConfig={studio.updateConfig}
+              onApplyScenePreset={studio.applyScenePreset}
+              onOpenOnboarding={() => setOnboardingOpen(true)}
+              onOpenAddTab={() => setAddTabOpen(true)}
               onPickFolders={studio.pickAndAddFolders}
               onRemoveFolder={studio.removeFolder}
               onRescanLibrary={studio.rescan}

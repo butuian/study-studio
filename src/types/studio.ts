@@ -158,11 +158,50 @@ export type AiMode = 'api' | 'webview' | 'agent';
 
 export type AiProviderPreset =
   | 'deepseek'
+  | 'doubao'
+  | 'qwen'
+  | 'kimi'
+  | 'zhipu'
   | 'openai'
   | 'openrouter'
   | 'siliconflow'
   | 'ollama'
   | 'custom';
+
+/** 通用学习场景预设：不仅仅面向应试，覆盖语言/技能编程/考试考证/阅读科研/通用 */
+export type StudySceneId = 'general' | 'language' | 'skill' | 'exam' | 'research';
+
+/** 用户可手动添加的自定义侧边栏栏目 */
+export type CustomTabKind = 'board' | 'web';
+export type CustomTabIconId =
+  | 'bookmark'
+  | 'languages'
+  | 'code'
+  | 'notebook'
+  | 'globe'
+  | 'sparkles'
+  | 'checklist'
+  | 'layers';
+
+export interface CustomTabItem {
+  id: string;
+  title: string;
+  kind: CustomTabKind;
+  icon: CustomTabIconId;
+  url?: string;
+  description?: string;
+}
+
+export interface CustomBoardCard {
+  id: string;
+  title: string;
+  content: string;
+  tag: string;
+  done: boolean;
+  createdAt: string;
+}
+
+export type CustomBoardsData = Record<string, CustomBoardCard[]>;
 
 export interface AiConfig {
   mode: AiMode;
@@ -188,6 +227,9 @@ export interface AiChatMessage {
 export interface StudioConfig {
   workspaceName: string; // e.g. 'Study Studio' or '考研英语 / CS61B / CFA'
   goalTitle: string; // e.g. '目标考试' / '期末冲刺' / '技能通关'
+  scene: StudySceneId; // 学习场景预设（决定默认文案、示例日程与推荐栏目）
+  onboardingCompleted: boolean; // 是否已完成首次新手引导
+  customTabs: CustomTabItem[]; // 用户手动添加的自定义栏目
   startDate: string; // YYYY-MM-DD
   targetDate: string; // YYYY-MM-DD
   dailyMinutes: number; // default 180 (3h)
@@ -300,12 +342,14 @@ export interface MistakeItem {
 export interface StudioBootstrap {
   mediaOrigin: string;
   dataDir: string;
+  projectDir: string;
   config: StudioConfig;
   catalog: CatalogData;
   schedule: ScheduleData;
   progress: ProgressData;
   mistakes: MistakeItem[];
   aiMessages: AiChatMessage[];
+  customBoards: CustomBoardsData;
 }
 
 export interface CaptureRect {
@@ -315,7 +359,8 @@ export interface CaptureRect {
   height: number;
 }
 
-export type NavTab = 'today' | 'video' | 'study' | 'roadmap' | 'mistakes';
+export type CoreNavTab = 'today' | 'video' | 'study' | 'roadmap' | 'mistakes';
+export type NavTab = CoreNavTab | `custom:${string}`;
 
 export type StudySubTab = 'textbook' | 'workbook' | 'drill' | 'answer' | 'reference' | 'all';
 

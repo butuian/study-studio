@@ -17,12 +17,14 @@ import {
   CalendarClock,
   Check,
   CheckCircle2,
+  Compass,
   Eye,
   FolderOpen,
   FolderPlus,
   Globe,
   HardDrive,
   Laptop,
+  Layers,
   Moon,
   Palette,
   Pipette,
@@ -48,6 +50,7 @@ import type {
   ScheduleData,
   StudioConfig,
   StudioConfigPatch,
+  StudySceneId,
   SurfaceStyleId,
   ThemeMode,
   UiDensityId,
@@ -60,7 +63,12 @@ import {
   LIGHT_PALETTES,
   normalizeHexColor,
 } from '../lib/appearance';
-import { AI_PROVIDER_PRESETS, WEBVIEW_AI_PRESETS } from '../lib/aiProviders';
+import {
+  AI_PROVIDER_PRESETS,
+  WEBVIEW_AI_PRESETS,
+  buildAiCustomizeWindowPrompt,
+} from '../lib/aiProviders';
+import { SCENE_LIST } from '../lib/scenes';
 import { daysBetween, formatDateShort } from '../lib/format';
 import { POPOVER_ENTER } from '../lib/motion';
 
@@ -73,8 +81,12 @@ export interface SettingsModalProps {
   catalog: CatalogData;
   schedule: ScheduleData;
   dataDir: string;
+  projectDir: string;
   onClose: () => void;
   onUpdateConfig: (patch: StudioConfigPatch, regenerateSchedule?: boolean) => Promise<void>;
+  onApplyScenePreset: (scene: StudySceneId, includeRecommendedTabs?: boolean) => Promise<void>;
+  onOpenOnboarding: () => void;
+  onOpenAddTab: () => void;
   onPickFolders: () => Promise<void>;
   onRemoveFolder: (folder: string) => Promise<void>;
   onRescanLibrary: () => Promise<void>;
@@ -216,8 +228,12 @@ export function SettingsModal({
   catalog,
   schedule,
   dataDir,
+  projectDir,
   onClose,
   onUpdateConfig,
+  onApplyScenePreset,
+  onOpenOnboarding,
+  onOpenAddTab,
   onPickFolders,
   onRemoveFolder,
   onRescanLibrary,
@@ -879,6 +895,67 @@ export function SettingsModal({
             {/* ==================== TAB 2: 排期与目标 ==================== */}
             {activeSection === 'schedule' && (
               <div className="space-y-4 pb-3">
+                {/* Universal Learning Scene Switcher */}
+                <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[12.5px] font-semibold text-[var(--ink-primary)]">
+                        通用学习场景预设
+                      </p>
+                      <p className="text-[11.5px] text-[var(--ink-muted)]">
+                        切换后自动调整侧栏名称、任务标签与示例日程（随时可手动添加自定义栏目）
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenAddTab();
+                        }}
+                        className="pressable soft-pill-inset inline-flex h-7.5 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11px]"
+                      >
+                        <Layers className="h-3 w-3" />
+                        <span>+ 添加栏目</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenOnboarding();
+                        }}
+                        className="pressable soft-pill-inset inline-flex h-7.5 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11px]"
+                      >
+                        <Compass className="h-3 w-3" />
+                        <span>重开新手引导</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {SCENE_LIST.map((sc) => {
+                      const active = (config.scene ?? 'general') === sc.id;
+                      return (
+                        <button
+                          key={sc.id}
+                          type="button"
+                          onClick={() => void onApplyScenePreset(sc.id, false)}
+                          className="pressable h-8 cursor-pointer rounded-full px-3 text-[12px]"
+                          style={{
+                            backgroundColor: active ? 'var(--surface-solid)' : 'transparent',
+                            color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)',
+                            boxShadow: active
+                              ? '0 0 0 1.5px var(--accent-primary)'
+                              : 'inset 0 0 0 1px var(--border-subtle)',
+                            fontWeight: active ? 600 : 400,
+                          }}
+                        >
+                          {sc.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <div className="soft-pill-inset flex flex-wrap items-center justify-between gap-2 rounded-[14px] px-4 py-3 text-[12.5px] tabular-nums">
                   <span>
                     预计收官：
@@ -1136,9 +1213,9 @@ export function SettingsModal({
                 <div className="grid grid-cols-3 gap-2.5">
                   {(
                     [
-                      { id: 'api' as AiMode, label: '原生 API 对话', desc: 'OpenAI 兼容 + 一键应用计划', icon: Bot },
-                      { id: 'webview' as AiMode, label: '网页 / 本地内嵌', desc: '嵌入 DeepSeek / ChatGPT / WebUI', icon: Globe },
-                      { id: 'agent' as AiMode, label: '外部 Agent 桥接', desc: 'Claude Code / Codex / DSH 直改 JSON', icon: Terminal },
+                      { id: 'api' as AiMode, label: '原生 API 对话', desc: '豆包方舟 / DeepSeek / 通义 / Kimi / Ollama', icon: Bot },
+                      { id: 'webview' as AiMode, label: '网页 / 本地内嵌', desc: '免 Key 嵌入豆包 / DeepSeek / Kimi / 元宝', icon: Globe },
+                      { id: 'agent' as AiMode, label: 'WorkBuddy / Agent', desc: 'WorkBuddy / DSH / Claude Code 直改本地文件', icon: Terminal },
                     ] as const
                   ).map((m) => {
                     const Icon = m.icon;
@@ -1284,9 +1361,28 @@ export function SettingsModal({
                 )}
 
                 {aiMode === 'agent' && (
-                  <div className="soft-pill-inset rounded-[14px] p-4 text-xs leading-relaxed text-[var(--ink-secondary)]">
-                    外部 Agent 模式下，右侧栏会提供一键复制排期提示词与手动 JSON 导入入口；任何本地 Coding Agent 改写{' '}
-                    <code className="font-mono text-[var(--ink-primary)]">data/schedule.json</code> 后界面都会自动热刷新。
+                  <div className="soft-pill-inset space-y-2.5 rounded-[14px] p-4 text-xs leading-relaxed text-[var(--ink-secondary)]">
+                    <p>
+                      <strong className="font-semibold text-[var(--ink-primary)]">WorkBuddy（腾讯版小龙虾）& 本地 Agent 接入方式：</strong>
+                      导入项目内置技能文件{' '}
+                      <code className="font-mono text-[var(--ink-primary)]">skills/study-studio-assistant/SKILL.md</code>
+                      ，或直接让 WorkBuddy / DeepSeek Harness / Claude Code / Codex / Cursor 读写{' '}
+                      <code className="font-mono text-[var(--ink-primary)]">data/schedule.json</code> 与{' '}
+                      <code className="font-mono text-[var(--ink-primary)]">data/custom-tabs.json</code>
+                      ，界面自动热刷新。
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void window.study.setClipboardText(
+                          buildAiCustomizeWindowPrompt(projectDir || 'study-studio', dataDir),
+                        )
+                      }
+                      className="pressable soft-pill-raised inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium text-[var(--ink-primary)]"
+                    >
+                      <Terminal className="h-3.5 w-3.5" />
+                      <span>复制「让 AI 自主开发专属新窗口」指令</span>
+                    </button>
                   </div>
                 )}
 

@@ -91,78 +91,321 @@ export function createEmptySchedule(config: StudioConfig): ScheduleData {
 }
 
 /**
- * 零文件开箱体验：生成一份干净的 7 天通用多学科示例日程
+ * 零文件开箱体验：按所选学习场景生成 7 天针对性示例日程（语言/技能编程/考试/阅读科研/通用）
  */
 export function createSampleSchedule(config: StudioConfig): ScheduleData {
   const start = parseIsoDate(config.startDate);
-  const templates: Array<{
+  type DayTpl = {
     phase: StageId;
     title: string;
     isBuffer?: boolean;
     blocks: Array<{ type: TaskBlockType; title: string; subtitle: string; estimatedMin: number }>;
-  }> = [
-    {
-      phase: 'warmup',
-      title: '导学与目标拆解',
-      blocks: [
-        { type: 'lecture', title: '梳理全阶段知识框架与目录', subtitle: '导入本地课程文件夹或让右侧 AI 生成你的专属排期', estimatedMin: 45 },
-        { type: 'exercise', title: '诊断基础薄弱点并建立标签', subtitle: '把最容易卡壳的 3 个专题记入清单', estimatedMin: 40 },
-        { type: 'drill', title: '小规模热身练习', subtitle: '先完成 1 组轻量练习进入状态', estimatedMin: 35 },
-      ],
-    },
-    {
-      phase: 'foundation',
-      title: '模块一 · 核心概念精读',
-      blocks: [
-        { type: 'lecture', title: '视频主课学习 · 第 1 单元', subtitle: '打开「放映室」开启氛围光并记录关键时间戳', estimatedMin: 65 },
-        { type: 'exercise', title: '精读讲义例题与课后练习', subtitle: '打开「讲义与习题」双栏对照，遇难题一键截题问 AI', estimatedMin: 55 },
-        { type: 'drill', title: '专项巩固与错题归档', subtitle: '把错题收入「错题本」自动排入艾宾浩斯复盘', estimatedMin: 45 },
-      ],
-    },
-    {
-      phase: 'foundation',
-      title: '模块二 · 方法论与实战演练',
-      blocks: [
-        { type: 'lecture', title: '视频主课学习 · 第 2 单元', subtitle: '以 1.25x 倍速推进并随手记下核心结论', estimatedMin: 60 },
-        { type: 'exercise', title: '独立推导与变式练习', subtitle: '先不看解析独立完成，再对照核查思路', estimatedMin: 50 },
-        { type: 'drill', title: '综合小测与薄弱点复查', subtitle: '限时 40 分钟完成自测', estimatedMin: 40 },
-      ],
-    },
-    {
-      phase: 'intensive',
-      title: '专题深化 · 重难点攻坚',
-      blocks: [
-        { type: 'lecture', title: '重难点专题突破课', subtitle: '聚焦高频易错题型与模型总结', estimatedMin: 70 },
-        { type: 'exercise', title: '核心题型精练与笔记整理', subtitle: '提炼解题模板写入个人总结', estimatedMin: 55 },
-        { type: 'drill', title: '跨章节综合训练', subtitle: '强化多知识点串联能力', estimatedMin: 45 },
-      ],
-    },
-    {
-      phase: 'intensive',
-      title: '高频题型 · 速度与准确度训练',
-      blocks: [
-        { type: 'lecture', title: '思路拆解与技巧复盘', subtitle: '复看标记的难点片段', estimatedMin: 50 },
-        { type: 'exercise', title: '限时分组练习', subtitle: '记录每组耗时与失分原因', estimatedMin: 60 },
-        { type: 'drill', title: '错题二次重做', subtitle: '清空本周新增错题', estimatedMin: 45 },
-      ],
-    },
-    {
-      phase: 'practice',
-      title: '阶段实战演练',
-      blocks: [
-        { type: 'exercise', title: '完整套题 / 项目实战演练', subtitle: '严格计时模拟真实场景', estimatedMin: 90 },
-        { type: 'review', title: '逐题批改与复盘归档', subtitle: '把卡壳点发给右侧 AI 助手一起拆解', estimatedMin: 50 },
-      ],
-    },
-    {
-      phase: 'review',
-      title: '每周缓冲与自由复盘日',
-      isBuffer: true,
-      blocks: [
-        { type: 'review', title: '清空本周错题本 & 复盘学习节奏', subtitle: '回顾本周完成度，必要时让 AI 微调下周排期', estimatedMin: 60 },
-      ],
-    },
-  ];
+  };
+
+  const sceneTemplates: Record<StudioConfig['scene'], DayTpl[]> = {
+    language: [
+      {
+        phase: 'warmup',
+        title: '语言诊断与听说热身',
+        blocks: [
+          { type: 'lecture', title: '原声播客/剧集盲听 + 精听 15 分钟', subtitle: '用「视听放映室」慢速跟读，标出没听懂的连读', estimatedMin: 35 },
+          { type: 'exercise', title: '精读 1 篇外刊短文并拆解长难句', subtitle: '遇生词直接点左侧「剑桥词典」或框选问右侧 AI', estimatedMin: 40 },
+          { type: 'drill', title: '核心词句造句与口语复述', subtitle: '把 10 个地道表达收进「生词与句型」自动艾宾浩斯复习', estimatedMin: 30 },
+        ],
+      },
+      {
+        phase: 'foundation',
+        title: '影子跟读与高频表达积累',
+        blocks: [
+          { type: 'lecture', title: '脱稿跟读 20 分钟（模仿语音语调）', subtitle: '逐句暂停跟读，记录易卡壳发音', estimatedMin: 35 },
+          { type: 'exercise', title: '外刊精读 + 同义替换摘录', subtitle: '整理 5 组高级替换表达到自定义「词句速记板」', estimatedMin: 45 },
+          { type: 'drill', title: '用目标语写 120 词日记并让 AI 润色', subtitle: '发给右侧豆包/DeepSeek 让它给地道改写建议', estimatedMin: 30 },
+        ],
+      },
+      {
+        phase: 'foundation',
+        title: '主题场景口语与听力精练',
+        blocks: [
+          { type: 'lecture', title: '主题视频/纪录片片段精听', subtitle: '关注逻辑连接词与说话人态度', estimatedMin: 40 },
+          { type: 'exercise', title: '模拟场景自由对话 15 分钟', subtitle: '让右侧 AI 扮演面试官或母语者陪练', estimatedMin: 30 },
+          { type: 'drill', title: '回顾前两天生词卡片', subtitle: '清空今日待复盘词条', estimatedMin: 25 },
+        ],
+      },
+      {
+        phase: 'intensive',
+        title: '长难句结构与深度阅读',
+        blocks: [
+          { type: 'lecture', title: 'TED / 公开课无字幕挑战', subtitle: '先盲听记笔记再核对字幕', estimatedMin: 45 },
+          { type: 'exercise', title: '长篇文章结构梳理与摘要写作', subtitle: '用 3 句话总结作者核心观点', estimatedMin: 45 },
+          { type: 'drill', title: '固定搭配与易混词辨析', subtitle: '让 AI 出 5 道语境填空题自测', estimatedMin: 30 },
+        ],
+      },
+      {
+        phase: 'intensive',
+        title: '写作输出与母语级改写',
+        blocks: [
+          { type: 'exercise', title: '完成 1 篇观点短文写作', subtitle: '尽量用上本周积累的 6 个新表达', estimatedMin: 50 },
+          { type: 'review', title: 'AI 逐句精批 + 整理母语级改写对比', subtitle: '把精彩改写记入词句板', estimatedMin: 35 },
+        ],
+      },
+      {
+        phase: 'practice',
+        title: '沉浸式综合语言实战',
+        blocks: [
+          { type: 'lecture', title: '完整看一集目标语纪录片/播客', subtitle: '享受输入，只记最打动你的 5 句话', estimatedMin: 50 },
+          { type: 'drill', title: '3 分钟口语主题即兴总结', subtitle: '复述主要内容并自查流利度', estimatedMin: 30 },
+        ],
+      },
+      {
+        phase: 'review',
+        title: '周末轻松复盘与下周微调',
+        isBuffer: true,
+        blocks: [
+          { type: 'review', title: '清空本周生词与句型复盘库', subtitle: '根据体感让 AI 调整下周听说读写比重', estimatedMin: 40 },
+        ],
+      },
+    ],
+    skill: [
+      {
+        phase: 'warmup',
+        title: '环境搭建与技术栈全景图',
+        blocks: [
+          { type: 'lecture', title: '通览核心架构与工具链教程', subtitle: '在「教程放映室」1.25x 倍速建立全局心智模型', estimatedMin: 50 },
+          { type: 'exercise', title: '跑通第一个最小原型 Demo', subtitle: '把踩到的环境报错记入「踩坑笔记」', estimatedMin: 50 },
+          { type: 'drill', title: '整理常用命令速查卡片', subtitle: '写进左侧自定义「项目任务看板」', estimatedMin: 30 },
+        ],
+      },
+      {
+        phase: 'foundation',
+        title: '核心模块一 · 原理与编码实践',
+        blocks: [
+          { type: 'lecture', title: '核心原理课 · 第 1 模块', subtitle: '边看教程边记关键数据流', estimatedMin: 55 },
+          { type: 'exercise', title: '不看答案独立复现核心功能', subtitle: '遇到报错截图发给右侧 AI 一起 Debug', estimatedMin: 60 },
+          { type: 'drill', title: '提炼代码模板与边界测试', subtitle: '记录 3 条可复用最佳实践', estimatedMin: 35 },
+        ],
+      },
+      {
+        phase: 'foundation',
+        title: '核心模块二 · 状态管理与交互打磨',
+        blocks: [
+          { type: 'lecture', title: '核心原理课 · 第 2 模块', subtitle: '重点理解组件拆分与数据通信', estimatedMin: 55 },
+          { type: 'exercise', title: '完成一个可交互子功能 Demo', subtitle: '提交一次干净的 Git Commit', estimatedMin: 65 },
+        ],
+      },
+      {
+        phase: 'intensive',
+        title: '专题进阶 · 性能与工程化规范',
+        blocks: [
+          { type: 'lecture', title: '进阶专题：调试、性能与架构设计', subtitle: '对照官方文档核对关键 API', estimatedMin: 50 },
+          { type: 'drill', title: '重构前两天的代码并补文档', subtitle: '让 AI 帮忙做一次 Code Review', estimatedMin: 60 },
+        ],
+      },
+      {
+        phase: 'intensive',
+        title: '实战项目冲刺（前半程）',
+        blocks: [
+          { type: 'exercise', title: '搭建完整小型实战项目主流程', subtitle: '拆成 3 个小里程碑逐个打勾', estimatedMin: 90 },
+          { type: 'review', title: '复盘今日遇到的坑与解决路径', subtitle: '沉淀为可搜索的踩坑笔记', estimatedMin: 30 },
+        ],
+      },
+      {
+        phase: 'practice',
+        title: '实战项目打磨与发布展示',
+        blocks: [
+          { type: 'drill', title: '修完边界 Bug + 写清楚 README', subtitle: '整理截图与运行说明', estimatedMin: 80 },
+          { type: 'review', title: '推送 GitHub 并写一段技术复盘', subtitle: '用输出倒逼真正掌握', estimatedMin: 40 },
+        ],
+      },
+      {
+        phase: 'review',
+        title: '每周技术复盘与规划',
+        isBuffer: true,
+        blocks: [
+          { type: 'review', title: '回顾本周踩坑笔记与下周技术目标', subtitle: '让 AI 按你当前进度生成下周实战路线', estimatedMin: 45 },
+        ],
+      },
+    ],
+    research: [
+      {
+        phase: 'warmup',
+        title: '选题界定与文献检索框架',
+        blocks: [
+          { type: 'lecture', title: '梳理核心综述与经典基准论文', subtitle: '在「文献书库」双栏阅读，标记关键引用脉络', estimatedMin: 60 },
+          { type: 'exercise', title: '整理研究问题与关键词清单', subtitle: '把核心假设写入自定义「论文大纲与灵感」板', estimatedMin: 45 },
+        ],
+      },
+      {
+        phase: 'foundation',
+        title: '精读核心文献 #1（方法与模型）',
+        blocks: [
+          { type: 'exercise', title: '精读论文引言、模型设定与实证设计', subtitle: '关键图表与公式框选截屏问 AI 拆解推导', estimatedMin: 75 },
+          { type: 'drill', title: '用 300 字写一份结构化文献卡片', subtitle: '含研究问题、边际贡献、数据与局限', estimatedMin: 40 },
+        ],
+      },
+      {
+        phase: 'foundation',
+        title: '精读核心文献 #2（对比与批判）',
+        blocks: [
+          { type: 'exercise', title: '精读对比文献并核对变量口径', subtitle: '双栏对照两篇论文的结论差异', estimatedMin: 75 },
+          { type: 'drill', title: '补充文献对比矩阵与批评性思考', subtitle: '归档至摘录与灵感库', estimatedMin: 40 },
+        ],
+      },
+      {
+        phase: 'intensive',
+        title: '数据核验与方法复现',
+        blocks: [
+          { type: 'exercise', title: '整理数据来源与核心指标计算脚本', subtitle: '核验缺失值、稳健性与异常样本', estimatedMin: 80 },
+          { type: 'review', title: '记录分析中发现的反常现象与解释', subtitle: '与右侧 AI 讨论替代性解释', estimatedMin: 40 },
+        ],
+      },
+      {
+        phase: 'intensive',
+        title: '章节初稿撰写（文献综述 / 实证）',
+        blocks: [
+          { type: 'drill', title: '专注完成 1500 字核心章节初稿', subtitle: '开启右上角专注计时器保持心流', estimatedMin: 90 },
+          { type: 'review', title: '自查逻辑链条与引用规范', subtitle: '标记待补证据段落', estimatedMin: 35 },
+        ],
+      },
+      {
+        phase: 'practice',
+        title: '同行视角审读与精修',
+        blocks: [
+          { type: 'review', title: '让 AI 扮演审稿人挑刺并逐条回应', subtitle: '补强论证薄弱处与图表可读性', estimatedMin: 70 },
+        ],
+      },
+      {
+        phase: 'review',
+        title: '每周学术复盘与下周阅读清单',
+        isBuffer: true,
+        blocks: [
+          { type: 'review', title: '整理本周灵感摘录，排出下周精读篇目', subtitle: '保持稳定节奏，不贪多求精', estimatedMin: 50 },
+        ],
+      },
+    ],
+    exam: [
+      {
+        phase: 'warmup',
+        title: '考纲拆解与基线诊断',
+        blocks: [
+          { type: 'lecture', title: '通览考试大纲与高频分值分布', subtitle: '明确主攻模块与保底得分策略', estimatedMin: 45 },
+          { type: 'exercise', title: '限时完成一组基础诊断题', subtitle: '定位薄弱章节，交由 AI 定制个性化冲刺计划', estimatedMin: 50 },
+          { type: 'drill', title: '建立错题标签体系', subtitle: '按「概念不清 / 计算失误 / 思路卡壳」分类', estimatedMin: 30 },
+        ],
+      },
+      {
+        phase: 'foundation',
+        title: '基础模块一 · 核心精讲与配套题',
+        blocks: [
+          { type: 'lecture', title: '视频精讲 · 第 1 讲', subtitle: '在「放映室」1.25x 倍速高效推进', estimatedMin: 65 },
+          { type: 'exercise', title: '独立完成本讲配套课后习题', subtitle: '打开「讲义与习题」双栏对照，卡壳题框选问 AI', estimatedMin: 55 },
+          { type: 'drill', title: '错题整理与公式默写', subtitle: '收入错题本自动排入 3/7/14 天二刷', estimatedMin: 40 },
+        ],
+      },
+      {
+        phase: 'foundation',
+        title: '基础模块二 · 题型归纳与变式',
+        blocks: [
+          { type: 'lecture', title: '视频精讲 · 第 2 讲', subtitle: '重点记下老师强调的易错边界条件', estimatedMin: 60 },
+          { type: 'exercise', title: '完成配套习题与典型例题重做', subtitle: '不看解析先独立写出完整步骤', estimatedMin: 55 },
+          { type: 'drill', title: '专题刷题巩固', subtitle: '限时 40 分钟提升做题速度', estimatedMin: 40 },
+        ],
+      },
+      {
+        phase: 'intensive',
+        title: '强化突破 · 重难点题型攻坚',
+        blocks: [
+          { type: 'lecture', title: '重难点专题强化课', subtitle: '串联跨章节综合考点', estimatedMin: 70 },
+          { type: 'drill', title: '高频难题限时训练', subtitle: '逐题复盘失分点并总结母题模型', estimatedMin: 60 },
+        ],
+      },
+      {
+        phase: 'intensive',
+        title: '综合提速与错题清零',
+        blocks: [
+          { type: 'exercise', title: '二刷本周全部错题', subtitle: '遮住答案重写一遍，做对即点「完成复盘」', estimatedMin: 60 },
+          { type: 'drill', title: '计算/选择填空限时提速练', subtitle: '把基础题正确率拉满', estimatedMin: 45 },
+        ],
+      },
+      {
+        phase: 'practice',
+        title: '全真套卷模拟演练',
+        blocks: [
+          { type: 'exercise', title: '严格计时完成 1 套阶段模拟/真题', subtitle: '训练时间分配与临场心态', estimatedMin: 120 },
+          { type: 'review', title: '逐题批改、算分与错题归档', subtitle: '把失分题发给 AI 剖析出题陷阱', estimatedMin: 45 },
+        ],
+      },
+      {
+        phase: 'review',
+        title: '每周缓冲复盘日',
+        isBuffer: true,
+        blocks: [
+          { type: 'review', title: '清空错题本待复盘队列 & 调整下周节奏', subtitle: '状态累时可点左下角低电量保底模式', estimatedMin: 60 },
+        ],
+      },
+    ],
+    general: [
+      {
+        phase: 'warmup',
+        title: '目标拆解与学习环境准备',
+        blocks: [
+          { type: 'lecture', title: '明确本阶段核心目标与资料清单', subtitle: '可导入本地课程文件夹，或直接把大纲发给豆包/DeepSeek 生成计划', estimatedMin: 40 },
+          { type: 'exercise', title: '按习惯定制侧边栏与外观配色', subtitle: '试试左侧「+ 添加栏目」或按 Ctrl+, 调出悬浮外观工坊', estimatedMin: 25 },
+          { type: 'drill', title: '完成第一个轻量输出小任务', subtitle: '先动起来，进入学习心流', estimatedMin: 30 },
+        ],
+      },
+      {
+        phase: 'foundation',
+        title: '模块一 · 核心输入与笔记沉淀',
+        blocks: [
+          { type: 'lecture', title: '主课 / 书籍核心章节学习', subtitle: '打开「放映室」或「资料与文档」专注输入', estimatedMin: 55 },
+          { type: 'exercise', title: '用自己的话复述关键概念', subtitle: '把卡壳点发给右侧 AI 助手互动追问', estimatedMin: 45 },
+          { type: 'drill', title: '归档难点与灵感卡片', subtitle: '加入复盘库按遗忘曲线提醒回顾', estimatedMin: 30 },
+        ],
+      },
+      {
+        phase: 'foundation',
+        title: '模块二 · 迁移应用与实践',
+        blocks: [
+          { type: 'lecture', title: '延伸案例与方法论学习', subtitle: '对比不同视角，建立知识关联', estimatedMin: 50 },
+          { type: 'exercise', title: '完成 1 组动手实践 / 练习题', subtitle: '先独立思考，再核对参考或让 AI 点评', estimatedMin: 50 },
+        ],
+      },
+      {
+        phase: 'intensive',
+        title: '专题深入 · 攻克关键难点',
+        blocks: [
+          { type: 'lecture', title: '高频难点专题精读', subtitle: '聚焦最值得花时间的 20% 核心内容', estimatedMin: 60 },
+          { type: 'drill', title: '综合应用与刻意练习', subtitle: '尝试解决一个稍微超纲的实际问题', estimatedMin: 50 },
+        ],
+      },
+      {
+        phase: 'intensive',
+        title: '阶段串联与作品输出',
+        blocks: [
+          { type: 'exercise', title: '写一篇阶段总结 / 做一个小作品', subtitle: '以教代学，把零散笔记串成体系', estimatedMin: 65 },
+          { type: 'review', title: '清空本周复盘库待回顾条目', subtitle: '检验自己是否真正内化', estimatedMin: 35 },
+        ],
+      },
+      {
+        phase: 'practice',
+        title: '综合实战演练',
+        blocks: [
+          { type: 'exercise', title: '完成一次完整综合演练/模拟', subtitle: '检验本周学习成果并记录短板', estimatedMin: 75 },
+          { type: 'review', title: '复盘改进清单', subtitle: '让 AI 帮你就短板设计下周针对性任务', estimatedMin: 35 },
+        ],
+      },
+      {
+        phase: 'review',
+        title: '每周留白与弹性复盘日',
+        isBuffer: true,
+        blocks: [
+          { type: 'review', title: '轻量复盘本周节奏，好好休息充电', subtitle: '学习是长跑，保持可持续最重要', estimatedMin: 45 },
+        ],
+      },
+    ],
+  };
+
+  const templates = sceneTemplates[config.scene] ?? sceneTemplates.general;
 
   const days: DayPlan[] = templates.map((tpl, idx) => {
     const dt = addDays(start, idx);

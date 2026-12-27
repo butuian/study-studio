@@ -15,9 +15,11 @@ import type { ScheduleData, StudioConfig } from '../src/types/studio';
 const api: StudyApi = {
   bootstrap: () => ipcRenderer.invoke('study:bootstrap'),
   pickStudyFolders: () => ipcRenderer.invoke('study:pickStudyFolders'),
+  pickAndImportScheduleFile: () => ipcRenderer.invoke('study:pickAndImportScheduleFile'),
   rescanLibrary: () => ipcRenderer.invoke('study:rescanLibrary'),
   loadSampleSchedule: () => ipcRenderer.invoke('study:loadSampleSchedule'),
   importScheduleJson: (rawJson) => ipcRenderer.invoke('study:importScheduleJson', rawJson),
+  saveCustomBoard: (tabId, cards) => ipcRenderer.invoke('study:saveCustomBoard', tabId, cards),
   updateConfig: (patch, regenerateSchedule) =>
     ipcRenderer.invoke('study:updateConfig', patch, regenerateSchedule),
   toggleBlockDone: (date, blockId, done, actualMin) =>

@@ -22,15 +22,18 @@ import type {
   MistakeSource,
   MistakesFilterTab,
   StageId,
+  StudySceneId,
 } from '../types/studio';
 import type { NewMistakeInput } from '../hooks/useStudioData';
 import { STAGE_META, mistakeImageUrl, todayIso } from '../lib/format';
+import { getSceneMeta } from '../lib/scenes';
 import { POPOVER_ENTER, VIEW_SWAP_TRANSITION } from '../lib/motion';
 
 export interface MistakesViewProps {
   mediaOrigin: string;
   mistakes: MistakeItem[];
   filterTab: MistakesFilterTab;
+  scene?: StudySceneId;
   onAddMistake: (item: NewMistakeInput) => void;
   onUpdateMistake: (id: string, patch: Partial<MistakeItem>) => void;
   onDeleteMistake: (id: string) => void;
@@ -51,11 +54,13 @@ export function MistakesView({
   mediaOrigin,
   mistakes,
   filterTab,
+  scene = 'general',
   onAddMistake,
   onUpdateMistake,
   onDeleteMistake,
   onAskAi,
 }: MistakesViewProps) {
+  const sceneMeta = getSceneMeta(scene);
   const [query, setQuery] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -122,10 +127,10 @@ export function MistakesView({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[var(--ink-primary)]">
-              错题复盘库
+              {sceneMeta.reviewPageTitle}
             </h1>
             <p className="tabular-nums mt-1.5 text-[13px] text-[var(--ink-secondary)]">
-              共 {stats.total} 题 · 今日待复盘{' '}
+              共 {stats.total} 条 · 今日待复盘{' '}
               <strong style={{ color: stats.due > 0 ? 'var(--tone-terracotta)' : 'var(--ink-primary)' }}>
                 {stats.due}
               </strong>{' '}
@@ -159,9 +164,9 @@ export function MistakesView({
 
       {filtered.length === 0 ? (
         <section className="glass-panel flex flex-col items-center p-10 text-center">
-          <p className="text-[15px] font-semibold text-[var(--ink-primary)]">暂无符合条件的错题</p>
+          <p className="text-[15px] font-semibold text-[var(--ink-primary)]">暂无符合条件的记录</p>
           <p className="mt-1.5 text-[13px] text-[var(--ink-muted)]">
-            在「资料与文档」里框选截题问 AI 会自动收入这里，也可以点击右上角「录入错题」手动记录。
+            {sceneMeta.reviewEmptyHint}
           </p>
         </section>
       ) : (

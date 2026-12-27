@@ -25,18 +25,24 @@ import type {
   CatalogData,
   CinemaGlowStrength,
   CornerStyleId,
+  CustomBoardsData,
+  CustomTabIconId,
+  CustomTabItem,
   DarkPaletteId,
   LightPaletteId,
   MistakeItem,
   ProgressData,
   ScheduleData,
   StudioConfig,
+  StudySceneId,
   SurfaceStyleId,
   UiDensityId,
 } from '../src/types/studio';
 import { DEFAULT_SYSTEM_PROMPT } from '../src/lib/aiProviders';
 
-export const DATA_DIR = path.resolve(__dirname, '..', 'data');
+export const DATA_DIR = process.env.STUDY_STUDIO_DATA_DIR
+  ? path.resolve(process.env.STUDY_STUDIO_DATA_DIR)
+  : path.resolve(__dirname, '..', 'data');
 export const MISTAKES_DIR = path.join(DATA_DIR, 'mistakes');
 
 const CONFIG_FILE = 'config.json';
@@ -46,6 +52,7 @@ const SCHEDULE_UNDO_FILE = 'schedule-undo.json';
 const PROGRESS_FILE = 'progress.json';
 const MISTAKES_FILE = 'mistakes.json';
 const AI_CHATS_FILE = 'ai-chats.json';
+const CUSTOM_BOARDS_FILE = 'custom-tabs.json';
 
 const SELF_WRITE_IGNORE_MS = 1200;
 const lastSelfWriteAt = new Map<string, number>();
@@ -104,12 +111,50 @@ const VALID_GLOW_STRENGTHS = new Set<CinemaGlowStrength>(['soft', 'standard', 'v
 const VALID_AI_MODES = new Set<AiMode>(['api', 'webview', 'agent']);
 const VALID_AI_PRESETS = new Set<AiProviderPreset>([
   'deepseek',
+  'doubao',
+  'qwen',
+  'kimi',
+  'zhipu',
   'openai',
   'openrouter',
   'siliconflow',
   'ollama',
   'custom',
 ]);
+const VALID_SCENES = new Set<StudySceneId>(['general', 'language', 'skill', 'exam', 'research']);
+const VALID_TAB_ICONS = new Set<CustomTabIconId>([
+  'bookmark',
+  'languages',
+  'code',
+  'notebook',
+  'globe',
+  'sparkles',
+  'checklist',
+  'layers',
+]);
+
+function normalizeCustomTabs(raw: unknown): CustomTabItem[] {
+  if (!Array.isArray(raw)) return [];
+  const result: CustomTabItem[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const t = item as Partial<CustomTabItem>;
+    if (typeof t.id !== 'string' || !t.id.trim()) continue;
+    if (typeof t.title !== 'string' || !t.title.trim()) continue;
+    const kind = t.kind === 'web' ? 'web' : 'board';
+    const icon: CustomTabIconId =
+      t.icon && VALID_TAB_ICONS.has(t.icon) ? t.icon : kind === 'web' ? 'globe' : 'notebook';
+    result.push({
+      id: t.id.trim().slice(0, 48),
+      title: t.title.trim().slice(0, 24),
+      kind,
+      icon,
+      url: typeof t.url === 'string' && t.url.trim() ? t.url.trim() : undefined,
+      description: typeof t.description === 'string' ? t.description.trim().slice(0, 120) : undefined,
+    });
+  }
+  return result.slice(0, 12);
+}
 
 function cleanHex(value: unknown, fallback: string): string {
   if (typeof value !== 'string') return fallback;
@@ -221,7 +266,10 @@ export function createDefaultConfig(): StudioConfig {
   const today = todayIsoLocal();
   return {
     workspaceName: 'Study Studio',
-    goalTitle: '目标节点',
+    goalTitle: '阶段目标',
+    scene: 'general',
+    onboardingCompleted: false,
+    customTabs: [],
     startDate: today,
     targetDate: addDaysLocal(today, 120),
     dailyMinutes: 180,
@@ -322,6 +370,12 @@ function normalizeConfig(raw: Partial<StudioConfig> | null | undefined): StudioC
       typeof raw.goalTitle === 'string' && raw.goalTitle.trim().length > 0
         ? raw.goalTitle.trim().slice(0, 32)
         : defaults.goalTitle,
+    scene: raw.scene && VALID_SCENES.has(raw.scene) ? raw.scene : defaults.scene,
+    onboardingCompleted:
+      typeof raw.onboardingCompleted === 'boolean'
+        ? raw.onboardingCompleted
+        : defaults.onboardingCompleted,
+    customTabs: normalizeCustomTabs(raw.customTabs),
     startDate:
       typeof raw.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.startDate)
         ? raw.startDate
@@ -460,6 +514,16 @@ export function loadAiMessages(): AiChatMessage[] {
 
 export function saveAiMessages(messages: AiChatMessage[]): void {
   writeJsonFile(AI_CHATS_FILE, messages.slice(-80));
+}
+
+export function loadCustomBoards(): CustomBoardsData {
+  const raw = readJsonFile<CustomBoardsData>(CUSTOM_BOARDS_FILE);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return raw;
+}
+
+export function saveCustomBoards(boards: CustomBoardsData): void {
+  writeJsonFile(CUSTOM_BOARDS_FILE, boards);
 }
 
 export function saveMistakeImageBuffer(pngBuffer: Buffer): string {

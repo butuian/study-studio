@@ -63,7 +63,8 @@
 
 | 我想改什么 | 直接打开哪个文件 | 找哪一块 |
 |---|---|---|
-| 改左侧导航名字或宽度 | `src/components/SidebarRail.tsx` | 顶部 `SIDEBAR_WIDTH_EXPANDED` 与 `NAV_ITEMS` 数组 |
+| 改左侧导航名字或学习场景预设 | `src/lib/scenes.ts` & `src/components/SidebarRail.tsx` | `STUDY_SCENES` 里的 `navLabels` 与 `SIDEBAR_WIDTH_EXPANDED` |
+| 改 4 步新手引导或「+ 添加栏目」预设 | `src/components/OnboardingWizard.tsx` & `AddTabModal.tsx` | `QUICK_AI_CHOICES` 与 `src/lib/scenes.ts` 中的 `WEB_TOOL_PRESETS` |
 | 改外观默认颜色/新增色板 | `src/lib/appearance.ts` | `LIGHT_PALETTES` / `DARK_PALETTES` / `ACCENT_PRESETS` |
 | 改全局玻璃模糊度/按钮手感 | `src/index.css` | `.glass-panel` / `.cta-pill` / `.cinema-ambient-*` |
 | 改顶部栏按钮或品牌 Logo | `src/components/TitleBar.tsx` | 左侧品牌锚点与右侧图标按钮区 |

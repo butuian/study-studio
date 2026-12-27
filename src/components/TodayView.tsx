@@ -21,7 +21,10 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Compass,
+  FileUp,
   FolderPlus,
+  Layers,
   Pause,
   Play,
   Sparkles,
@@ -48,6 +51,7 @@ import {
   formatTimecode,
   todayIso,
 } from '../lib/format';
+import { getSceneMeta } from '../lib/scenes';
 import { EASE_OUT_STRONG, getStaggerDelay } from '../lib/motion';
 
 export interface TodayViewProps {
@@ -60,6 +64,9 @@ export interface TodayViewProps {
   onToggleBlock: (date: string, blockId: string, done: boolean) => void;
   onOpenFocus: (target: FocusTarget) => void;
   onAskAiCustomizePlan: () => void;
+  onPickPlanFile: () => void;
+  onOpenOnboarding: () => void;
+  onOpenAddTab: () => void;
   onPickFolders: () => void;
   onLoadSampleSchedule: () => void;
   focusTimerRunning: boolean;
@@ -69,28 +76,12 @@ export interface TodayViewProps {
 
 const BLOCK_TYPE_META: Record<
   TaskBlockType,
-  { label: string; colorVar: string; actionLabel: string }
+  { colorVar: string }
 > = {
-  lecture: {
-    label: '主课',
-    colorVar: 'var(--m3-seg-lecture)',
-    actionLabel: '进入放映室',
-  },
-  exercise: {
-    label: '练习',
-    colorVar: 'var(--tone-ochre)',
-    actionLabel: '打开资料',
-  },
-  drill: {
-    label: '巩固',
-    colorVar: 'var(--tone-sage)',
-    actionLabel: '开始巩固',
-  },
-  review: {
-    label: '复盘',
-    colorVar: 'var(--tone-terracotta)',
-    actionLabel: '开始复盘',
-  },
+  lecture: { colorVar: 'var(--m3-seg-lecture)' },
+  exercise: { colorVar: 'var(--tone-ochre)' },
+  drill: { colorVar: 'var(--tone-sage)' },
+  review: { colorVar: 'var(--tone-terracotta)' },
 };
 
 function blockTypeToSubTab(type: TaskBlockType): StudySubTab {
@@ -117,6 +108,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onToggleBlock,
   onOpenFocus,
   onAskAiCustomizePlan,
+  onPickPlanFile,
+  onOpenOnboarding,
+  onOpenAddTab,
   onPickFolders,
   onLoadSampleSchedule,
   focusTimerRunning,
@@ -125,6 +119,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
 }) => {
   const reduceMotion = useReducedMotion();
   const [expandedBlockIds, setExpandedBlockIds] = useState<Record<string, boolean>>({});
+  const sceneMeta = useMemo(() => getSceneMeta(config.scene), [config.scene]);
 
   const unitMap = useMemo(() => {
     const map = new Map<string, CourseUnit>();
@@ -160,48 +155,79 @@ export const TodayView: React.FC<TodayViewProps> = ({
   if (!dayPlan) {
     return (
       <div className="mx-auto flex h-full w-full max-w-[1120px] flex-col items-center justify-center px-8 py-12">
-        <div className="glass-panel flex w-full max-w-[660px] flex-col items-center p-9 text-center">
+        <div className="glass-panel flex w-full max-w-[760px] flex-col items-center p-9 text-center">
           <span className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--surface-subtle)] text-[var(--ink-primary)]">
             <Sparkles className="h-5 w-5" />
           </span>
           <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[var(--ink-primary)]">
             欢迎来到 {config.workspaceName || 'Study Studio'}
           </h1>
-          <p className="mt-2 max-w-[480px] text-[13.5px] leading-relaxed text-[var(--ink-secondary)]">
-            这是一个零预设个人数据的通用学习工作台。你可以导入任意本地课程文件夹自动排期，或直接让右侧通用 AI 助手为你定制计划。
+          <p className="mt-2 max-w-[560px] text-[13.5px] leading-relaxed text-[var(--ink-secondary)]">
+            面向语言、编程、科研、考试与个人成长的通用 AI 学习工作台（当前场景：
+            <strong className="font-semibold text-[var(--ink-primary)]">{sceneMeta.name}</strong>
+            ）。支持豆包、WorkBuddy、DeepSeek、Kimi、通义千问等主流 AI，并可自由添加栏目或让 AI 定制专属窗口。
           </p>
 
-          <div className="mt-7 grid w-full grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
-              onClick={onPickFolders}
-              className="cta-pill pressable flex h-11 cursor-pointer items-center justify-center gap-2 px-4 text-[13px]"
+              onClick={onOpenOnboarding}
+              className="cta-pill pressable inline-flex h-11 cursor-pointer items-center justify-center gap-2 px-6 text-[13px]"
             >
-              <FolderPlus className="h-4 w-4" />
-              <span>导入课程文件夹</span>
+              <Compass className="h-4 w-4" />
+              <span>打开 4 步新手引导（推荐）</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onPickPlanFile}
+              className="cta-secondary pressable inline-flex h-11 cursor-pointer items-center justify-center gap-2 px-4.5 text-[13px]"
+            >
+              <FileUp className="h-4 w-4" />
+              <span>上传 AI 计划 (.json/.md)</span>
             </button>
 
             <button
               type="button"
               onClick={onAskAiCustomizePlan}
-              className="cta-secondary pressable flex h-11 cursor-pointer items-center justify-center gap-2 px-4 text-[13px]"
+              className="cta-secondary pressable inline-flex h-11 cursor-pointer items-center justify-center gap-2 px-4.5 text-[13px]"
             >
               <Wand2 className="h-4 w-4" />
-              <span>让 AI 定制计划</span>
+              <span>让右侧 AI 生成计划</span>
+            </button>
+          </div>
+
+          <div className="mt-4 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <button
+              type="button"
+              onClick={onPickFolders}
+              className="pressable soft-pill-inset flex h-10 cursor-pointer items-center justify-center gap-2 rounded-[12px] px-3 text-xs"
+            >
+              <FolderPlus className="h-3.5 w-3.5" />
+              <span>导入本地视频/PDF 文件夹</span>
             </button>
 
             <button
               type="button"
               onClick={onLoadSampleSchedule}
-              className="cta-secondary pressable flex h-11 cursor-pointer items-center justify-center gap-2 px-4 text-[13px]"
+              className="pressable soft-pill-inset flex h-10 cursor-pointer items-center justify-center gap-2 rounded-[12px] px-3 text-xs"
             >
               <Play className="h-3.5 w-3.5" />
-              <span>体验 7 天示例</span>
+              <span>载入「{sceneMeta.name}」7 天示例</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenAddTab}
+              className="pressable soft-pill-inset flex h-10 cursor-pointer items-center justify-center gap-2 rounded-[12px] px-3 text-xs"
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>自定义添加侧栏栏目</span>
             </button>
           </div>
 
           <p className="mt-5 text-[11.5px] text-[var(--ink-muted)]">
-            支持自动识别 .mp4 / .mkv / .webm 视频与 .pdf 讲义 · 随时按 Ctrl+, 打开外观与 AI 设置
+            随时点击左下角指南针重开新手引导 · 按 Ctrl+, 打开悬浮外观与 AI 设置 · 左侧「+ 添加栏目」随时扩展工具
           </p>
         </div>
       </div>
@@ -364,7 +390,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
             {dayPlan.blocks.map((b) => (
               <span key={b.id} className="tabular-nums">
                 <strong className="font-medium text-[var(--ink-secondary)]">
-                  {BLOCK_TYPE_META[b.type].label}
+                  {sceneMeta.blockLabels[b.type].label}
                 </strong>{' '}
                 {formatMinLabel(b.estimatedMin)}
               </span>
@@ -382,7 +408,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
       {/* Task Block Cards */}
       <div className="space-y-4">
         {dayPlan.blocks.map((block, idx) => {
-          const typeMeta = BLOCK_TYPE_META[block.type];
+          const typeLabel = sceneMeta.blockLabels[block.type];
           const unit = block.unitId ? unitMap.get(block.unitId) : undefined;
           const isExpanded = Boolean(expandedBlockIds[block.id]);
           const isPrimaryFocus = !block.done && block.id === primaryUndoneBlockId;
@@ -432,7 +458,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                       {block.title}
                     </h2>
                     <p className="mt-1 truncate tabular-nums text-[13px] font-normal text-[var(--ink-secondary)]">
-                      {typeMeta.label} · {formatMinLabel(block.estimatedMin)}
+                      {typeLabel.label} · {formatMinLabel(block.estimatedMin)}
                       {block.subtitle ? ` · ${block.subtitle}` : ''}
                     </p>
                   </div>
@@ -455,7 +481,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                     ) : (
                       <Play className="h-3.5 w-3.5 translate-x-[0.5px]" strokeWidth={2.2} />
                     )}
-                    <span>{typeMeta.actionLabel}</span>
+                    <span>{typeLabel.actionLabel}</span>
                   </button>
 
                   {videos.length > 0 && (

@@ -23,6 +23,7 @@ import {
   CalendarPlus,
   Check,
   Copy,
+  FileUp,
   FolderOpen,
   Globe,
   Image as ImageIcon,
@@ -44,6 +45,7 @@ import type {
 } from '../types/studio';
 import type { ElectronWebviewElement } from '../types/webview';
 import {
+  buildAiCustomizeWindowPrompt,
   buildPlanCustomizationPrompt,
   extractStudyPlanJson,
   streamOpenAiCompatibleChat,
@@ -72,9 +74,12 @@ export interface AiDrawerProps {
   catalog: CatalogData;
   schedule: ScheduleData;
   dataDir: string;
+  projectDir: string;
   messages: AiChatMessage[];
   onSaveMessages: (next: AiChatMessage[]) => void;
   onImportScheduleJson: (rawJson: string) => Promise<boolean>;
+  onPickPlanFile: () => Promise<boolean>;
+  onQuickSwitchWebview: (name: string, url: string) => void;
   onOpenAiSettings: () => void;
   onOpenDataFolder: () => void;
   pendingInjection: AiAutoInjection | null;
@@ -112,9 +117,12 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
   catalog,
   schedule,
   dataDir,
+  projectDir,
   messages,
   onSaveMessages,
   onImportScheduleJson,
+  onPickPlanFile,
+  onQuickSwitchWebview,
   onOpenAiSettings,
   onOpenDataFolder,
   pendingInjection,
@@ -133,6 +141,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
   const [streamingReply, setStreamingReply] = useState('');
   const [applyingPlanId, setApplyingPlanId] = useState<string | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [copiedCustomizePrompt, setCopiedCustomizePrompt] = useState(false);
   const [manualPlanOpen, setManualPlanOpen] = useState(false);
   const [manualPlanJson, setManualPlanJson] = useState('');
 
@@ -327,12 +336,22 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
     await window.study.setClipboardText(prompt);
     setCopiedPrompt(true);
     window.setTimeout(() => setCopiedPrompt(false), 1800);
-    toast.success('已复制 AI 定制计划提示词');
+    toast.success('已复制 AI 定制计划提示词（可直接发给豆包/Kimi/DeepSeek/WorkBuddy）');
+  };
+
+  const handleCopyWindowPrompt = async () => {
+    const prompt = buildAiCustomizeWindowPrompt(projectDir || 'study-studio', dataDir);
+    await window.study.setClipboardText(prompt);
+    setCopiedCustomizePrompt(true);
+    window.setTimeout(() => setCopiedCustomizePrompt(false), 1800);
+    toast.success('已复制 AI 自主定制新窗口指令');
   };
 
   const handleManualImport = async () => {
     if (!manualPlanJson.trim()) return;
-    const ok = await onImportScheduleJson(manualPlanJson.trim());
+    const raw = manualPlanJson.trim();
+    const extracted = extractStudyPlanJson(raw) ?? raw;
+    const ok = await onImportScheduleJson(extracted);
     if (ok) {
       setManualPlanJson('');
       setManualPlanOpen(false);
@@ -405,6 +424,14 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => void onPickPlanFile()}
+            className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+            title="上传 AI 生成的学习计划文件 (.json / .md / .txt)"
+          >
+            <FileUp className="h-3.5 w-3.5" />
+          </button>
           {ai.mode === 'api' && messages.length > 0 && (
             <button
               type="button"
@@ -457,7 +484,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                   通用 AI 学习规划与答疑
                 </p>
                 <p className="mt-1 max-w-[280px] text-[12px] leading-relaxed text-[var(--ink-muted)]">
-                  支持任意 OpenAI 兼容接口（DeepSeek / OpenAI / OpenRouter / Ollama）。让它为你生成学习计划后可一键写入日程。
+                  支持豆包火山方舟、DeepSeek、通义千问、Kimi、智谱、OpenAI、Ollama 等所有兼容接口。让它为你生成计划后可一键写入日程。
                 </p>
 
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
@@ -472,6 +499,14 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                   >
                     <CalendarPlus className="h-3.5 w-3.5" />
                     <span>定制学习计划模板</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onPickPlanFile()}
+                    className="pressable soft-pill-inset inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12px]"
+                  >
+                    <FileUp className="h-3.5 w-3.5" />
+                    <span>上传计划文件</span>
                   </button>
                   <button
                     type="button"
@@ -602,16 +637,77 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
 
       {/* ==================== MODE 2: EMBEDDED WEB AI / LOCAL AGENT GUI ==================== */}
       {ai.mode === 'webview' && (
-        <div className="relative flex-1 bg-[var(--surface-solid)]">
-          {isDragging && <div className="absolute inset-0 z-20 cursor-col-resize" />}
-          {(open || ai.preloadWebview) && (
-            <webview
-              ref={webviewRef}
-              src={ai.webviewUrl || 'https://chat.deepseek.com'}
-              partition="persist:study-ai"
-              className="h-full w-full border-0"
-            />
-          )}
+        <div className="flex min-h-0 flex-1 flex-col bg-[var(--surface-solid)]">
+          {/* Quick Chinese Web AI Switcher + Plan Bridge Bar */}
+          <div
+            className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b px-2.5 py-1.5"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--surface-base)',
+            }}
+          >
+            <div className="flex flex-wrap items-center gap-1">
+              {[
+                { name: '豆包', url: 'https://www.doubao.com/chat/' },
+                { name: 'DeepSeek', url: 'https://chat.deepseek.com' },
+                { name: 'Kimi', url: 'https://kimi.moonshot.cn' },
+                { name: '千问', url: 'https://tongyi.aliyun.com/qianwen/' },
+                { name: '元宝', url: 'https://yuanbao.tencent.com/' },
+              ].map((site) => {
+                const isCur = (ai.webviewUrl || '').includes(
+                  site.url.replace(/^https?:\/\//, '').split('/')[0],
+                );
+                return (
+                  <button
+                    key={site.name}
+                    type="button"
+                    onClick={() => onQuickSwitchWebview(site.name, site.url)}
+                    className="pressable h-6 cursor-pointer rounded-full px-2 text-[11px]"
+                    style={{
+                      backgroundColor: isCur ? 'var(--sidebar-active)' : 'transparent',
+                      color: isCur ? 'var(--ink-primary)' : 'var(--ink-muted)',
+                      fontWeight: isCur ? 600 : 400,
+                    }}
+                  >
+                    {site.name}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => void handleCopyAgentPrompt()}
+                className="pressable soft-pill-inset inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2 text-[10.5px]"
+                title="复制计划提示词，直接粘贴给网页 AI 并附带课表/书单文件"
+              >
+                {copiedPrompt ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                <span>计划提示词</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void onPickPlanFile()}
+                className="pressable soft-pill-inset inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2 text-[10.5px]"
+                title="上传 AI 生成的 .json / .md / .txt 学习计划文件"
+              >
+                <FileUp className="h-3 w-3" />
+                <span>上传计划</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="relative min-h-0 flex-1">
+            {isDragging && <div className="absolute inset-0 z-20 cursor-col-resize" />}
+            {(open || ai.preloadWebview) && (
+              <webview
+                ref={webviewRef}
+                src={ai.webviewUrl || 'https://www.doubao.com/chat/'}
+                partition="persist:study-ai"
+                className="h-full w-full border-0"
+              />
+            )}
+          </div>
         </div>
       )}
 
@@ -620,10 +716,11 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto bg-[var(--surface-base)] p-4">
           <div className="glass-panel space-y-2.5 p-4">
             <p className="text-[13px] font-semibold text-[var(--ink-primary)]">
-              外部 AI Agent 协同协议（零锁定）
+              WorkBuddy / 本地 Agent 协同协议（零锁定）
             </p>
             <p className="text-[12px] leading-relaxed text-[var(--ink-muted)]">
-              任意能读写本地文件的 Agent（Claude Code / Codex / Cursor / DeepSeek Harness）直接修改下方 JSON 文件，Study Studio 会自动热重载并支持一键撤销。
+              腾讯 WorkBuddy（国产小龙虾）、DeepSeek Harness、Claude Code、Codex、Cursor 均可直接读写下方文件，Study Studio 会自动热重载。项目内置标准技能：
+              <code className="font-mono text-[var(--ink-primary)]">skills/study-studio-assistant/SKILL.md</code>
             </p>
             <div className="selectable rounded-[10px] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-[11px] break-all text-[var(--ink-secondary)]">
               {dataDir}\schedule.json
@@ -639,6 +736,14 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => void onPickPlanFile()}
+                className="soft-pill-inset pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12px]"
+              >
+                <FileUp className="h-3.5 w-3.5" />
+                <span>上传计划文件</span>
+              </button>
+              <button
+                type="button"
                 onClick={onOpenDataFolder}
                 className="soft-pill-inset pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12px]"
               >
@@ -649,9 +754,26 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
           </div>
 
           <div className="glass-panel space-y-2.5 p-4">
+            <p className="text-[13px] font-semibold text-[var(--ink-primary)]">
+              让 AI 自主开发专属新窗口
+            </p>
+            <p className="text-[12px] leading-relaxed text-[var(--ink-muted)]">
+              想要背单词翻卡、番茄钟统计或代码练习沙盒？复制下方指令发给 WorkBuddy / DSH / Claude Code / Cursor，AI 会按 AGENTS.md 规范直接替你扩展新模块。
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleCopyWindowPrompt()}
+              className="soft-pill-raised pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12px] font-medium"
+            >
+              {copiedCustomizePrompt ? <Check className="h-3.5 w-3.5" /> : <Terminal className="h-3.5 w-3.5" />}
+              <span>{copiedCustomizePrompt ? '已复制定制指令' : '复制 AI 定制窗口指令'}</span>
+            </button>
+          </div>
+
+          <div className="glass-panel space-y-2.5 p-4">
             <div className="flex items-center justify-between">
               <p className="text-[13px] font-semibold text-[var(--ink-primary)]">
-                粘贴导入 AI 生成的计划 JSON
+                粘贴整段 AI 回复或 JSON 导入计划
               </p>
               <button
                 type="button"
@@ -667,7 +789,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                   rows={8}
                   value={manualPlanJson}
                   onChange={(e) => setManualPlanJson(e.target.value)}
-                  placeholder='粘贴任意 AI 输出的 {"days": [...]} JSON 内容…'
+                  placeholder='直接粘贴豆包 / DeepSeek / Kimi / WorkBuddy 回复的整段内容或 {"days": [...]} JSON，会自动提取…'
                   className="w-full rounded-[10px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] p-2.5 font-mono text-[11.5px] text-[var(--ink-primary)] outline-none"
                 />
                 <button
@@ -676,7 +798,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                   onClick={() => void handleManualImport()}
                   className="cta-pill pressable h-8 cursor-pointer px-4 text-[12px] disabled:opacity-40"
                 >
-                  校验并导入排期
+                  自动提取并导入排期
                 </button>
               </div>
             )}

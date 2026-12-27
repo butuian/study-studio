@@ -14,14 +14,19 @@ import type {
   AiChatMessage,
   AskAiPayload,
   CatalogData,
+  CustomBoardCard,
+  CustomBoardsData,
+  CustomTabItem,
   MistakeItem,
   ProgressData,
   ScheduleData,
   StudioConfig,
   StudioConfigPatch,
+  StudySceneId,
   ThemeMode,
 } from '../types/studio';
 import { applyAppearanceToDocument, DEFAULT_APPEARANCE } from '../lib/appearance';
+import { getSceneMeta } from '../lib/scenes';
 
 export type ResolvedTheme = 'paper' | 'ink';
 
@@ -42,20 +47,27 @@ export interface StudioDataState {
   loading: boolean;
   mediaOrigin: string;
   dataDir: string;
+  projectDir: string;
   config: StudioConfig | null;
   catalog: CatalogData | null;
   schedule: ScheduleData | null;
   progress: ProgressData | null;
   mistakes: MistakeItem[];
   aiMessages: AiChatMessage[];
+  customBoards: CustomBoardsData;
   resolvedTheme: ResolvedTheme;
   schedulePulseKey: number;
   pickAndAddFolders: () => Promise<void>;
+  pickAndImportScheduleFile: () => Promise<boolean>;
   removeFolder: (folderPath: string) => Promise<void>;
   rescan: () => Promise<void>;
   loadSampleSchedule: () => Promise<void>;
   importScheduleJson: (rawJson: string) => Promise<boolean>;
   updateConfig: (patch: StudioConfigPatch, regenerateSchedule?: boolean) => Promise<void>;
+  applyScenePreset: (scene: StudySceneId, includeRecommendedTabs?: boolean) => Promise<void>;
+  addCustomTab: (tab: Omit<CustomTabItem, 'id'>) => Promise<CustomTabItem | null>;
+  removeCustomTab: (tabId: string) => Promise<void>;
+  saveCustomBoard: (tabId: string, cards: CustomBoardCard[]) => Promise<void>;
   toggleBlockDone: (date: string, blockId: string, done: boolean, actualMin?: number) => Promise<void>;
   toggleLowEnergy: (date: string, enable: boolean) => Promise<void>;
   undoSchedule: () => Promise<void>;
@@ -87,12 +99,14 @@ export function useStudioData(): StudioDataState {
   const [loading, setLoading] = useState(true);
   const [mediaOrigin, setMediaOrigin] = useState('');
   const [dataDir, setDataDir] = useState('');
+  const [projectDir, setProjectDir] = useState('');
   const [config, setConfig] = useState<StudioConfig | null>(null);
   const [catalog, setCatalog] = useState<CatalogData | null>(null);
   const [schedule, setSchedule] = useState<ScheduleData | null>(null);
   const [progress, setProgress] = useState<ProgressData | null>(null);
   const [mistakes, setMistakes] = useState<MistakeItem[]>([]);
   const [aiMessages, setAiMessages] = useState<AiChatMessage[]>([]);
+  const [customBoards, setCustomBoards] = useState<CustomBoardsData>({});
   const [schedulePulseKey, setSchedulePulseKey] = useState(0);
   const [clockTick, setClockTick] = useState(0);
 
@@ -138,12 +152,14 @@ export function useStudioData(): StudioDataState {
         if (!active) return;
         setMediaOrigin(boot.mediaOrigin);
         setDataDir(boot.dataDir);
+        setProjectDir(boot.projectDir ?? '');
         setConfig(boot.config);
         setCatalog(boot.catalog);
         setSchedule(boot.schedule);
         setProgress(boot.progress);
         setMistakes(boot.mistakes);
         setAiMessages(boot.aiMessages ?? []);
+        setCustomBoards(boot.customBoards ?? {});
         setLoading(false);
       })
       .catch((err) => {
@@ -266,6 +282,77 @@ export function useStudioData(): StudioDataState {
     }
   }, []);
 
+  const pickAndImportScheduleFile = useCallback(async (): Promise<boolean> => {
+    try {
+      const next = await window.study.pickAndImportScheduleFile();
+      if (!next) return false;
+      setSchedule(next);
+      setSchedulePulseKey((k) => k + 1);
+      toast.success(`已从文件导入学习计划（共 ${next.days.length} 天）`, {
+        action: {
+          label: '撤销',
+          onClick: () => void undoScheduleRef.current(),
+        },
+      });
+      return true;
+    } catch (err) {
+      toast.error(`导入文件失败：${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+  }, []);
+
+  const applyScenePreset = useCallback(
+    async (scene: StudySceneId, includeRecommendedTabs = false) => {
+      const meta = getSceneMeta(scene);
+      const patch: StudioConfigPatch = {
+        scene,
+        workspaceName: meta.defaultWorkspaceName,
+        goalTitle: meta.defaultGoalTitle,
+      };
+      if (includeRecommendedTabs) {
+        const existing = config?.customTabs ?? [];
+        const existingTitles = new Set(existing.map((t) => t.title));
+        const additions: CustomTabItem[] = meta.recommendedTabs
+          .filter((t) => !existingTitles.has(t.title))
+          .map((t, idx) => ({
+            ...t,
+            id: `tab_${scene}_${idx + 1}_${Date.now().toString(36)}`,
+          }));
+        patch.customTabs = [...existing, ...additions];
+      }
+      await updateConfig(patch, false);
+    },
+    [config?.customTabs, updateConfig],
+  );
+
+  const addCustomTab = useCallback(
+    async (tab: Omit<CustomTabItem, 'id'>): Promise<CustomTabItem | null> => {
+      const created: CustomTabItem = {
+        ...tab,
+        id: `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+      };
+      const nextTabs = [...(config?.customTabs ?? []), created];
+      await updateConfig({ customTabs: nextTabs }, false);
+      toast.success(`已添加栏目「${created.title}」`);
+      return created;
+    },
+    [config?.customTabs, updateConfig],
+  );
+
+  const removeCustomTab = useCallback(
+    async (tabId: string) => {
+      const nextTabs = (config?.customTabs ?? []).filter((t) => t.id !== tabId);
+      await updateConfig({ customTabs: nextTabs }, false);
+    },
+    [config?.customTabs, updateConfig],
+  );
+
+  const saveCustomBoard = useCallback(async (tabId: string, cards: CustomBoardCard[]) => {
+    setCustomBoards((prev) => ({ ...prev, [tabId]: cards }));
+    const updated = await window.study.saveCustomBoard(tabId, cards);
+    setCustomBoards(updated);
+  }, []);
+
   const toggleBlockDone = useCallback(
     async (date: string, blockId: string, done: boolean, actualMin?: number) => {
       let previous: ScheduleData | null = null;
@@ -381,20 +468,27 @@ export function useStudioData(): StudioDataState {
       loading,
       mediaOrigin,
       dataDir,
+      projectDir,
       config,
       catalog,
       schedule,
       progress,
       mistakes,
       aiMessages,
+      customBoards,
       resolvedTheme,
       schedulePulseKey,
       pickAndAddFolders,
+      pickAndImportScheduleFile,
       removeFolder,
       rescan,
       loadSampleSchedule,
       importScheduleJson,
       updateConfig,
+      applyScenePreset,
+      addCustomTab,
+      removeCustomTab,
+      saveCustomBoard,
       toggleBlockDone,
       toggleLowEnergy,
       undoSchedule,
@@ -413,20 +507,27 @@ export function useStudioData(): StudioDataState {
       loading,
       mediaOrigin,
       dataDir,
+      projectDir,
       config,
       catalog,
       schedule,
       progress,
       mistakes,
       aiMessages,
+      customBoards,
       resolvedTheme,
       schedulePulseKey,
       pickAndAddFolders,
+      pickAndImportScheduleFile,
       removeFolder,
       rescan,
       loadSampleSchedule,
       importScheduleJson,
       updateConfig,
+      applyScenePreset,
+      addCustomTab,
+      removeCustomTab,
+      saveCustomBoard,
       toggleBlockDone,
       toggleLowEnergy,
       undoSchedule,
