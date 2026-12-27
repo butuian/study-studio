@@ -55,6 +55,45 @@ const MISTAKES_FILE = 'mistakes.json';
 const AI_CHATS_FILE = 'ai-chats.json';
 const CUSTOM_BOARDS_FILE = 'custom-tabs.json';
 const RESOURCES_FILE = 'resources.json';
+const SECRET_PREFIX = 'enc:v1:';
+
+function encryptApiKeyForDisk(plain: string): string {
+  const clean = (plain || '').trim();
+  if (!clean) return '';
+  if (clean.startsWith(SECRET_PREFIX)) return clean;
+  try {
+    if (process.versions?.electron) {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { safeStorage } = require('electron') as typeof import('electron');
+      if (safeStorage && safeStorage.isEncryptionAvailable()) {
+        const buf = safeStorage.encryptString(clean);
+        return `${SECRET_PREFIX}${buf.toString('base64')}`;
+      }
+    }
+  } catch {
+    // fall back to storing verbatim if OS keychain unavailable
+  }
+  return clean;
+}
+
+function decryptApiKeyFromDisk(stored: string): string {
+  const clean = (stored || '').trim();
+  if (!clean) return '';
+  if (!clean.startsWith(SECRET_PREFIX)) return clean;
+  try {
+    if (process.versions?.electron) {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { safeStorage } = require('electron') as typeof import('electron');
+      if (safeStorage && safeStorage.isEncryptionAvailable()) {
+        const buf = Buffer.from(clean.slice(SECRET_PREFIX.length), 'base64');
+        return safeStorage.decryptString(buf);
+      }
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
 
 const SELF_WRITE_IGNORE_MS = 1200;
 const lastSelfWriteAt = new Map<string, number>();
@@ -419,13 +458,26 @@ function normalizeConfig(raw: Partial<StudioConfig> | null | undefined): StudioC
 export function loadConfig(): StudioConfig {
   const existing = readJsonFile<Partial<StudioConfig>>(CONFIG_FILE);
   const normalized = normalizeConfig(existing);
+  if (normalized.ai.apiKey) {
+    normalized.ai = {
+      ...normalized.ai,
+      apiKey: decryptApiKeyFromDisk(normalized.ai.apiKey),
+    };
+  }
   if (!existing) saveConfig(normalized);
   return normalized;
 }
 
 export function saveConfig(config: StudioConfig): StudioConfig {
   const normalized = normalizeConfig(config);
-  writeJsonFile(CONFIG_FILE, normalized);
+  const diskCopy: StudioConfig = {
+    ...normalized,
+    ai: {
+      ...normalized.ai,
+      apiKey: encryptApiKeyForDisk(normalized.ai.apiKey),
+    },
+  };
+  writeJsonFile(CONFIG_FILE, diskCopy);
   return normalized;
 }
 

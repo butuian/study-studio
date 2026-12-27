@@ -42,6 +42,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
   onRemoveTab,
 }) => {
   const webviewRef = useRef<ElectronWebviewElement | null>(null);
+  const initialSrcRef = useRef<string>(tab.url || 'https://excalidraw.com');
   const [urlDraft, setUrlDraft] = useState(tab.url || 'https://excalidraw.com');
   const [activeUrl, setActiveUrl] = useState(tab.url || 'https://excalidraw.com');
 
@@ -187,7 +188,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
         <div className="glass-panel min-h-0 flex-1 overflow-hidden rounded-[16px]">
           <webview
             ref={webviewRef}
-            src={activeUrl}
+            src={initialSrcRef.current}
             partition="persist:study-web-tools"
             allowpopups={'true' as unknown as boolean}
             className="h-full w-full border-0"

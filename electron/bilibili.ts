@@ -22,6 +22,26 @@ import type {
 } from '../src/types/studio';
 import { computeScheduleSummary } from './scheduler';
 
+/**
+ * Use Electron's Chromium network stack (net.fetch) when inside Electron so
+ * Windows system proxies (Clash / v2rayN / PAC) are respected automatically;
+ * fall back to standard Node fetch when running standalone unit tests.
+ */
+async function httpFetch(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    if (process.versions?.electron) {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { net } = require('electron') as typeof import('electron');
+      if (net && typeof net.fetch === 'function') {
+        return (await net.fetch(url, init as Parameters<typeof net.fetch>[1])) as unknown as Response;
+      }
+    }
+  } catch {
+    // fall back to global fetch
+  }
+  return fetch(url, init);
+}
+
 const WEEKDAY_NAMES = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
 const BILI_HEADERS: Record<string, string> = {
@@ -102,7 +122,7 @@ function extractBalancedJson(html: string, marker: string): unknown | null {
   return null;
 }
 
-function parseDescriptionChapters(
+export function parseDescriptionChapters(
   description: string,
   videoId: string,
   totalSec: number,
@@ -137,7 +157,7 @@ function parseDescriptionChapters(
   });
 }
 
-function parseYouTubeUrl(input: string): { videoId?: string; listId?: string } | null {
+export function parseYouTubeUrl(input: string): { videoId?: string; listId?: string } | null {
   const m = input.trim().match(/https?:\/\/[^\s"'<>]+/i);
   const rawUrl = m ? m[0] : input.trim();
   if (!/youtube\.com|youtu\.be/i.test(rawUrl)) return null;
@@ -173,7 +193,7 @@ async function resolveYouTubeCourse(input: string): Promise<BiliCoursePreview> {
 
   let html = '';
   try {
-    const res = await fetch(targetUrl, { headers: YT_HEADERS, redirect: 'follow' });
+    const res = await httpFetch(targetUrl, { headers: YT_HEADERS, redirect: 'follow' });
     if (res.ok) html = await res.text();
   } catch {
     // fallback to oEmbed below
@@ -290,7 +310,7 @@ async function resolveYouTubeCourse(input: string): Promise<BiliCoursePreview> {
   // 3) oEmbed fallback if YouTube HTML was blocked or empty
   if (!title) {
     try {
-      const oe = await fetch(
+      const oe = await httpFetch(
         `https://www.youtube.com/oembed?url=${encodeURIComponent(targetUrl)}&format=json`,
         { headers: YT_HEADERS },
       );
@@ -346,7 +366,7 @@ export async function extractBvid(input: string): Promise<string> {
 
   const shortMatch = raw.match(/https?:\/\/b23\.tv\/[0-9A-Za-z]+/i);
   if (shortMatch) {
-    const res = await fetch(shortMatch[0], {
+    const res = await httpFetch(shortMatch[0], {
       method: 'GET',
       redirect: 'follow',
       headers: BILI_HEADERS,
@@ -358,7 +378,7 @@ export async function extractBvid(input: string): Promise<string> {
 
   const avMatch = raw.match(/\bav(\d+)\b/i);
   if (avMatch) {
-    const res = await fetch(
+    const res = await httpFetch(
       `https://api.bilibili.com/x/web-interface/view?aid=${avMatch[1]}`,
       { headers: BILI_HEADERS },
     );
@@ -404,7 +424,7 @@ export async function resolveBiliCourse(urlOrBvid: string): Promise<BiliCoursePr
 
   const bvid = await extractBvid(urlOrBvid);
   const apiUrl = `https://api.bilibili.com/x/web-interface/view?bvid=${encodeURIComponent(bvid)}`;
-  const res = await fetch(apiUrl, { headers: BILI_HEADERS });
+  const res = await httpFetch(apiUrl, { headers: BILI_HEADERS });
   if (!res.ok) {
     throw new Error(`请求 B 站视频信息失败 (HTTP ${res.status})`);
   }

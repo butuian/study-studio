@@ -68,6 +68,7 @@ export interface StudioDataState {
   loadSampleSchedule: () => Promise<void>;
   importScheduleJson: (rawJson: string) => Promise<boolean>;
   importBiliCourseSchedule: (options: BiliScheduleImportOptions) => Promise<boolean>;
+  reloadAll: () => Promise<void>;
   mutateSchedule: (action: ScheduleMutationAction, toastLabel?: string) => Promise<void>;
   updateConfig: (patch: StudioConfigPatch, regenerateSchedule?: boolean) => Promise<void>;
   applyScenePreset: (scene: StudySceneId, includeRecommendedTabs?: boolean) => Promise<void>;
@@ -264,6 +265,22 @@ export function useStudioData(): StudioDataState {
     toast.success(
       `已重扫：${res.catalog.stats.videoCount} 节视频 · ${res.catalog.stats.bookCount} 份文档`,
     );
+  }, []);
+
+  const reloadAll = useCallback(async () => {
+    const boot = await window.study.bootstrap();
+    setMediaOrigin(boot.mediaOrigin);
+    setDataDir(boot.dataDir);
+    setProjectDir(boot.projectDir ?? '');
+    setConfig(boot.config);
+    setCatalog(boot.catalog);
+    setSchedule(boot.schedule);
+    setProgress(boot.progress);
+    setMistakes(boot.mistakes);
+    setAiMessages(boot.aiMessages ?? []);
+    setCustomBoards(boot.customBoards ?? {});
+    setResources(boot.resources ?? []);
+    setSchedulePulseKey((k) => k + 1);
   }, []);
 
   const loadSampleSchedule = useCallback(async () => {
@@ -544,6 +561,7 @@ export function useStudioData(): StudioDataState {
       loadSampleSchedule,
       importScheduleJson,
       importBiliCourseSchedule,
+      reloadAll,
       mutateSchedule,
       updateConfig,
       applyScenePreset,
@@ -587,6 +605,7 @@ export function useStudioData(): StudioDataState {
       loadSampleSchedule,
       importScheduleJson,
       importBiliCourseSchedule,
+      reloadAll,
       mutateSchedule,
       updateConfig,
       applyScenePreset,

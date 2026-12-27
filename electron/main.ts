@@ -26,6 +26,7 @@ import {
   ipcMain,
   nativeImage,
   nativeTheme,
+  session,
   shell,
   type NativeImage,
 } from 'electron';
@@ -125,6 +126,119 @@ const MEDIA_MIME_MAP: Record<string, string> = {
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
 };
+
+const FIREFOX_LOGIN_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:135.0) Gecko/20100101 Firefox/135.0';
+
+const WEBVIEW_PARTITIONS = [
+  'persist:study-video-web',
+  'persist:study-ai',
+  'persist:study-resources',
+  'persist:study-web-tools',
+];
+
+const ALLOWED_WEBVIEW_PERMISSIONS = new Set([
+  'fullscreen',
+  'clipboard-read',
+  'clipboard-sanitized-write',
+  'mediaKeySystem',
+  'pointerLock',
+]);
+
+function configureWebviewSessionsSecurity(): void {
+  for (const part of WEBVIEW_PARTITIONS) {
+    const ses = session.fromPartition(part);
+    ses.setPermissionRequestHandler((_wc, permission, callback) => {
+      callback(ALLOWED_WEBVIEW_PERMISSIONS.has(permission));
+    });
+    // For Google sign-in endpoints inside the shared video partition, strip Chromium
+    // Client Hints and present a clean Firefox Desktop UA so login shares cookies cleanly.
+    if (part === 'persist:study-video-web') {
+      ses.webRequest.onBeforeSendHeaders(
+        {
+          urls: [
+            'https://accounts.google.com/*',
+            'https://accounts.youtube.com/*',
+          ],
+        },
+        (details, callback) => {
+          const headers = { ...details.requestHeaders };
+          for (const key of Object.keys(headers)) {
+            if (key.toLowerCase().startsWith('sec-ch-ua')) {
+              delete headers[key];
+            }
+          }
+          headers['User-Agent'] = FIREFOX_LOGIN_UA;
+          callback({ requestHeaders: headers });
+        },
+      );
+    }
+  }
+}
+
+let activeYouTubeLoginWin: BrowserWindow | null = null;
+
+function openYouTubeLoginWindow(startUrl?: string): Promise<{ loggedIn: boolean }> {
+  if (activeYouTubeLoginWin && !activeYouTubeLoginWin.isDestroyed()) {
+    activeYouTubeLoginWin.focus();
+    return Promise.resolve({ loggedIn: false });
+  }
+  const loginUrl =
+    startUrl && /^https:\/\//i.test(startUrl)
+      ? startUrl
+      : 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F';
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (loggedIn: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve({ loggedIn });
+    };
+
+    const loginWin = new BrowserWindow({
+      width: 520,
+      height: 700,
+      title: '登录 YouTube / Google 账号（与放映室共享登录态）',
+      parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
+      autoHideMenuBar: true,
+      webPreferences: {
+        partition: 'persist:study-video-web',
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    activeYouTubeLoginWin = loginWin;
+    loginWin.webContents.setUserAgent(FIREFOX_LOGIN_UA);
+
+    const checkSignedIn = (url: string) => {
+      try {
+        const parsed = new URL(url);
+        if (
+          (parsed.hostname === 'www.youtube.com' || parsed.hostname === 'm.youtube.com') &&
+          !parsed.pathname.startsWith('/signin') &&
+          !parsed.pathname.startsWith('/ServiceLogin')
+        ) {
+          finish(true);
+          if (!loginWin.isDestroyed()) loginWin.close();
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    loginWin.webContents.on('did-navigate', (_e, url) => checkSignedIn(url));
+    loginWin.webContents.on('did-redirect-navigation', (_e, url) => checkSignedIn(url));
+    loginWin.on('closed', () => {
+      if (activeYouTubeLoginWin === loginWin) activeYouTubeLoginWin = null;
+      finish(false);
+    });
+
+    void loginWin.loadURL(loginUrl, { userAgent: FIREFOX_LOGIN_UA }).catch(() => {
+      finish(false);
+    });
+  });
+}
 
 function todayIsoLocal(): string {
   const now = new Date();
@@ -397,6 +511,105 @@ function registerIpcHandlers(): void {
     },
   );
 
+  ipcMain.handle('study:openYouTubeLogin', async () => {
+    return openYouTubeLoginWindow();
+  });
+
+  ipcMain.handle('study:exportBackup', async () => {
+    const today = todayIsoLocal();
+    const res = await dialog.showSaveDialog(mainWindow ?? undefined!, {
+      title: '导出 Study Studio 学习档案备份',
+      defaultPath: `study-studio-backup-${today}.json`,
+      filters: [{ name: 'Study Studio 备份文件 (*.json)', extensions: ['json'] }],
+    });
+    if (res.canceled || !res.filePath) return null;
+    const { schedule } = await ensureCatalogAndSchedule();
+    const safeConfig: StudioConfig = {
+      ...currentConfig,
+      ai: { ...currentConfig.ai, apiKey: '' },
+    };
+    const bundle = {
+      schema: 'study-studio-backup-v1',
+      exportedAt: new Date().toISOString(),
+      config: safeConfig,
+      schedule,
+      progress: currentProgress,
+      mistakes: currentMistakes,
+      customBoards: currentCustomBoards,
+      resources: currentResources,
+    };
+    fs.writeFileSync(res.filePath, `${JSON.stringify(bundle, null, 2)}\n`, 'utf8');
+    return { savedPath: res.filePath };
+  });
+
+  ipcMain.handle('study:importBackup', async () => {
+    const res = await dialog.showOpenDialog(mainWindow ?? undefined!, {
+      title: '选择 Study Studio 学习档案备份文件',
+      properties: ['openFile'],
+      filters: [{ name: 'Study Studio 备份文件 (*.json)', extensions: ['json'] }],
+    });
+    if (res.canceled || !res.filePaths.length) return null;
+    const raw = fs.readFileSync(res.filePaths[0], 'utf8');
+    const parsed = JSON.parse(raw) as {
+      schema?: string;
+      config?: Partial<StudioConfig>;
+      schedule?: ScheduleData;
+      progress?: ProgressData;
+      mistakes?: MistakeItem[];
+      customBoards?: CustomBoardsData;
+      resources?: ResourceLinkItem[];
+    };
+    if (parsed.schema !== 'study-studio-backup-v1') {
+      throw new Error('不是有效的 Study Studio 备份文件（schema 不匹配）');
+    }
+    if (parsed.config && typeof parsed.config === 'object') {
+      const preservedKey = currentConfig.ai.apiKey;
+      const nextCfg: StudioConfig = {
+        ...currentConfig,
+        ...parsed.config,
+        ai: {
+          ...currentConfig.ai,
+          ...(parsed.config.ai ?? {}),
+          apiKey: preservedKey,
+        },
+      };
+      currentConfig = saveConfig(nextCfg);
+      syncNativeTheme(currentConfig.theme);
+    }
+    if (parsed.schedule && Array.isArray(parsed.schedule.days)) {
+      currentSchedule = {
+        ...parsed.schedule,
+        summary: computeScheduleSummary(parsed.schedule.days, currentConfig.targetDate),
+      };
+      saveSchedule(currentSchedule, true);
+    }
+    if (parsed.progress && typeof parsed.progress === 'object') {
+      currentProgress = {
+        videoPositions: parsed.progress.videoPositions ?? {},
+        pdfPages: parsed.progress.pdfPages ?? {},
+        notes: Array.isArray(parsed.progress.notes) ? parsed.progress.notes : [],
+        dailyFocusSec: parsed.progress.dailyFocusSec ?? {},
+      };
+      saveProgress(currentProgress);
+    }
+    if (Array.isArray(parsed.mistakes)) {
+      currentMistakes = parsed.mistakes;
+      saveMistakes(currentMistakes);
+    }
+    if (parsed.customBoards && typeof parsed.customBoards === 'object') {
+      currentCustomBoards = parsed.customBoards;
+      saveCustomBoards(currentCustomBoards);
+    }
+    if (Array.isArray(parsed.resources)) {
+      currentResources = parsed.resources;
+      saveResources(currentResources);
+    }
+    return {
+      restored: true,
+      summary: `已恢复 ${currentSchedule?.days.length ?? 0} 天计划、${currentMistakes.length} 条复盘与 ${currentResources.length} 条网盘资料`,
+    };
+  });
+
   ipcMain.handle(
     'study:updateConfig',
     async (_event, patch: StudioConfigPatch, regenerateSchedule = false) => {
@@ -612,8 +825,15 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('study:openExternalFile', async (_event, filePath: string): Promise<void> => {
-    if (!filePath || !filePath.trim()) return;
-    await shell.openPath(path.resolve(filePath));
+    const target = filePath?.trim();
+    if (!target) return;
+    // The same bridge is used for local files and web links. Only http(s) URLs
+    // may leave the app; other external protocols stay blocked.
+    if (/^https?:\/\//i.test(target)) {
+      await shell.openExternal(new URL(target).toString());
+      return;
+    }
+    await shell.openPath(path.resolve(target));
   });
 
   ipcMain.handle('study:openDataFolder', async (): Promise<void> => {
@@ -780,13 +1000,51 @@ async function createMainWindow(): Promise<void> {
     } catch {
       // ignore
     }
-    guestContents.setWindowOpenHandler(({ url }) => {
-      if (/^https?:\/\//i.test(url)) {
-        setImmediate(() => {
-          if (!guestContents.isDestroyed()) {
-            void guestContents.loadURL(url);
+    const isGoogleLoginUrl = (url: string): boolean => {
+      try {
+        const parsed = new URL(url);
+        return (
+          parsed.protocol === 'https:' &&
+          (parsed.hostname === 'accounts.google.com' ||
+            parsed.hostname === 'accounts.youtube.com' ||
+            (parsed.hostname === 'www.youtube.com' && parsed.pathname === '/signin'))
+        );
+      } catch {
+        return false;
+      }
+    };
+
+    // Only allow http(s) navigation inside webviews; route Google sign-in into our
+    // dedicated same-partition login window so cookies are shared back to YouTube!
+    guestContents.on('will-navigate', (event, url) => {
+      if (!/^https?:\/\//i.test(url)) {
+        event.preventDefault();
+        return;
+      }
+      if (isGoogleLoginUrl(url)) {
+        event.preventDefault();
+        void openYouTubeLoginWindow(url).then(({ loggedIn }) => {
+          if (loggedIn && !guestContents.isDestroyed()) {
+            guestContents.reload();
           }
         });
+      }
+    });
+    guestContents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\//i.test(url)) {
+        if (isGoogleLoginUrl(url)) {
+          void openYouTubeLoginWindow(url).then(({ loggedIn }) => {
+            if (loggedIn && !guestContents.isDestroyed()) {
+              guestContents.reload();
+            }
+          });
+        } else {
+          setImmediate(() => {
+            if (!guestContents.isDestroyed()) {
+              void guestContents.loadURL(url);
+            }
+          });
+        }
       }
       return { action: 'deny' };
     });
@@ -812,6 +1070,9 @@ app.whenReady().then(async () => {
   }
 
   ensureDataDirs();
+  // Re-load config after app.whenReady() so Electron safeStorage can decrypt saved API Key
+  currentConfig = loadConfig();
+  configureWebviewSessionsSecurity();
   await startMediaServer();
   registerIpcHandlers();
 

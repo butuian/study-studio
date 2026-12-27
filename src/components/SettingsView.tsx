@@ -18,6 +18,7 @@ import {
   Check,
   CheckCircle2,
   Compass,
+  Download,
   Eye,
   FolderOpen,
   FolderPlus,
@@ -35,8 +36,10 @@ import {
   Sun,
   Terminal,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import type {
   AccentPresetId,
   AiMode,
@@ -92,6 +95,7 @@ export interface SettingsModalProps {
   onRemoveFolder: (folder: string) => Promise<void>;
   onRescanLibrary: () => Promise<void>;
   onOpenDataFolder: () => void;
+  onBackupRestored?: () => Promise<void>;
 }
 
 const SECTION_NAV: Array<{
@@ -240,6 +244,7 @@ export function SettingsModal({
   onRemoveFolder,
   onRescanLibrary,
   onOpenDataFolder,
+  onBackupRestored,
 }: SettingsModalProps) {
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(initialSection);
   const [peeking, setPeeking] = useState(false);
@@ -1206,6 +1211,52 @@ export function SettingsModal({
                     <span>打开目录</span>
                   </button>
                 </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-4 py-3.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[12.5px] font-semibold text-[var(--ink-primary)]">
+                      学习档案一键备份与迁移
+                    </p>
+                    <p className="mt-0.5 text-[11.5px] text-[var(--ink-muted)]">
+                      打包导出计划、进度、复盘库、自定义栏目与网盘资料（自动剔除 API Key，换电脑一键恢复）
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const res = await window.study.exportBackup();
+                          if (res?.savedPath) toast.success('已导出学习档案备份');
+                        } catch (err) {
+                          toast.error(`导出失败：${err instanceof Error ? err.message : String(err)}`);
+                        }
+                      }}
+                      className="cta-secondary pressable inline-flex h-8 cursor-pointer items-center gap-1.5 px-3 text-xs"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>导出备份</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const res = await window.study.importBackup();
+                          if (res?.restored) {
+                            await onBackupRestored?.();
+                            toast.success(res.summary || '已从备份恢复学习档案');
+                          }
+                        } catch (err) {
+                          toast.error(`恢复失败：${err instanceof Error ? err.message : String(err)}`);
+                        }
+                      }}
+                      className="soft-pill-inset pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>从备份恢复</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
 
@@ -1305,7 +1356,7 @@ export function SettingsModal({
 
                     <label className="flex flex-col gap-1">
                       <span className="text-xs font-medium text-[var(--ink-primary)]">
-                        API Key（仅保存在本地 data/config.json，不会上传）
+                        API Key（使用系统安全存储 safeStorage 加密存本地，绝不上传或写入备份）
                       </span>
                       <input
                         type="password"

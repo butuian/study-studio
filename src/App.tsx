@@ -52,10 +52,8 @@ import { AiDrawer, type AiAutoInjection } from './components/AiDrawer';
 
 const VIDEO_TABS: TopBarTabItem[] = [
   { id: 'local', label: '本地视频' },
-  { id: 'bilibili', label: 'B 站' },
-  { id: 'mooc', label: '大学 MOOC' },
+  { id: 'bilibili', label: 'bilibili' },
   { id: 'youtube', label: 'YouTube' },
-  { id: 'web', label: '网页播放' },
 ];
 
 const STUDY_TABS: TopBarTabItem[] = [
@@ -416,6 +414,7 @@ export const App: React.FC = () => {
                 isVisible={activeTab === 'video'}
                 mediaOrigin={studio.mediaOrigin}
                 catalog={studio.catalog}
+                schedule={studio.schedule}
                 progress={studio.progress}
                 config={studio.config}
                 target={videoTarget}
@@ -425,6 +424,9 @@ export const App: React.FC = () => {
                 onJumpToStudy={handleJumpToStudy}
                 onSaveVideoProgress={(videoId, cur, dur, done) =>
                   void studio.saveVideoProgress(videoId, cur, dur, done)
+                }
+                onToggleTaskDone={(date, blockId, done) =>
+                  void studio.toggleBlockDone(date, blockId, done)
                 }
                 onAskAi={(payload) => void handleAskAi(payload)}
                 onToggleCinemaAmbient={(next) =>
@@ -458,6 +460,7 @@ export const App: React.FC = () => {
                 onChangeTarget={setStudyTarget}
                 onOpenResources={() => setActiveTab('resources')}
                 onJumpToVideo={handleJumpToVideo}
+                onSavePdfPage={(bookId, page) => void studio.savePdfPage(bookId, page)}
                 onAskAi={(payload) => void handleAskAi(payload)}
                 onOpenExternal={(filePath) => void window.study.openExternalFile(filePath)}
                 onPickFolders={() => void studio.pickAndAddFolders()}
@@ -776,6 +779,7 @@ export const App: React.FC = () => {
               onRemoveFolder={studio.removeFolder}
               onRescanLibrary={studio.rescan}
               onOpenDataFolder={() => void window.study.openDataFolder()}
+              onBackupRestored={studio.reloadAll}
             />
           )}
         </AnimatePresence>

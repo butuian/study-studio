@@ -291,6 +291,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
         videoId: firstVideo,
         primaryBookId,
         studySubTab: subTab,
+        taskDate: dayPlan.date,
+        taskBlockId: block.id,
       };
     }
     return {
@@ -300,6 +302,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
       primaryBookId,
       secondaryBookId: block.secondaryBookId ?? unit?.answerBookId,
       studySubTab: subTab,
+      taskDate: dayPlan.date,
+      taskBlockId: block.id,
     };
   };
 

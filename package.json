@@ -3,6 +3,22 @@
   "version": "1.0.0",
   "description": "Study Studio — Local-first, AI-extensible desktop self-study workbench (Video Screening Room + Dual-Pane PDF Reader + Auto-Scheduler + Universal AI Assistant)",
   "license": "MIT",
+  "author": "Study Studio Contributors",
+  "keywords": [
+    "study",
+    "electron",
+    "react",
+    "ai",
+    "bilibili",
+    "youtube",
+    "ambient-light",
+    "pdf-reader",
+    "self-study",
+    "local-first"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "main": "dist-electron/main.cjs",
   "scripts": {
     "dev:renderer": "vite",
@@ -12,7 +28,10 @@
     "start": "electron .",
     "dev": "node scripts/dev.mjs",
     "icon": "electron scripts/build-icon.mjs --no-sandbox",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "test": "node scripts/run-tests.mjs",
+    "dist:dir": "npm run build && npx --yes electron-builder --dir --config electron-builder.json",
+    "dist:win": "npm run build && npx --yes electron-builder --win --config electron-builder.json"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",

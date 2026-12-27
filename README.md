@@ -46,10 +46,11 @@
   - **内嵌任意网页工具**：内置一键预设（剑桥词典、AnkiWeb 闪卡、多邻国、Excalidraw 白板、B 站学习区、飞书文档、Notion、GitHub），也可填任意网址常驻侧栏。
 - **让 AI 自主开发专属新窗口**：每个源文件都标好了 `[PART P01..P17]` 并配有 [AGENTS.md](./AGENTS.md) 与 [ARCHITECTURE.md](./ARCHITECTURE.md)。点击新手引导、侧栏或设置里的 **「复制 AI 定制窗口指令」** 发给 WorkBuddy / DeepSeek Harness / Claude Code / Codex / Cursor，AI 就能按统一液态玻璃视觉体系直接替你开发「背单词翻卡机」「番茄统计图表」「代码练习沙盒」等全新原生窗口！
 
-### 5. 双模放映室（本地 + B 站）、资料搜索与网盘导入、任务顺延修改
-- **双模放映室 + B 站 / YouTube 原生多层环境光与专注净化**：最顶层 TitleBar 一键切换 **`本地视频` | `B 站` | `大学 MOOC` | `YouTube` | `网页播放`**（后台常驻不重载）。本地视频自带 **7 天示例演示视频** `assets/sample-lesson.webm` 与实时边缘氛围光；**B 站与 YouTube 视频页**均原生注入 **3 层同心实时投影动态环境光（含自动黑边检测与暗色透明页面适配）** + 一键 **「专注净化」**（隐藏右侧推荐/广告/评论，只留播放器与分集/播放列表）。
-- **B 站 / YouTube 链接解析 + 当前网页提取排期（同步进「今日」与「计划」）**：支持粘贴 B 站多 P/合集或 YouTube 播放列表/长视频章节链接，也支持在放映室直接点 **「提取本页排期」** 从当前打开的 YouTube / B 站 / 网页 DOM 实时提取分集或章节一键拆进每日任务；全部同步展示在 **「今日」** 与 **「计划（总览/月历）」**，点「直达播放」绕过首页推荐直接空降该集。
-- **双栏 PDF 阅读 + 独立「搜索与网盘」侧栏**：支持 PDF 单/双栏对照与框选截题；左侧独立 **「搜索与网盘」** 常驻栏支持一键内嵌搜索 B 站/网盘/GitHub/知乎/百度学术并收藏当前页，粘贴百度/夸克/阿里云盘/115/蓝奏云分享口令可**自动提取链接与提取码**（保存在 `data/resources.json`）。
+### 5. 三模放映室（本地 + bilibili + YouTube）、资料搜索与网盘导入、任务顺延修改
+- **三模放映室 + bilibili / YouTube 原生多层环境光、专注净化与一键打卡闭环**：最顶层 TitleBar 一键切换 **`本地视频` | `bilibili` | `YouTube`**（后台常驻不重载）。本地视频自带 **7 天示例演示视频** `assets/sample-lesson.webm` 与实时边缘氛围光；**bilibili 与 YouTube 视频页**原生注入 **3 层同心实时投影动态环境光（含黑边检测与暗色透明适配）** + 一键 **「专注净化」**；从「今日」或「计划」点入任意课程任务后，放映室顶部会出现 **「当前任务：看完打卡 ✓ / 完成并看下一项 →」** 闭环条。YouTube 支持通过共享 Session 的独立登录小窗登录（若个别高风控账号仍被 Google 拦截，可免登录观看或点右侧按钮在系统浏览器打开）。
+- **bilibili / YouTube 链接解析 + 当前网页提取排期（同步进「今日」与「计划」）**：支持粘贴 bilibili 多 P/合集或 YouTube 播放列表/长视频章节链接（走 Chromium `net.fetch` 自动遵循系统代理），也支持在放映室点 **「提取本页排期」** 从当前网页 DOM 实时抓取；全部同步展示在 **「今日」** 与 **「计划（总览/月历）」**，点「直达播放」绕过首页推荐直接空降该集。
+- **双栏 PDF 阅读（含页码记忆）+ 独立「搜索与网盘」侧栏**：支持 PDF 单/双栏对照、**「第 N 页 · 记页」断点续读**与框选截题；左侧独立 **「搜索与网盘」** 常驻栏支持一键内嵌搜索并收藏当前页，粘贴百度/夸克/阿里云盘/115/蓝奏云分享口令可**自动提取链接与提取码**（保存在 `data/resources.json`）。
+- **安全加密与一键档案迁移**：设置里的 AI API Key 通过 Electron 原生 **`safeStorage`**（Windows DPAPI / macOS Keychain）加密落盘；支持在「设置 → 本地资料库」一键**导出/恢复学习档案备份**（自动剔除 API Key）。
 - **任务修改与推后顺延面板**：点击今日页「调整/顺延」或左下角日程图标，可一键将今日未完成任务推后 1/2/3/7 天或移至指定日期、整体计划向后顺延 N 天、或对单条任务改期/编辑/新增/删除（全程支持一键撤销）。
 - **默认纯黑界面 + 悬浮外观工坊（`Ctrl+,`）**：开箱即默认纯黑深色模式（`obsidian`），同时支持浅/深各 5 套配色、自定义调色盘、玻璃质感、字号密度与「按住预览」透视。
 
@@ -78,10 +79,12 @@ npm start
 npm run dev
 ```
 
-类型检查与重绘图标：
+类型检查、单元测试、打包独立安装包与重绘图标：
 
 ```bash
 npm run typecheck
+npm test            # 运行核心排期、顺延、bilibili/YouTube 与网盘解析单元测试
+npm run dist:win    # 使用 electron-builder 构建独立 Windows 安装包与便携压缩包到 release/
 npm run icon
 ```
 
@@ -131,6 +134,15 @@ npm run icon
 - **[AGENTS.md](./AGENTS.md)**：给 AI Agent（WorkBuddy / DeepSeek Harness / Claude Code / Codex / Cursor）看的一键部署与自主二次改造手册。
 - **[skills/study-studio-assistant/SKILL.md](./skills/study-studio-assistant/SKILL.md)**：可直接导入 WorkBuddy / OpenClaw 等桌面智能体的标准 Skill 文件。
 - **[docs/SCHEDULE_SCHEMA.md](./docs/SCHEDULE_SCHEMA.md)**：AI 定制学习计划的标准 JSON 协议与示例（见 `templates/schedule.example.json`）。
+
+---
+
+## 隐私、安全与第三方服务声明 / Privacy & Disclaimer
+
+- **纯本地优先、零遥测**：所有学习计划、笔记、复盘库、网盘收藏与配置仅保存在本机 `data/` 目录，Study Studio 不收集也不上传任何用户数据。
+- **凭证保护**：用户在设置中填写的 AI API Key 仅通过操作系统安全存储（Electron `safeStorage`）加密存于本地 `data/config.json`，且导出学习档案备份时会自动剔除。
+- **网络权限收口**：内嵌网页（`<webview>`）仅允许 `http://` / `https://` 协议导航，默认拒绝定位、通知、摄像头、麦克风等非必要权限请求。
+- **第三方平台说明**：本项目为独立开源学习工具，与 bilibili、YouTube / Google、豆包、DeepSeek、Kimi、通义千问、腾讯元宝、WorkBuddy 等第三方平台均无隶属或合作关系；「专注净化」仅作为个人学习时的页面视觉简化辅助选项，请遵守各平台用户协议与当地法律法规。
 
 ---
 

@@ -12,7 +12,9 @@
 ```bash
 npm install
 npm run typecheck   # 同时检查 Renderer (tsconfig.json) 与 Electron Main (tsconfig.electron.json)
+npm test            # 运行核心逻辑单元测试（Node 原生 node:test，无需额外依赖）
 npm run build       # Vite 构建 dist/ + esbuild 构建 dist-electron/{main,preload}.cjs
+npm run dist:win    # 使用 electron-builder 构建 Windows 独立安装包与便携版到 release/
 npm start           # 启动生产构建桌面端
 ```
 

@@ -448,7 +448,7 @@ export interface CaptureRect {
 export type CoreNavTab = 'today' | 'video' | 'study' | 'resources' | 'roadmap' | 'mistakes';
 export type NavTab = CoreNavTab | `custom:${string}`;
 
-export type VideoSubTab = 'local' | 'bilibili' | 'mooc' | 'youtube' | 'web';
+export type VideoSubTab = 'local' | 'bilibili' | 'youtube';
 
 export type StudySubTab = 'textbook' | 'workbook' | 'drill' | 'answer' | 'reference' | 'all';
 

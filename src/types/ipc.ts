@@ -38,6 +38,9 @@ export interface StudyApi {
   saveResources(items: ResourceLinkItem[]): Promise<ResourceLinkItem[]>;
   resolveBiliCourse(urlOrBvid: string): Promise<BiliCoursePreview>;
   importBiliCourseSchedule(options: BiliScheduleImportOptions): Promise<ScheduleData>;
+  openYouTubeLogin(): Promise<{ loggedIn: boolean }>;
+  exportBackup(): Promise<{ savedPath: string } | null>;
+  importBackup(): Promise<{ restored: boolean; summary?: string } | null>;
   updateConfig(patch: StudioConfigPatch, regenerateSchedule?: boolean): Promise<{
     config: StudioConfig;
     schedule: ScheduleData;

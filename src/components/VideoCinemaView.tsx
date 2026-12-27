@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Check,
   CalendarPlus,
   Camera,
   CheckCircle2,
@@ -27,6 +28,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  SkipForward,
   Sparkles,
   Volume2,
   VolumeX,
@@ -38,6 +40,7 @@ import type {
   CourseUnit,
   FocusTarget,
   ProgressData,
+  ScheduleData,
   StudioConfig,
   StudySubTab,
   VideoItem,
@@ -56,6 +59,7 @@ export interface VideoCinemaViewProps {
   isVisible: boolean;
   mediaOrigin: string;
   catalog: CatalogData;
+  schedule: ScheduleData;
   progress: ProgressData;
   config: StudioConfig;
   target: FocusTarget | null;
@@ -69,6 +73,7 @@ export interface VideoCinemaViewProps {
     durationSec: number,
     completed?: boolean,
   ) => void;
+  onToggleTaskDone?: (date: string, blockId: string, done: boolean) => void;
   onAskAi: (payload: AskAiPayload) => void;
   onToggleCinemaAmbient?: (next: boolean) => void;
   onPickFolders: () => void;
@@ -80,15 +85,14 @@ const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 
 const WEB_SUBTAB_URLS: Record<Exclude<VideoSubTab, 'local'>, string> = {
   bilibili: 'https://www.bilibili.com/',
-  mooc: 'https://www.icourse163.org/',
   youtube: 'https://www.youtube.com/',
-  web: 'https://www.coursera.org/',
 };
 
 export function VideoCinemaView({
   isVisible,
   mediaOrigin,
   catalog,
+  schedule,
   progress,
   config,
   target,
@@ -97,6 +101,7 @@ export function VideoCinemaView({
   onChangeTarget,
   onJumpToStudy,
   onSaveVideoProgress,
+  onToggleTaskDone,
   onAskAi,
   onToggleCinemaAmbient,
   onPickFolders,
@@ -160,6 +165,8 @@ export function VideoCinemaView({
   const webviewRef = useRef<ElectronWebviewElement | null>(null);
   const webStageRef = useRef<HTMLDivElement | null>(null);
   const lastWebSubTabRef = useRef<Exclude<VideoSubTab, 'local'> | null>(null);
+  const initialWebSrcRef = useRef<string>('https://www.bilibili.com/');
+  const pendingWebUrlRef = useRef<string | null>(null);
   const webDomReadyRef = useRef(false);
   const lastAmbientDrawRef = useRef(0);
   const lastSavedAtRef = useRef(0);
@@ -167,6 +174,7 @@ export function VideoCinemaView({
   const [webMounted, setWebMounted] = useState(false);
   const [webUrlDraft, setWebUrlDraft] = useState('https://www.bilibili.com/');
   const [webActiveUrl, setWebActiveUrl] = useState('https://www.bilibili.com/');
+  const [loggingInYt, setLoggingInYt] = useState(false);
   const [biliAmbientOn, setBiliAmbientOn] = useState<boolean>(
     () => config.appearance?.cinemaAmbient ?? true,
   );
@@ -235,46 +243,53 @@ export function VideoCinemaView({
     onOpenBiliImport(curUrl, null);
   }, [onOpenBiliImport, webActiveUrl]);
 
-  // Mount Keep-Alive webview on first web tab visit; only navigate when switching to a DIFFERENT web site tab
-  useEffect(() => {
-    if (activeSubTab === 'local') return;
-    setWebMounted(true);
-    if (lastWebSubTabRef.current !== activeSubTab) {
-      const presetUrl = WEB_SUBTAB_URLS[activeSubTab];
-      lastWebSubTabRef.current = activeSubTab;
-      setWebUrlDraft(presetUrl);
-      setWebActiveUrl(presetUrl);
-      try {
-        void webviewRef.current?.loadURL(presetUrl);
-      } catch {
-        // ignore if webview not attached yet (src prop handles initial load)
+  const navigateWebview = useCallback(
+    (url: string) => {
+      setWebUrlDraft(url);
+      setWebActiveUrl(url);
+      if (!webMounted) {
+        initialWebSrcRef.current = url;
+        pendingWebUrlRef.current = null;
+        setWebMounted(true);
+        return;
       }
-    }
-  }, [activeSubTab]);
+      if (webDomReadyRef.current && webviewRef.current) {
+        pendingWebUrlRef.current = null;
+        try {
+          void webviewRef.current.loadURL(url).catch(() => {});
+        } catch {
+          pendingWebUrlRef.current = url;
+        }
+      } else {
+        pendingWebUrlRef.current = url;
+      }
+    },
+    [webMounted],
+  );
 
-  // Direct episode jump when clicking a Bilibili/web-linked task from TodayView!
+  // Direct episode jump when clicking a Bilibili/YouTube/web-linked task from TodayView or Plan!
+  // Runs BEFORE the activeSubTab preset effect so clicking a task jumps directly without touching homepage first.
   useEffect(() => {
     if (!target?.webUrl) return;
     const url = target.webUrl.trim();
     if (!url) return;
-    const sub: Exclude<VideoSubTab, 'local'> = /bilibili\.com|b23\.tv/i.test(url)
-      ? 'bilibili'
-      : /icourse163\.org/i.test(url)
-        ? 'mooc'
-        : /youtube\.com|youtu\.be/i.test(url)
-          ? 'youtube'
-          : 'web';
+    const sub: Exclude<VideoSubTab, 'local'> = /youtube\.com|youtu\.be/i.test(url)
+      ? 'youtube'
+      : 'bilibili';
     lastWebSubTabRef.current = sub;
-    setWebMounted(true);
     onSelectSubTab(sub);
-    setWebUrlDraft(url);
-    setWebActiveUrl(url);
-    try {
-      void webviewRef.current?.loadURL(url);
-    } catch {
-      // initial mount uses src={webActiveUrl}
+    navigateWebview(url);
+  }, [target?.webUrl, onSelectSubTab, navigateWebview]);
+
+  // Mount Keep-Alive webview on first web tab visit; only navigate when switching to a DIFFERENT web site tab
+  useEffect(() => {
+    if (activeSubTab === 'local') return;
+    if (lastWebSubTabRef.current !== activeSubTab) {
+      const presetUrl = WEB_SUBTAB_URLS[activeSubTab];
+      lastWebSubTabRef.current = activeSubTab;
+      navigateWebview(presetUrl);
     }
-  }, [target?.webUrl, onSelectSubTab]);
+  }, [activeSubTab, navigateWebview]);
 
   // Sync address bar & apply Bilibili multi-layer ambient light + focus mode on navigation
   useEffect(() => {
@@ -291,6 +306,18 @@ export function VideoCinemaView({
     };
     const handleReady = () => {
       webDomReadyRef.current = true;
+      if (pendingWebUrlRef.current) {
+        const pending = pendingWebUrlRef.current;
+        pendingWebUrlRef.current = null;
+        try {
+          if (el.getURL() !== pending) {
+            void el.loadURL(pending).catch(() => {});
+            return;
+          }
+        } catch {
+          // ignore
+        }
+      }
       injectBiliEnhance();
       window.setTimeout(() => injectBiliEnhance(), 700);
     };
@@ -457,6 +484,51 @@ export function VideoCinemaView({
     });
   };
 
+  // Resolve active study task & next playable video task for zero-friction check-off inside Screening Room
+  const { activeTaskContext, nextTaskTarget } = useMemo(() => {
+    if (!target?.taskDate || !target?.taskBlockId) {
+      return { activeTaskContext: null, nextTaskTarget: null };
+    }
+    const dayIdx = schedule.days.findIndex((d) => d.date === target.taskDate);
+    if (dayIdx < 0) return { activeTaskContext: null, nextTaskTarget: null };
+    const day = schedule.days[dayIdx];
+    const bIdx = day.blocks.findIndex((b) => b.id === target.taskBlockId);
+    if (bIdx < 0) return { activeTaskContext: null, nextTaskTarget: null };
+    const block = day.blocks[bIdx];
+
+    let nextTarget: FocusTarget | null = null;
+    outer: for (let di = dayIdx; di < schedule.days.length; di += 1) {
+      const d = schedule.days[di];
+      const startBi = di === dayIdx ? bIdx + 1 : 0;
+      for (let bi = startBi; bi < d.blocks.length; bi += 1) {
+        const cand = d.blocks[bi];
+        if (cand.webUrl) {
+          nextTarget = {
+            mode: 'video',
+            webUrl: cand.webUrl,
+            taskDate: d.date,
+            taskBlockId: cand.id,
+          };
+          break outer;
+        }
+        if (cand.videoIds && cand.videoIds.length > 0) {
+          nextTarget = {
+            mode: 'video',
+            unitId: cand.unitId,
+            videoId: cand.videoIds[0],
+            taskDate: d.date,
+            taskBlockId: cand.id,
+          };
+          break outer;
+        }
+      }
+    }
+    return {
+      activeTaskContext: { date: day.date, block },
+      nextTaskTarget: nextTarget,
+    };
+  }, [schedule.days, target?.taskDate, target?.taskBlockId]);
+
   const pct = durationSec > 0 ? Math.min(100, (currentSec / durationSec) * 100) : 0;
   const showAmbient = ambientEnabled && !isWebMode && Boolean(activeVideo);
 
@@ -472,6 +544,72 @@ export function VideoCinemaView({
             className="cinema-ambient-bg h-full w-full object-cover"
           />
           <div className="cinema-ambient-veil absolute inset-0" />
+        </div>
+      )}
+
+      {/* Active Task Check-Off & Next-Episode Bar (bridges Screening Room directly to Today/Plan) */}
+      {activeTaskContext && onToggleTaskDone && (
+        <div
+          className={`relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-[12px] px-3.5 py-1.5 text-xs ${
+            showAmbient ? 'cinema-glass' : 'glass-panel'
+          }`}
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <span
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{
+                backgroundColor: activeTaskContext.block.done
+                  ? 'var(--tone-sage)'
+                  : 'var(--accent-primary)',
+              }}
+            />
+            <span className="shrink-0 text-[11px] text-[var(--ink-muted)]">当前任务</span>
+            <span
+              className={`truncate font-medium ${
+                activeTaskContext.block.done
+                  ? 'line-through text-[var(--ink-muted)]'
+                  : 'text-[var(--ink-primary)]'
+              }`}
+            >
+              {activeTaskContext.block.title}
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                onToggleTaskDone(
+                  activeTaskContext.date,
+                  activeTaskContext.block.id,
+                  !activeTaskContext.block.done,
+                )
+              }
+              className={`pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-3 text-[11.5px] font-medium ${
+                activeTaskContext.block.done ? 'soft-pill-inset text-[var(--tone-sage)]' : 'cta-pill'
+              }`}
+            >
+              <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+              <span>{activeTaskContext.block.done ? '已完成（点击撤销）' : '看完打卡'}</span>
+            </button>
+
+            {nextTaskTarget && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!activeTaskContext.block.done) {
+                    onToggleTaskDone(activeTaskContext.date, activeTaskContext.block.id, true);
+                  }
+                  onChangeTarget(nextTaskTarget);
+                }}
+                className="cta-secondary pressable inline-flex h-7 cursor-pointer items-center gap-1 px-3 text-[11.5px]"
+                title="标记本项完成并立即跳到下一节计划视频"
+              >
+                <span>完成并看下一项</span>
+                <SkipForward className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -556,7 +694,7 @@ export function VideoCinemaView({
         </header>
       )}
 
-      {/* Keep-Alive Web Player Stage (Bilibili / MOOC / YouTube — stays alive across switches!) */}
+      {/* Keep-Alive Web Player Stage (bilibili / YouTube — stays alive across page switches!) */}
       {webMounted && (
         <div
           className={`relative z-10 min-h-0 flex-1 flex-col gap-2.5 overflow-hidden ${
@@ -594,20 +732,14 @@ export function VideoCinemaView({
                 let next = webUrlDraft.trim();
                 if (!next) return;
                 if (!/^https?:\/\//i.test(next)) next = `https://${next}`;
-                setWebUrlDraft(next);
-                setWebActiveUrl(next);
-                try {
-                  void webviewRef.current?.loadURL(next);
-                } catch {
-                  // ignore
-                }
+                navigateWebview(next);
               }}
               className="flex min-w-0 flex-1 items-center"
             >
               <input
                 value={webUrlDraft}
                 onChange={(e) => setWebUrlDraft(e.target.value)}
-                placeholder="输入 B 站 / 课程网页链接按 Enter 访问…"
+                placeholder="输入 bilibili / YouTube / 课程网页链接按 Enter 访问…"
                 className="soft-pill-inset h-7.5 w-full rounded-full px-3.5 font-mono text-[11.5px] text-[var(--ink-primary)] outline-none"
               />
             </form>
@@ -660,6 +792,28 @@ export function VideoCinemaView({
               <Camera className="h-3.5 w-3.5" />
               <span>截当前帧问 AI</span>
             </button>
+            {activeSubTab === 'youtube' && (
+              <button
+                type="button"
+                disabled={loggingInYt}
+                onClick={async () => {
+                  setLoggingInYt(true);
+                  try {
+                    const res = await window.study.openYouTubeLogin();
+                    if (res?.loggedIn) {
+                      webviewRef.current?.reload();
+                    }
+                  } finally {
+                    setLoggingInYt(false);
+                  }
+                }}
+                className="cta-secondary pressable inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 px-2.5 text-[11.5px] disabled:opacity-50"
+                title="打开与放映室共享登录态的独立小窗登录 Google / YouTube（登录完成后自动刷新同步）"
+              >
+                <ExternalLink className="h-3 w-3" />
+                <span>{loggingInYt ? '登录中…' : '登录账号'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void window.study.openExternalFile(webActiveUrl)}
@@ -675,7 +829,7 @@ export function VideoCinemaView({
           >
             <webview
               ref={webviewRef}
-              src={webActiveUrl}
+              src={initialWebSrcRef.current}
               partition="persist:study-video-web"
               allowpopups={'true' as unknown as boolean}
               className="h-full w-full border-0"
@@ -691,7 +845,7 @@ export function VideoCinemaView({
             <Film className="mb-3 h-8 w-8 text-[var(--ink-muted)]" />
             <h2 className="text-[17px] font-semibold text-[var(--ink-primary)]">本地放映室还没有视频</h2>
             <p className="mt-1.5 text-[13px] text-[var(--ink-secondary)]">
-              你可以直接点最顶栏的「B 站 / 大学 MOOC / YouTube」看网页课程（常驻不重载），也可以载入自带演示视频的 7 天示例，或导入本地视频文件夹。
+              你可以直接点最顶栏的「bilibili / YouTube」看网页课程（常驻不重载），也可以载入自带演示视频的 7 天示例，或导入本地视频文件夹。
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <button
@@ -700,7 +854,7 @@ export function VideoCinemaView({
                 className="cta-pill pressable inline-flex h-10 cursor-pointer items-center gap-2 px-5 text-[13px]"
               >
                 <Globe className="h-4 w-4" />
-                <span>直接看 B 站课程</span>
+                <span>直接看 bilibili 课程</span>
               </button>
               {onLoadSampleSchedule && (
                 <button

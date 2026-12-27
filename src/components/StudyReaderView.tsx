@@ -9,8 +9,9 @@
  * ============================================================================
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  Bookmark,
   BookOpen,
   Cloud,
   Columns2,
@@ -42,6 +43,7 @@ export interface StudyReaderViewProps {
   onChangeTarget: (next: FocusTarget) => void;
   onOpenResources: () => void;
   onJumpToVideo: (unitId: string) => void;
+  onSavePdfPage?: (bookId: string, page: number) => void;
   onAskAi: (payload: AskAiPayload) => void;
   onOpenExternal: (filePath: string) => void;
   onPickFolders: () => void;
@@ -65,12 +67,15 @@ export function StudyReaderView({
   onChangeTarget,
   onOpenResources,
   onJumpToVideo,
+  onSavePdfPage,
   onAskAi,
   onOpenExternal,
   onPickFolders,
 }: StudyReaderViewProps) {
   const [splitMode, setSplitMode] = useState(false);
   const [captureActive, setCaptureActive] = useState(false);
+  const [pageInput, setPageInput] = useState('1');
+  const [jumpSeq, setJumpSeq] = useState(0);
 
   const filteredBooks = useMemo(() => {
     const cat = SUBTAB_TO_CAT[activeSubTab];
@@ -86,6 +91,12 @@ export function StudyReaderView({
     }
     return filteredBooks[0] ?? catalog.books[0];
   }, [catalog.books, filteredBooks, target?.primaryBookId]);
+
+  useEffect(() => {
+    if (!primaryBook) return;
+    const saved = progress.pdfPages[primaryBook.id] ?? 1;
+    setPageInput(String(saved));
+  }, [primaryBook?.id, progress.pdfPages]);
 
   const secondaryBook: PdfBook | undefined = useMemo(() => {
     if (target?.secondaryBookId) {
@@ -169,6 +180,37 @@ export function StudyReaderView({
         </div>
 
         <div className="flex items-center gap-2">
+          {primaryBook && onSavePdfPage && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const pg = Math.max(1, Math.floor(Number(pageInput) || 1));
+                setPageInput(String(pg));
+                onSavePdfPage(primaryBook.id, pg);
+                setJumpSeq((s) => s + 1);
+              }}
+              className="soft-pill-inset inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs"
+              title="输入页码按回车可跳页并自动记住断点，下次打开直接续读"
+            >
+              <Bookmark className="h-3 w-3 text-[var(--ink-muted)]" />
+              <span className="text-[11px] text-[var(--ink-muted)]">第</span>
+              <input
+                type="number"
+                min={1}
+                value={pageInput}
+                onChange={(e) => setPageInput(e.target.value)}
+                className="w-11 bg-transparent text-center font-mono text-xs text-[var(--ink-primary)] outline-none"
+              />
+              <span className="text-[11px] text-[var(--ink-muted)]">页</span>
+              <button
+                type="submit"
+                className="pressable ml-0.5 cursor-pointer rounded-full bg-[var(--surface-solid)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-primary)]"
+              >
+                记页
+              </button>
+            </form>
+          )}
+
           {target?.unitId && (
             <button
               type="button"
@@ -218,7 +260,7 @@ export function StudyReaderView({
         {primaryBook && (
           <div className="glass-panel flex min-w-0 flex-1 overflow-hidden rounded-[16px]">
             <iframe
-              key={primaryBook.id}
+              key={`${primaryBook.id}_${jumpSeq}`}
               title={primaryBook.title}
               src={pdfFileUrl(mediaOrigin, primaryBook.path, progress.pdfPages[primaryBook.id])}
               className="h-full w-full border-0"
