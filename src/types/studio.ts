@@ -226,6 +226,33 @@ export interface ResourceLinkItem {
   createdAt: string;
 }
 
+export interface BiliEpisodeItem {
+  index: number;
+  title: string;
+  durationSec: number;
+  url: string;
+  bvid: string;
+  page?: number;
+}
+
+export interface BiliCoursePreview {
+  bvid: string;
+  title: string;
+  owner: string;
+  pic?: string;
+  totalDurationSec: number;
+  sourceKind: 'single' | 'multipage' | 'season';
+  episodes: BiliEpisodeItem[];
+}
+
+export interface BiliScheduleImportOptions {
+  preview: BiliCoursePreview;
+  startDate: string;
+  dailyMinutes: number;
+  selectedIndices?: number[];
+  mode: 'append' | 'replace';
+}
+
 export type ScheduleMutationAction =
   | {
       kind: 'postpone_day';
@@ -244,12 +271,12 @@ export type ScheduleMutationAction =
       kind: 'update_block';
       date: string;
       blockId: string;
-      patch: Partial<Pick<TaskBlock, 'title' | 'subtitle' | 'estimatedMin' | 'type'>>;
+      patch: Partial<Pick<TaskBlock, 'title' | 'subtitle' | 'estimatedMin' | 'type' | 'webUrl'>>;
     }
   | {
       kind: 'add_block';
       date: string;
-      block: Pick<TaskBlock, 'type' | 'title' | 'subtitle' | 'estimatedMin'>;
+      block: Pick<TaskBlock, 'type' | 'title' | 'subtitle' | 'estimatedMin' | 'webUrl'>;
     }
   | {
       kind: 'delete_block';
@@ -318,6 +345,9 @@ export interface TaskBlock {
   estimatedMin: number;
   unitId?: string;
   videoIds?: string[];
+  webUrl?: string;
+  biliBvid?: string;
+  biliPart?: number;
   bookId?: string;
   secondaryBookId?: string;
   done: boolean;
@@ -434,6 +464,7 @@ export interface FocusTarget {
   mode: 'video' | 'pdf';
   unitId?: string;
   videoId?: string;
+  webUrl?: string;
   primaryBookId?: string;
   secondaryBookId?: string;
   studySubTab?: StudySubTab;

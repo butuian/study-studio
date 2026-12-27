@@ -47,8 +47,9 @@
 - **让 AI 自主开发专属新窗口**：每个源文件都标好了 `[PART P01..P17]` 并配有 [AGENTS.md](./AGENTS.md) 与 [ARCHITECTURE.md](./ARCHITECTURE.md)。点击新手引导、侧栏或设置里的 **「复制 AI 定制窗口指令」** 发给 WorkBuddy / DeepSeek Harness / Claude Code / Codex / Cursor，AI 就能按统一液态玻璃视觉体系直接替你开发「背单词翻卡机」「番茄统计图表」「代码练习沙盒」等全新原生窗口！
 
 ### 5. 双模放映室（本地 + B 站）、资料搜索与网盘导入、任务顺延修改
-- **双模放映室**：支持本地 HTTP Range 视频流播放（自带 **7 天示例演示视频** `assets/sample-lesson.webm`、倍速/断点续播与 **64×36 实时边缘氛围光**），一键切换 **网页播放（B 站 / 中国大学 MOOC / YouTube / Coursera）** 并后台常驻不重载，同样支持「截当前帧问 AI」。
-- **双栏 PDF 阅读 + 资料搜索与网盘链接导入**：支持 PDF 单/双栏对照与框选截题；新增 **「搜索与网盘」** 子页，支持一键内嵌搜索 B 站/网盘/GitHub/知乎/百度学术并收藏当前页，粘贴百度/夸克/阿里云盘/115/蓝奏云分享口令可**自动提取链接与提取码**（保存在 `data/resources.json`）。
+- **双模放映室 + B 站原生多层环境光与专注净化**：最顶层 TitleBar 一键切换 **`本地视频` | `B 站` | `大学 MOOC` | `YouTube` | `网页播放`**（后台常驻不重载）。本地视频自带 **7 天示例演示视频** `assets/sample-lesson.webm` 与实时边缘氛围光；B 站视频页原生注入 **3 层同心实时投影动态环境光（含自动黑边检测与暗色透明页面适配）** + 一键 **「专注净化」**（隐藏右侧推荐/广告/评论，只留播放器与分 P 目录）。
+- **B 站视频 / 合集链接自动拆课排期 + 任务直达播放**：粘贴任意 B 站单视频、多 P 分集课、`ugc_season` 合集或 `b23.tv` 短链（或在放映室点「识别本课排期」），自动抓取全部分集标题与精确时长，按每日时长与倍速一键排入日程；每条任务绑定 `BV号 + ?p=k`，在今日页点击「直达播放」绕过 B 站首页直接空降该集。
+- **双栏 PDF 阅读 + 独立「搜索与网盘」侧栏**：支持 PDF 单/双栏对照与框选截题；左侧独立 **「搜索与网盘」** 常驻栏支持一键内嵌搜索 B 站/网盘/GitHub/知乎/百度学术并收藏当前页，粘贴百度/夸克/阿里云盘/115/蓝奏云分享口令可**自动提取链接与提取码**（保存在 `data/resources.json`）。
 - **任务修改与推后顺延面板**：点击今日页「调整/顺延」或左下角日程图标，可一键将今日未完成任务推后 1/2/3/7 天或移至指定日期、整体计划向后顺延 N 天、或对单条任务改期/编辑/新增/删除（全程支持一键撤销）。
 - **默认纯黑界面 + 悬浮外观工坊（`Ctrl+,`）**：开箱即默认纯黑深色模式（`obsidian`），同时支持浅/深各 5 套配色、自定义调色盘、玻璃质感、字号密度与「按住预览」透视。
 
@@ -107,9 +108,9 @@ npm run icon
 | **P03** | `electron/main.ts` | Electron 主进程、本地流媒体 HTTP 服务、系统选目录/上传计划文件、文件热更新 |
 | **P04** | `electron/preload.ts` | `contextBridge` 隔离安全桥接层 |
 | **P05** | `electron/store.ts` | 本地 `data/*.json`（含 `custom-tabs.json`）原子持久化与外部修改监听 |
-| **P06** | `electron/scanner.ts` | 通用本地视频/PDF 递归扫描与目录自动分组 |
+| **P06** | `electron/scanner.ts` & `electron/bilibili.ts` | 本地视频/PDF 递归扫描 + B 站多 P/合集链接解析与自动排期引擎 |
 | **P07** | `electron/scheduler.ts` | 自动排期、5 场景差异化示例计划、AI JSON 计划校验导入 |
-| **P08** | `src/lib/appearance.ts` & `src/index.css` | 实时外观引擎（页面配色/自定义色盘/玻璃质感/圆角/光晕） |
+| **P08** | `src/lib/appearance.ts`, `bilibiliAmbient.ts` & `src/index.css` | 实时外观引擎 + B 站 3 层实时投影动态环境光与专注净化注入器 |
 | **P09** | `src/lib/aiProviders.ts` | 国内外 AI 预设（豆包/DeepSeek/通义/Kimi/智谱/元宝/Ollama）、SSE 流式客户端与提示词生成器 |
 | **P10** | `src/lib/scenes.ts`, `format.ts`, `motion.ts` | 5 大学习场景预设、常用网页学习工具预设、格式化与动效参数 |
 | **P11** | `src/hooks/useStudioData.ts` | 前端单一状态中枢（乐观更新、自定义栏目、热重载、撤销） |
@@ -120,6 +121,7 @@ npm run icon
 | **P16** | `src/components/OnboardingWizard.tsx` | 首次启动 5 步交互式新手引导弹窗（含功能导览、Agent 部署指南与 B 站等常驻勾选） |
 | **P17** | `src/components/AddTabModal.tsx` | 「+ 添加栏目」弹窗（笔记板 / 网页工具预设 / AI 定制窗口指令） |
 | **P18** | `src/components/TaskRescheduleModal.tsx` | 可推后延迟的任务修改与顺延弹窗（支持整体顺延、单条改期与增删改任务） |
+| **P19** | `src/components/BiliImportModal.tsx` | B 站课程/合集链接解析与自动拆解排期弹窗 |
 
 ---
 

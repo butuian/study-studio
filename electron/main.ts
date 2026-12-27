@@ -32,6 +32,8 @@ import {
 import type {
   AiChatMessage,
   AskAiPayload,
+  BiliCoursePreview,
+  BiliScheduleImportOptions,
   CatalogData,
   CustomBoardCard,
   CustomBoardsData,
@@ -57,6 +59,7 @@ import {
   toggleBlockDone as applyToggleBlockDone,
   toggleLowEnergyDay as applyToggleLowEnergyDay,
 } from './scheduler';
+import { buildScheduleFromBiliCourse, resolveBiliCourse } from './bilibili';
 import {
   clearUndoSchedule,
   createEmptyCatalog,
@@ -376,6 +379,23 @@ function registerIpcHandlers(): void {
     saveSchedule(currentSchedule, true);
     return currentSchedule;
   });
+
+  ipcMain.handle(
+    'study:resolveBiliCourse',
+    async (_event, urlOrBvid: string): Promise<BiliCoursePreview> => {
+      return resolveBiliCourse(urlOrBvid);
+    },
+  );
+
+  ipcMain.handle(
+    'study:importBiliCourseSchedule',
+    async (_event, options: BiliScheduleImportOptions): Promise<ScheduleData> => {
+      const { schedule } = await ensureCatalogAndSchedule();
+      currentSchedule = buildScheduleFromBiliCourse(options, currentConfig, schedule);
+      saveSchedule(currentSchedule, true);
+      return currentSchedule;
+    },
+  );
 
   ipcMain.handle(
     'study:updateConfig',

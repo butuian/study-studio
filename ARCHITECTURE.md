@@ -67,6 +67,7 @@
 | 改 5 步新手引导、部署指南或常驻网页预设 | `src/components/OnboardingWizard.tsx` & `AddTabModal.tsx` | `FEATURE_CARDS`、`PINNABLE_WEB_APPS` 与 `QUICK_AI_CHOICES` |
 | 改资料搜索源或网盘口令解析规则 | `src/components/ResourceHubPanel.tsx` | `SEARCH_ENGINES` 与 `parseShareText()` |
 | 改任务推后顺延与修改逻辑 | `electron/scheduler.ts` & `src/components/TaskRescheduleModal.tsx` | `mutateSchedulePlan()` 与弹窗快捷顺延按钮 |
+| 改 B 站链接解析、自动拆课或环境光效果 | `electron/bilibili.ts` & `src/lib/bilibiliAmbient.ts` | `resolveBiliCourse()`、`buildScheduleFromBiliCourse()` 与 3 层 `layerConfigs` |
 | 改外观默认颜色/新增色板 | `src/lib/appearance.ts` | `LIGHT_PALETTES` / `DARK_PALETTES` / `ACCENT_PRESETS` |
 | 改全局玻璃模糊度/按钮手感 | `src/index.css` | `.glass-panel` / `.cta-pill` / `.cinema-ambient-*` |
 | 改顶部栏按钮或品牌 Logo | `src/components/TitleBar.tsx` | 左侧品牌锚点与右侧图标按钮区 |

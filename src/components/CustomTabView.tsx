@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import type { CustomBoardCard, CustomTabItem } from '../types/studio';
 import type { ElectronWebviewElement } from '../types/webview';
+import { buildBiliAmbientScript } from '../lib/bilibiliAmbient';
 
 export interface CustomTabViewProps {
   tab: CustomTabItem;
@@ -54,19 +55,45 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
     if (tab.kind !== 'web') return;
     const el = webviewRef.current;
     if (!el) return;
+    let ready = false;
+    const applyIfBili = (urlHint?: string) => {
+      if (!ready) return;
+      const u = urlHint || activeUrl;
+      if (!/bilibili\.com/i.test(u)) return;
+      const script = buildBiliAmbientScript({
+        ambient: true,
+        focus: false,
+        strength: 'standard',
+      });
+      try {
+        void el.executeJavaScript(script, false).catch(() => {});
+      } catch {
+        // ignore
+      }
+    };
     const handleNav = (evt: Event) => {
       const url = (evt as Event & { url?: string }).url;
       if (url && /^https?:\/\//i.test(url)) {
         setUrlDraft(url);
+        window.setTimeout(() => applyIfBili(url), 260);
       }
     };
+    const handleReady = () => {
+      ready = true;
+      applyIfBili();
+      window.setTimeout(() => applyIfBili(), 700);
+    };
+    el.addEventListener('dom-ready', handleReady);
+    el.addEventListener('did-finish-load', handleReady);
     el.addEventListener('did-navigate', handleNav);
     el.addEventListener('did-navigate-in-page', handleNav);
     return () => {
+      el.removeEventListener('dom-ready', handleReady);
+      el.removeEventListener('did-finish-load', handleReady);
       el.removeEventListener('did-navigate', handleNav);
       el.removeEventListener('did-navigate-in-page', handleNav);
     };
-  }, [tab.kind, tab.id]);
+  }, [tab.kind, tab.id, activeUrl]);
 
   const [titleInput, setTitleInput] = useState('');
   const [tagInput, setTagInput] = useState('');

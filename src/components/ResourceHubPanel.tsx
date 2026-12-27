@@ -17,6 +17,7 @@ import {
   ArrowRight,
   BookmarkPlus,
   BookOpen,
+  CalendarPlus,
   Check,
   Cloud,
   Copy,
@@ -45,6 +46,7 @@ export interface ResourceHubPanelProps {
   onOpenLocalBook: (book: PdfBook) => void;
   onPickFolders: () => void;
   onAskAi: (text: string) => void;
+  onOpenBiliImport?: (url: string) => void;
 }
 
 const PROVIDER_META: Record<ResourceLinkProvider, { label: string; color: string }> = {
@@ -151,6 +153,7 @@ export const ResourceHubPanel: React.FC<ResourceHubPanelProps> = ({
   onOpenLocalBook,
   onPickFolders,
   onAskAi,
+  onOpenBiliImport,
 }) => {
   const webviewRef = useRef<ElectronWebviewElement | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -595,6 +598,16 @@ export const ResourceHubPanel: React.FC<ResourceHubPanelProps> = ({
                           <Globe className="h-3 w-3" />
                           <span>内嵌打开</span>
                         </button>
+                        {item.provider === 'bilibili' && onOpenBiliImport && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenBiliImport(item.url)}
+                            className="cta-pill pressable inline-flex h-7.5 cursor-pointer items-center gap-1 px-3 text-[11.5px]"
+                          >
+                            <CalendarPlus className="h-3 w-3" />
+                            <span>自动拆课排期</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => void window.study.openExternalFile(item.url)}

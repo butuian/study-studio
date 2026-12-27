@@ -977,6 +977,10 @@ export function mutateSchedulePlan(
                   ? Math.round(action.patch.estimatedMin)
                   : b.estimatedMin,
               type: action.patch.type ?? b.type,
+              webUrl:
+                action.patch.webUrl !== undefined
+                  ? action.patch.webUrl.trim() || undefined
+                  : b.webUrl,
             }
           : b,
       );
@@ -990,6 +994,7 @@ export function mutateSchedulePlan(
         title: action.block.title.trim(),
         subtitle: (action.block.subtitle || '').trim(),
         estimatedMin: Math.max(5, Math.round(action.block.estimatedMin || 30)),
+        webUrl: action.block.webUrl?.trim() || undefined,
         done: false,
       });
     }

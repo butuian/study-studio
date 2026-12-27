@@ -62,9 +62,9 @@ npm start           # 启动生产构建桌面端
 - `P03` `electron/main.ts` — 主进程窗口、HTTP Range 媒体服务、IPC 处理器、文件监听
 - `P04` `electron/preload.ts` — `window.study` 安全桥接
 - `P05` `electron/store.ts` — `data/*.json` 原子存储与外改检测
-- `P06` `electron/scanner.ts` & `electron/mp4Duration.ts` — 本地音视频/PDF 扫描与纯 JS MP4 时长解析
+- `P06` `electron/scanner.ts`, `electron/mp4Duration.ts` & `electron/bilibili.ts` — 本地音视频/PDF 扫描、MP4 时长解析与 B 站多 P/合集自动排期
 - `P07` `electron/scheduler.ts` — 自动排期、示例计划、AI JSON 计划校验导入
-- `P08` `src/lib/appearance.ts` & `src/index.css` — 主题/配色/玻璃质感/光晕引擎
+- `P08` `src/lib/appearance.ts`, `src/lib/bilibiliAmbient.ts` & `src/index.css` — 主题/配色/玻璃质感 + B 站多层动态环境光与专注净化注入器
 - `P09` `src/lib/aiProviders.ts` — OpenAI 兼容流式请求、提示词构造与 `study-plan-json` 提取
 - `P10` `src/lib/scenes.ts`, `src/lib/format.ts` & `src/lib/motion.ts` — 5 大学习场景预设、常用网页工具预设、格式化与动效参数
 - `P11` `src/hooks/useStudioData.ts` & `useGestureDrawer.ts` — 状态管理与抽屉手势
@@ -75,3 +75,4 @@ npm start           # 启动生产构建桌面端
 - `P16` `src/components/OnboardingWizard.tsx` — 首次打开 5 步交互式新手引导弹窗（含功能导览、DSH/Claude Code/Codex 部署指南、常驻网页勾选）
 - `P17` `src/components/AddTabModal.tsx` — 「+ 添加栏目」弹窗与 AI 自主定制窗口指令入口
 - `P18` `src/components/TaskRescheduleModal.tsx` — 可推后延迟的任务修改与顺延面板
+- `P19` `src/components/BiliImportModal.tsx` — B 站链接识别与自动拆课排期弹窗

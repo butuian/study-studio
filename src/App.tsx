@@ -45,6 +45,7 @@ import { CustomTabView } from './components/CustomTabView';
 import { AddTabModal } from './components/AddTabModal';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { TaskRescheduleModal } from './components/TaskRescheduleModal';
+import { BiliImportModal } from './components/BiliImportModal';
 import { SettingsModal, type SettingsSectionId } from './components/SettingsView';
 import { AiDrawer, type AiAutoInjection } from './components/AiDrawer';
 
@@ -87,6 +88,8 @@ export const App: React.FC = () => {
   const [onboardingAutoChecked, setOnboardingAutoChecked] = useState(false);
   const [addTabOpen, setAddTabOpen] = useState(false);
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
+  const [biliImportOpen, setBiliImportOpen] = useState(false);
+  const [biliImportUrl, setBiliImportUrl] = useState('');
   const [mountedWebTabIds, setMountedWebTabIds] = useState<string[]>([]);
   const [isMaximized, setIsMaximized] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string>(() => todayIso());
@@ -168,6 +171,11 @@ export const App: React.FC = () => {
       setStudyTarget(target);
       setActiveTab('study');
     }
+  }, []);
+
+  const openBiliImportModal = useCallback((url?: string) => {
+    setBiliImportUrl(url ?? '');
+    setBiliImportOpen(true);
   }, []);
 
   const handleJumpToStudy = useCallback(
@@ -418,6 +426,7 @@ export const App: React.FC = () => {
                 }
                 onPickFolders={() => void studio.pickAndAddFolders()}
                 onLoadSampleSchedule={() => void studio.loadSampleSchedule()}
+                onOpenBiliImport={(url) => openBiliImportModal(url)}
               />
             </div>
 
@@ -472,6 +481,7 @@ export const App: React.FC = () => {
                 }}
                 onPickFolders={() => void studio.pickAndAddFolders()}
                 onAskAi={(text) => void handleAskAi(text)}
+                onOpenBiliImport={(url) => openBiliImportModal(url)}
               />
             </div>
 
@@ -535,6 +545,7 @@ export const App: React.FC = () => {
                         onOpenOnboarding={() => setOnboardingOpen(true)}
                         onOpenAddTab={() => setAddTabOpen(true)}
                         onOpenReschedule={() => setRescheduleOpen(true)}
+                        onOpenBiliImport={() => openBiliImportModal()}
                         onPickFolders={() => void studio.pickAndAddFolders()}
                         onLoadSampleSchedule={() => void studio.loadSampleSchedule()}
                         focusTimerRunning={focusTimerRunning}
@@ -702,6 +713,20 @@ export const App: React.FC = () => {
               onClose={() => setRescheduleOpen(false)}
               onMutate={studio.mutateSchedule}
               onSelectDate={setSelectedDate}
+            />
+          )}
+        </AnimatePresence>
+
+        {/* Bilibili Course Auto-Schedule Modal */}
+        <AnimatePresence>
+          {biliImportOpen && (
+            <BiliImportModal
+              initialUrl={biliImportUrl}
+              config={studio.config}
+              resolvedTheme={studio.resolvedTheme}
+              hasExistingSchedule={studio.schedule.days.length > 0}
+              onClose={() => setBiliImportOpen(false)}
+              onImport={studio.importBiliCourseSchedule}
             />
           )}
         </AnimatePresence>

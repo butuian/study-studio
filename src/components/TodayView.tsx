@@ -29,6 +29,7 @@ import {
   Pause,
   Play,
   Sparkles,
+  Tv,
   Wand2,
 } from 'lucide-react';
 import type {
@@ -69,6 +70,7 @@ export interface TodayViewProps {
   onOpenOnboarding: () => void;
   onOpenAddTab: () => void;
   onOpenReschedule: () => void;
+  onOpenBiliImport: () => void;
   onPickFolders: () => void;
   onLoadSampleSchedule: () => void;
   focusTimerRunning: boolean;
@@ -114,6 +116,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onOpenOnboarding,
   onOpenAddTab,
   onOpenReschedule,
+  onOpenBiliImport,
   onPickFolders,
   onLoadSampleSchedule,
   focusTimerRunning,
@@ -192,6 +195,15 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
             <button
               type="button"
+              onClick={onOpenBiliImport}
+              className="cta-secondary pressable inline-flex h-11 cursor-pointer items-center justify-center gap-2 px-4.5 text-[13px]"
+            >
+              <Tv className="h-4 w-4 text-[#FB7299]" />
+              <span>导入 B 站课程排期</span>
+            </button>
+
+            <button
+              type="button"
               onClick={onAskAiCustomizePlan}
               className="cta-secondary pressable inline-flex h-11 cursor-pointer items-center justify-center gap-2 px-4.5 text-[13px]"
             >
@@ -252,6 +264,14 @@ export const TodayView: React.FC<TodayViewProps> = ({
         : `${config.goalTitle}后第 ${Math.abs(daysToTarget)} 天`;
 
   const buildPrimaryTarget = (block: TaskBlock, unit?: CourseUnit): FocusTarget => {
+    if (block.webUrl) {
+      return {
+        mode: 'video',
+        webUrl: block.webUrl,
+        taskDate: dayPlan.date,
+        taskBlockId: block.id,
+      };
+    }
     const firstVideo =
       block.videoIds?.find((id) => !progress.videoPositions[id]?.completed) ??
       block.videoIds?.[0];
@@ -327,6 +347,16 @@ export const TodayView: React.FC<TodayViewProps> = ({
           </div>
 
           <div className="flex shrink-0 items-center gap-3">
+            <button
+              type="button"
+              onClick={onOpenBiliImport}
+              className="pressable soft-pill-inset inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              title="粘贴 B 站视频或合集链接，自动按分 P 拆解进每日任务"
+            >
+              <Tv className="h-3.5 w-3.5 text-[#FB7299]" />
+              <span>导入 B 站课</span>
+            </button>
+
             <button
               type="button"
               onClick={onOpenReschedule}
@@ -466,6 +496,11 @@ export const TodayView: React.FC<TodayViewProps> = ({
                       {block.title}
                     </h2>
                     <p className="mt-1 truncate tabular-nums text-[13px] font-normal text-[var(--ink-secondary)]">
+                      {block.webUrl && (
+                        <span className="mr-1.5 inline-flex items-center rounded-full bg-[#FB7299]/18 px-1.5 py-0.5 text-[10.5px] font-medium text-[#FB7299]">
+                          {/bilibili\.com|b23\.tv/i.test(block.webUrl) ? 'B 站直达' : '网页直达'}
+                        </span>
+                      )}
                       {typeLabel.label} · {formatMinLabel(block.estimatedMin)}
                       {block.subtitle ? ` · ${block.subtitle}` : ''}
                     </p>
@@ -489,7 +524,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                     ) : (
                       <Play className="h-3.5 w-3.5 translate-x-[0.5px]" strokeWidth={2.2} />
                     )}
-                    <span>{typeLabel.actionLabel}</span>
+                    <span>{block.webUrl ? '直达播放' : typeLabel.actionLabel}</span>
                   </button>
 
                   {videos.length > 0 && (

@@ -22,6 +22,9 @@ const api: StudyApi = {
   mutateSchedule: (action) => ipcRenderer.invoke('study:mutateSchedule', action),
   saveCustomBoard: (tabId, cards) => ipcRenderer.invoke('study:saveCustomBoard', tabId, cards),
   saveResources: (items) => ipcRenderer.invoke('study:saveResources', items),
+  resolveBiliCourse: (urlOrBvid) => ipcRenderer.invoke('study:resolveBiliCourse', urlOrBvid),
+  importBiliCourseSchedule: (options) =>
+    ipcRenderer.invoke('study:importBiliCourseSchedule', options),
   updateConfig: (patch, regenerateSchedule) =>
     ipcRenderer.invoke('study:updateConfig', patch, regenerateSchedule),
   toggleBlockDone: (date, blockId, done, actualMin) =>

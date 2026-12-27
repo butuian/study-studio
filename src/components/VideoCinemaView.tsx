@@ -13,9 +13,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  CalendarPlus,
   Camera,
   CheckCircle2,
   ExternalLink,
+  EyeOff,
   Film,
   FolderPlus,
   Globe,
@@ -47,6 +49,7 @@ import {
   formatTimecode,
   mediaFileUrl,
 } from '../lib/format';
+import { buildBiliAmbientScript } from '../lib/bilibiliAmbient';
 
 export interface VideoCinemaViewProps {
   isVisible: boolean;
@@ -69,6 +72,7 @@ export interface VideoCinemaViewProps {
   onToggleCinemaAmbient?: (next: boolean) => void;
   onPickFolders: () => void;
   onLoadSampleSchedule?: () => void;
+  onOpenBiliImport?: (initialUrl?: string) => void;
 }
 
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -96,6 +100,7 @@ export function VideoCinemaView({
   onToggleCinemaAmbient,
   onPickFolders,
   onLoadSampleSchedule,
+  onOpenBiliImport,
 }: VideoCinemaViewProps) {
   const videoMap = useMemo(() => {
     const map = new Map<string, VideoItem>();
@@ -154,18 +159,47 @@ export function VideoCinemaView({
   const webviewRef = useRef<ElectronWebviewElement | null>(null);
   const webStageRef = useRef<HTMLDivElement | null>(null);
   const lastWebSubTabRef = useRef<Exclude<VideoSubTab, 'local'> | null>(null);
+  const webDomReadyRef = useRef(false);
   const lastAmbientDrawRef = useRef(0);
   const lastSavedAtRef = useRef(0);
 
   const [webMounted, setWebMounted] = useState(false);
   const [webUrlDraft, setWebUrlDraft] = useState('https://www.bilibili.com/');
   const [webActiveUrl, setWebActiveUrl] = useState('https://www.bilibili.com/');
+  const [biliAmbientOn, setBiliAmbientOn] = useState<boolean>(
+    () => config.appearance?.cinemaAmbient ?? true,
+  );
+  const [biliFocusOn, setBiliFocusOn] = useState<boolean>(true);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [currentSec, setCurrentSec] = useState(0);
 
   const isWebMode = activeSubTab !== 'local';
+  const biliAmbientStrength = config.appearance?.cinemaAmbientStrength ?? 'standard';
+
+  const injectBiliEnhance = useCallback(() => {
+    const el = webviewRef.current;
+    if (!el || !webDomReadyRef.current) return;
+    let curUrl = webActiveUrl;
+    try {
+      const u = el.getURL();
+      if (u) curUrl = u;
+    } catch {
+      return;
+    }
+    if (!/bilibili\.com/i.test(curUrl)) return;
+    const script = buildBiliAmbientScript({
+      ambient: biliAmbientOn,
+      focus: biliFocusOn,
+      strength: biliAmbientStrength,
+    });
+    try {
+      void el.executeJavaScript(script, false).catch(() => {});
+    } catch {
+      // ignore while guest is transitioning
+    }
+  }, [biliAmbientOn, biliFocusOn, biliAmbientStrength, webActiveUrl]);
 
   // Mount Keep-Alive webview on first web tab visit; only navigate when switching to a DIFFERENT web site tab
   useEffect(() => {
@@ -184,7 +218,31 @@ export function VideoCinemaView({
     }
   }, [activeSubTab]);
 
-  // Sync address bar as user clicks videos/links inside the webview
+  // Direct episode jump when clicking a Bilibili/web-linked task from TodayView!
+  useEffect(() => {
+    if (!target?.webUrl) return;
+    const url = target.webUrl.trim();
+    if (!url) return;
+    const sub: Exclude<VideoSubTab, 'local'> = /bilibili\.com|b23\.tv/i.test(url)
+      ? 'bilibili'
+      : /icourse163\.org/i.test(url)
+        ? 'mooc'
+        : /youtube\.com|youtu\.be/i.test(url)
+          ? 'youtube'
+          : 'web';
+    lastWebSubTabRef.current = sub;
+    setWebMounted(true);
+    onSelectSubTab(sub);
+    setWebUrlDraft(url);
+    setWebActiveUrl(url);
+    try {
+      void webviewRef.current?.loadURL(url);
+    } catch {
+      // initial mount uses src={webActiveUrl}
+    }
+  }, [target?.webUrl, onSelectSubTab]);
+
+  // Sync address bar & apply Bilibili multi-layer ambient light + focus mode on navigation
   useEffect(() => {
     if (!webMounted) return;
     const el = webviewRef.current;
@@ -195,20 +253,36 @@ export function VideoCinemaView({
         setWebUrlDraft(url);
         setWebActiveUrl(url);
       }
+      window.setTimeout(() => injectBiliEnhance(), 260);
     };
+    const handleReady = () => {
+      webDomReadyRef.current = true;
+      injectBiliEnhance();
+      window.setTimeout(() => injectBiliEnhance(), 700);
+    };
+    el.addEventListener('dom-ready', handleReady);
+    el.addEventListener('did-finish-load', handleReady);
     el.addEventListener('did-navigate', handleNav);
     el.addEventListener('did-navigate-in-page', handleNav);
     return () => {
+      el.removeEventListener('dom-ready', handleReady);
+      el.removeEventListener('did-finish-load', handleReady);
       el.removeEventListener('did-navigate', handleNav);
       el.removeEventListener('did-navigate-in-page', handleNav);
     };
-  }, [webMounted]);
+  }, [webMounted, injectBiliEnhance]);
+
+  // Live hot-toggle ambient light & focus mode without reloading Bilibili
+  useEffect(() => {
+    if (!webMounted) return;
+    injectBiliEnhance();
+  }, [webMounted, biliAmbientOn, biliFocusOn, biliAmbientStrength, injectBiliEnhance]);
 
   useEffect(() => {
-    if (target?.videoId) {
+    if (target?.videoId && !target?.webUrl) {
       onSelectSubTab('local');
     }
-  }, [target?.videoId, onSelectSubTab]);
+  }, [target?.videoId, target?.webUrl, onSelectSubTab]);
   const [durationSec, setDurationSec] = useState(activeVideo?.durationSec ?? 0);
   const [playbackRate, setPlaybackRate] = useState<number>(config.playbackSpeed || 1.25);
   const [showQueue, setShowQueue] = useState(true);
@@ -503,6 +577,47 @@ export function VideoCinemaView({
                 className="soft-pill-inset h-7.5 w-full rounded-full px-3.5 font-mono text-[11.5px] text-[var(--ink-primary)] outline-none"
               />
             </form>
+            {onOpenBiliImport && /bilibili\.com|b23\.tv/i.test(webActiveUrl) && (
+              <button
+                type="button"
+                onClick={() => onOpenBiliImport(webActiveUrl)}
+                className="cta-secondary pressable inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 px-2.5 text-[11.5px]"
+                title="识别当前 B 站视频/多 P 课程并自动拆解排进每日学习任务"
+              >
+                <CalendarPlus className="h-3.5 w-3.5 text-[#FB7299]" />
+                <span>识别本课排期</span>
+              </button>
+            )}
+            {/bilibili\.com/i.test(webActiveUrl) && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setBiliAmbientOn((v) => !v)}
+                  className="pressable soft-pill-inset inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px]"
+                  style={{
+                    color: biliAmbientOn ? 'var(--ink-primary)' : 'var(--ink-muted)',
+                    boxShadow: biliAmbientOn ? '0 0 0 1px var(--accent-primary)' : undefined,
+                  }}
+                  title={biliAmbientOn ? '关闭 B 站多层动态环境光' : '开启 B 站多层动态环境光'}
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span>环境光</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBiliFocusOn((v) => !v)}
+                  className="pressable soft-pill-inset inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px]"
+                  style={{
+                    color: biliFocusOn ? 'var(--ink-primary)' : 'var(--ink-muted)',
+                    boxShadow: biliFocusOn ? '0 0 0 1px var(--tone-sage)' : undefined,
+                  }}
+                  title={biliFocusOn ? '已隐藏右侧推荐与评论区（点击恢复完整页面）' : '开启专注净化：隐藏推荐、广告与评论'}
+                >
+                  <EyeOff className="h-3 w-3" />
+                  <span>专注净化</span>
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={handleCaptureWebFrame}

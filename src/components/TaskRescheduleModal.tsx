@@ -79,6 +79,7 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editSubtitle, setEditSubtitle] = useState('');
+  const [editWebUrl, setEditWebUrl] = useState('');
   const [editMin, setEditMin] = useState(45);
   const [editType, setEditType] = useState<TaskBlockType>('lecture');
 
@@ -89,6 +90,7 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
   // Add new block form
   const [newTitle, setNewTitle] = useState('');
   const [newSubtitle, setNewSubtitle] = useState('');
+  const [newWebUrl, setNewWebUrl] = useState('');
   const [newMin, setNewMin] = useState(40);
   const [newType, setNewType] = useState<TaskBlockType>('lecture');
 
@@ -116,6 +118,7 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
     setEditingId(b.id);
     setEditTitle(b.title);
     setEditSubtitle(b.subtitle);
+    setEditWebUrl(b.webUrl || '');
     setEditMin(b.estimatedMin);
     setEditType(b.type);
     setMovingBlockId(null);
@@ -131,6 +134,7 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
         patch: {
           title: editTitle.trim(),
           subtitle: editSubtitle.trim(),
+          webUrl: editWebUrl.trim(),
           estimatedMin: Math.max(5, Number(editMin) || 30),
           type: editType,
         },
@@ -151,6 +155,7 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
           type: newType,
           title: newTitle.trim(),
           subtitle: newSubtitle.trim(),
+          webUrl: newWebUrl.trim() || undefined,
           estimatedMin: Math.max(5, Number(newMin) || 30),
         },
       },
@@ -158,6 +163,7 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
     );
     setNewTitle('');
     setNewSubtitle('');
+    setNewWebUrl('');
   };
 
   return (
@@ -414,6 +420,12 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                             className="soft-pill-inset h-8.5 w-full rounded-[9px] px-3 text-xs text-[var(--ink-primary)] outline-none"
                             placeholder="备注 / 具体章节或行动清单"
                           />
+                          <input
+                            value={editWebUrl}
+                            onChange={(e) => setEditWebUrl(e.target.value)}
+                            className="soft-pill-inset h-8.5 w-full rounded-[9px] px-3 font-mono text-[11.5px] text-[var(--ink-primary)] outline-none"
+                            placeholder="关联视频网址（可选，如 https://www.bilibili.com/video/BV...?p=3）"
+                          />
                           <div className="flex items-center justify-end gap-2">
                             <button
                               type="button"
@@ -605,6 +617,12 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
               onChange={(e) => setNewSubtitle(e.target.value)}
               placeholder="补充章节、网盘资料或具体步骤（可选）"
               className="soft-pill-inset h-8.5 w-full rounded-[10px] px-3 text-xs text-[var(--ink-primary)] outline-none"
+            />
+            <input
+              value={newWebUrl}
+              onChange={(e) => setNewWebUrl(e.target.value)}
+              placeholder="关联视频直达链接（可选，如 B 站某集、MOOC 或 YouTube 网址）"
+              className="soft-pill-inset h-8.5 w-full rounded-[10px] px-3 font-mono text-[11.5px] text-[var(--ink-primary)] outline-none"
             />
           </form>
         </div>

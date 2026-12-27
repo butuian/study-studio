@@ -13,6 +13,7 @@ import { toast } from 'sonner';
 import type {
   AiChatMessage,
   AskAiPayload,
+  BiliScheduleImportOptions,
   CatalogData,
   CustomBoardCard,
   CustomBoardsData,
@@ -66,6 +67,7 @@ export interface StudioDataState {
   rescan: () => Promise<void>;
   loadSampleSchedule: () => Promise<void>;
   importScheduleJson: (rawJson: string) => Promise<boolean>;
+  importBiliCourseSchedule: (options: BiliScheduleImportOptions) => Promise<boolean>;
   mutateSchedule: (action: ScheduleMutationAction, toastLabel?: string) => Promise<void>;
   updateConfig: (patch: StudioConfigPatch, regenerateSchedule?: boolean) => Promise<void>;
   applyScenePreset: (scene: StudySceneId, includeRecommendedTabs?: boolean) => Promise<void>;
@@ -283,6 +285,27 @@ export function useStudioData(): StudioDataState {
           onClick: () => void undoScheduleRef.current(),
         },
       });
+    },
+    [],
+  );
+
+  const importBiliCourseSchedule = useCallback(
+    async (options: BiliScheduleImportOptions): Promise<boolean> => {
+      try {
+        const next = await window.study.importBiliCourseSchedule(options);
+        setSchedule(next);
+        setSchedulePulseKey((k) => k + 1);
+        toast.success(`已将 B 站课程《${options.preview.title.slice(0, 18)}》自动排进日程`, {
+          action: {
+            label: '撤销',
+            onClick: () => void undoScheduleRef.current(),
+          },
+        });
+        return true;
+      } catch (err) {
+        toast.error(`B 站排期导入失败：${err instanceof Error ? err.message : String(err)}`);
+        return false;
+      }
     },
     [],
   );
@@ -514,6 +537,7 @@ export function useStudioData(): StudioDataState {
       rescan,
       loadSampleSchedule,
       importScheduleJson,
+      importBiliCourseSchedule,
       mutateSchedule,
       updateConfig,
       applyScenePreset,
@@ -556,6 +580,7 @@ export function useStudioData(): StudioDataState {
       rescan,
       loadSampleSchedule,
       importScheduleJson,
+      importBiliCourseSchedule,
       mutateSchedule,
       updateConfig,
       applyScenePreset,

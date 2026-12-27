@@ -10,6 +10,8 @@
 import type {
   AiChatMessage,
   AskAiPayload,
+  BiliCoursePreview,
+  BiliScheduleImportOptions,
   CatalogData,
   CustomBoardCard,
   CustomBoardsData,
@@ -34,6 +36,8 @@ export interface StudyApi {
   mutateSchedule(action: ScheduleMutationAction): Promise<ScheduleData>;
   saveCustomBoard(tabId: string, cards: CustomBoardCard[]): Promise<CustomBoardsData>;
   saveResources(items: ResourceLinkItem[]): Promise<ResourceLinkItem[]>;
+  resolveBiliCourse(urlOrBvid: string): Promise<BiliCoursePreview>;
+  importBiliCourseSchedule(options: BiliScheduleImportOptions): Promise<ScheduleData>;
   updateConfig(patch: StudioConfigPatch, regenerateSchedule?: boolean): Promise<{
     config: StudioConfig;
     schedule: ScheduleData;
