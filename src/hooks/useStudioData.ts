@@ -295,7 +295,13 @@ export function useStudioData(): StudioDataState {
         const next = await window.study.importBiliCourseSchedule(options);
         setSchedule(next);
         setSchedulePulseKey((k) => k + 1);
-        toast.success(`已将 B 站课程《${options.preview.title.slice(0, 18)}》自动排进日程`, {
+        const tag =
+          options.preview.platform === 'youtube'
+            ? 'YouTube'
+            : options.preview.platform === 'bilibili'
+              ? 'B 站'
+              : '网页';
+        toast.success(`已将 ${tag} 课程《${options.preview.title.slice(0, 18)}》同步进「今日」与「计划」`, {
           action: {
             label: '撤销',
             onClick: () => void undoScheduleRef.current(),
@@ -303,7 +309,7 @@ export function useStudioData(): StudioDataState {
         });
         return true;
       } catch (err) {
-        toast.error(`B 站排期导入失败：${err instanceof Error ? err.message : String(err)}`);
+        toast.error(`课程排期导入失败：${err instanceof Error ? err.message : String(err)}`);
         return false;
       }
     },

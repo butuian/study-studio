@@ -45,7 +45,7 @@ export const STUDY_SCENES: Record<StudySceneId, SceneMeta> = {
       video: '放映室',
       study: '资料与文档',
       resources: '搜索与网盘',
-      roadmap: '排期',
+      roadmap: '计划',
       mistakes: '复盘库',
     },
     blockLabels: {
@@ -99,7 +99,7 @@ export const STUDY_SCENES: Record<StudySceneId, SceneMeta> = {
       video: '教程放映室',
       study: '文档手册',
       resources: '搜索与网盘',
-      roadmap: '路线图',
+      roadmap: '计划',
       mistakes: '踩坑笔记',
     },
     blockLabels: {
@@ -126,7 +126,7 @@ export const STUDY_SCENES: Record<StudySceneId, SceneMeta> = {
       video: '放映室',
       study: '讲义与习题',
       resources: '搜索与网盘',
-      roadmap: '排期',
+      roadmap: '计划',
       mistakes: '错题本',
     },
     blockLabels: {
@@ -152,7 +152,7 @@ export const STUDY_SCENES: Record<StudySceneId, SceneMeta> = {
       video: '讲座放映室',
       study: '文献书库',
       resources: '搜索与网盘',
-      roadmap: '进度',
+      roadmap: '计划',
       mistakes: '摘录与灵感',
     },
     blockLabels: {

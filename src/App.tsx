@@ -15,6 +15,7 @@ import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Toaster, toast } from 'sonner';
 import type {
   AskAiPayload,
+  BiliCoursePreview,
   FocusTarget,
   MistakesFilterTab,
   NavTab,
@@ -67,8 +68,8 @@ const STUDY_TABS: TopBarTabItem[] = [
 ];
 
 const ROADMAP_TABS: TopBarTabItem[] = [
-  { id: 'map', label: '课程地图' },
-  { id: 'calendar', label: '排期月历' },
+  { id: 'map', label: '计划总览' },
+  { id: 'calendar', label: '计划月历' },
 ];
 
 const MISTAKES_TABS: TopBarTabItem[] = [
@@ -90,6 +91,7 @@ export const App: React.FC = () => {
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const [biliImportOpen, setBiliImportOpen] = useState(false);
   const [biliImportUrl, setBiliImportUrl] = useState('');
+  const [biliImportPreview, setBiliImportPreview] = useState<BiliCoursePreview | null>(null);
   const [mountedWebTabIds, setMountedWebTabIds] = useState<string[]>([]);
   const [isMaximized, setIsMaximized] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string>(() => todayIso());
@@ -173,10 +175,14 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  const openBiliImportModal = useCallback((url?: string) => {
-    setBiliImportUrl(url ?? '');
-    setBiliImportOpen(true);
-  }, []);
+  const openBiliImportModal = useCallback(
+    (url?: string, preview?: BiliCoursePreview | null) => {
+      setBiliImportUrl(url ?? '');
+      setBiliImportPreview(preview ?? null);
+      setBiliImportOpen(true);
+    },
+    [],
+  );
 
   const handleJumpToStudy = useCallback(
     (unitId: string | undefined, subTab: StudySubTab, bookId?: string) => {
@@ -281,7 +287,7 @@ export const App: React.FC = () => {
         return { title: sceneMeta.navLabels.resources };
       case 'roadmap':
         return {
-          title: `${sceneMeta.navLabels.roadmap}与地图`,
+          title: sceneMeta.navLabels.roadmap,
           tabs: ROADMAP_TABS,
           activeTabId: roadmapSubTab,
           onSelectTabId: (id: string) => setRoadmapSubTab(id as RoadmapSubTab),
@@ -426,7 +432,7 @@ export const App: React.FC = () => {
                 }
                 onPickFolders={() => void studio.pickAndAddFolders()}
                 onLoadSampleSchedule={() => void studio.loadSampleSchedule()}
-                onOpenBiliImport={(url) => openBiliImportModal(url)}
+                onOpenBiliImport={(url, preview) => openBiliImportModal(url, preview)}
               />
             </div>
 
@@ -568,6 +574,7 @@ export const App: React.FC = () => {
                         onOpenFocus={handleOpenFocus}
                         onAskAiCustomizePlan={(day) => handleAskAiCustomizePlan(day)}
                         onPickFolders={() => void studio.pickAndAddFolders()}
+                        onOpenCourseImport={() => openBiliImportModal()}
                       />
                     )}
 
@@ -722,6 +729,7 @@ export const App: React.FC = () => {
           {biliImportOpen && (
             <BiliImportModal
               initialUrl={biliImportUrl}
+              initialPreview={biliImportPreview}
               config={studio.config}
               resolvedTheme={studio.resolvedTheme}
               hasExistingSchedule={studio.schedule.days.length > 0}

@@ -31,6 +31,7 @@ import { POPOVER_ENTER } from '../lib/motion';
 
 export interface BiliImportModalProps {
   initialUrl?: string;
+  initialPreview?: BiliCoursePreview | null;
   config: StudioConfig;
   resolvedTheme: 'paper' | 'ink';
   hasExistingSchedule: boolean;
@@ -40,6 +41,7 @@ export interface BiliImportModalProps {
 
 export const BiliImportModal: React.FC<BiliImportModalProps> = ({
   initialUrl = '',
+  initialPreview = null,
   config,
   resolvedTheme,
   hasExistingSchedule,
@@ -50,10 +52,10 @@ export const BiliImportModal: React.FC<BiliImportModalProps> = ({
   const [urlInput, setUrlInput] = useState(initialUrl);
   const [resolving, setResolving] = useState(false);
   const [resolveError, setResolveError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<BiliCoursePreview | null>(null);
+  const [preview, setPreview] = useState<BiliCoursePreview | null>(initialPreview);
 
   const [fromIndex, setFromIndex] = useState(1);
-  const [toIndex, setToIndex] = useState(1);
+  const [toIndex, setToIndex] = useState(initialPreview?.episodes.length ?? 1);
   const [startDate, setStartDate] = useState(() => todayIso());
   const [dailyMinutes, setDailyMinutes] = useState(() => Math.min(240, Math.max(45, config.dailyMinutes || 120)));
   const [mode, setMode] = useState<'append' | 'replace'>(hasExistingSchedule ? 'append' : 'replace');
@@ -78,10 +80,21 @@ export const BiliImportModal: React.FC<BiliImportModalProps> = ({
   };
 
   useEffect(() => {
-    if (initialUrl && (/BV[0-9A-Za-z]{10}/.test(initialUrl) || /b23\.tv/i.test(initialUrl))) {
+    if (initialPreview) {
+      setPreview(initialPreview);
+      setFromIndex(1);
+      setToIndex(initialPreview.episodes.length);
+      return;
+    }
+    if (
+      initialUrl &&
+      (/BV[0-9A-Za-z]{10}/.test(initialUrl) ||
+        /b23\.tv/i.test(initialUrl) ||
+        /youtube\.com|youtu\.be/i.test(initialUrl))
+    ) {
       void runResolve(initialUrl);
     }
-  }, [initialUrl]);
+  }, [initialUrl, initialPreview]);
 
   const selectedEpisodes = useMemo(() => {
     if (!preview) return [];
@@ -152,10 +165,10 @@ export const BiliImportModal: React.FC<BiliImportModalProps> = ({
             </span>
             <div>
               <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--ink-primary)]">
-                B 站课程识别与自动排期
+                B 站 / YouTube 课程识别与自动排期
               </h2>
               <p className="text-[11.5px] text-[var(--ink-muted)]">
-                粘贴 B 站视频 / 多 P 课 / UP 主合集链接，自动抓取每集时长并拆成每日直达任务
+                支持 B 站多 P / 合集、YouTube 播放列表 / 长视频章节，也支持从放映室当前网页一键提取排进「今日」与「计划」
               </p>
             </div>
           </div>
@@ -184,7 +197,7 @@ export const BiliImportModal: React.FC<BiliImportModalProps> = ({
               <input
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
-                placeholder="粘贴 B 站链接（如 https://www.bilibili.com/video/BV1... 或 b23.tv 短链）"
+                placeholder="粘贴 B 站或 YouTube 链接（BV号 / b23.tv / youtube.com/watch 或 playlist）"
                 className="w-full bg-transparent font-mono text-xs text-[var(--ink-primary)] outline-none"
               />
             </div>
@@ -208,10 +221,10 @@ export const BiliImportModal: React.FC<BiliImportModalProps> = ({
             <div className="rounded-[16px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-6 text-center space-y-2">
               <Tv className="mx-auto h-7 w-7 text-[var(--ink-muted)]" />
               <p className="text-[13.5px] font-medium text-[var(--ink-primary)]">
-                把 B 站好课变成每天可打卡、零干扰直达的学习计划
+                把 B 站与 YouTube 好课变成每天可打卡、零干扰直达的学习计划
               </p>
               <p className="mx-auto max-w-md text-xs leading-relaxed text-[var(--ink-muted)]">
-                支持自动识别单视频、多 P 分集（如 100 集高数/英语/编程课）和 UP 主课程合集。排入日程后，点击今日任务会直接跳到对应集数并自动开启环境光与专注净化。
+                支持自动识别 B 站多 P / 合集与 YouTube 播放列表 / 时间戳章节。排入后同步显示在「今日」与「计划」，点击即可直达该集并自动开启 3 层动态环境光与专注净化。
               </p>
             </div>
           )}
@@ -222,14 +235,38 @@ export const BiliImportModal: React.FC<BiliImportModalProps> = ({
               <div className="rounded-[16px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                    <span className="rounded-full bg-[#FB7299]/20 px-2 py-0.5 font-medium text-[#FB7299]">
+                    <span
+                      className="rounded-full px-2 py-0.5 font-medium"
+                      style={{
+                        backgroundColor:
+                          preview.platform === 'youtube'
+                            ? 'rgba(255, 69, 58, 0.18)'
+                            : preview.platform === 'web'
+                              ? 'var(--surface-solid)'
+                              : 'rgba(251, 114, 153, 0.20)',
+                        color:
+                          preview.platform === 'youtube'
+                            ? '#FF453A'
+                            : preview.platform === 'web'
+                              ? 'var(--ink-primary)'
+                              : '#FB7299',
+                      }}
+                    >
                       {preview.sourceKind === 'multipage'
-                        ? '多 P 分集课程'
+                        ? 'B 站多 P 分集'
                         : preview.sourceKind === 'season'
-                          ? 'UP 主课程合集'
-                          : 'B 站单视频'}
+                          ? 'B 站 UP 主合集'
+                          : preview.sourceKind === 'playlist'
+                            ? 'YouTube 播放列表'
+                            : preview.sourceKind === 'chapters'
+                              ? 'YouTube 章节拆解'
+                              : preview.platform === 'youtube'
+                                ? 'YouTube 视频'
+                                : preview.platform === 'web'
+                                  ? '网页课程提取'
+                                  : 'B 站单视频'}
                     </span>
-                    <span className="text-[var(--ink-muted)]">UP：{preview.owner}</span>
+                    <span className="text-[var(--ink-muted)]">{preview.owner}</span>
                     <span className="font-mono text-[var(--ink-muted)]">· {preview.bvid}</span>
                   </div>
                   <h3 className="mt-1.5 text-[15px] font-semibold text-[var(--ink-primary)]">
@@ -374,7 +411,7 @@ export const BiliImportModal: React.FC<BiliImportModalProps> = ({
           style={{ borderColor: 'var(--border-subtle)' }}
         >
           <span className="text-[11.5px] text-[var(--ink-muted)]">
-            导入后在「今日任务」点击即可零干扰直达该集 B 站（支持一键撤销）
+            导入后自动同步到「今日」与「计划」，点击即可零干扰直达播放（支持一键撤销）
           </span>
           <div className="flex items-center gap-2">
             <button

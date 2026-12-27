@@ -237,11 +237,12 @@ export interface BiliEpisodeItem {
 
 export interface BiliCoursePreview {
   bvid: string;
+  platform?: 'bilibili' | 'youtube' | 'web';
   title: string;
   owner: string;
   pic?: string;
   totalDurationSec: number;
-  sourceKind: 'single' | 'multipage' | 'season';
+  sourceKind: 'single' | 'multipage' | 'season' | 'playlist' | 'chapters';
   episodes: BiliEpisodeItem[];
 }
 

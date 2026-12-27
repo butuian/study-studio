@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import type {
   AskAiPayload,
+  BiliCoursePreview,
   CatalogData,
   CourseUnit,
   FocusTarget,
@@ -49,7 +50,7 @@ import {
   formatTimecode,
   mediaFileUrl,
 } from '../lib/format';
-import { buildBiliAmbientScript } from '../lib/bilibiliAmbient';
+import { PAGE_COURSE_EXTRACT_SCRIPT, buildBiliAmbientScript } from '../lib/bilibiliAmbient';
 
 export interface VideoCinemaViewProps {
   isVisible: boolean;
@@ -72,7 +73,7 @@ export interface VideoCinemaViewProps {
   onToggleCinemaAmbient?: (next: boolean) => void;
   onPickFolders: () => void;
   onLoadSampleSchedule?: () => void;
-  onOpenBiliImport?: (initialUrl?: string) => void;
+  onOpenBiliImport?: (initialUrl?: string, initialPreview?: BiliCoursePreview | null) => void;
 }
 
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -188,7 +189,7 @@ export function VideoCinemaView({
     } catch {
       return;
     }
-    if (!/bilibili\.com/i.test(curUrl)) return;
+    if (!/(bilibili|youtube)\.com/i.test(curUrl)) return;
     const script = buildBiliAmbientScript({
       ambient: biliAmbientOn,
       focus: biliFocusOn,
@@ -200,6 +201,39 @@ export function VideoCinemaView({
       // ignore while guest is transitioning
     }
   }, [biliAmbientOn, biliFocusOn, biliAmbientStrength, webActiveUrl]);
+
+  const handleExtractCurrentWebPage = useCallback(async () => {
+    if (!onOpenBiliImport) return;
+    const el = webviewRef.current;
+    let curUrl = webActiveUrl;
+    try {
+      const u = el?.getURL();
+      if (u) curUrl = u;
+    } catch {
+      // ignore
+    }
+    // On Bilibili video pages, let the modal call Bilibili API for full 100+ episode catalog
+    if (/bilibili\.com\/video\/BV|b23\.tv/i.test(curUrl)) {
+      onOpenBiliImport(curUrl, null);
+      return;
+    }
+    // On YouTube or any other web page, extract playlist / chapters / current video directly from live DOM!
+    if (el && webDomReadyRef.current) {
+      try {
+        const extracted = (await el.executeJavaScript(
+          PAGE_COURSE_EXTRACT_SCRIPT,
+          true,
+        )) as BiliCoursePreview | null;
+        if (extracted && Array.isArray(extracted.episodes) && extracted.episodes.length > 0) {
+          onOpenBiliImport(curUrl, extracted);
+          return;
+        }
+      } catch {
+        // fallback to URL resolver
+      }
+    }
+    onOpenBiliImport(curUrl, null);
+  }, [onOpenBiliImport, webActiveUrl]);
 
   // Mount Keep-Alive webview on first web tab visit; only navigate when switching to a DIFFERENT web site tab
   useEffect(() => {
@@ -577,18 +611,18 @@ export function VideoCinemaView({
                 className="soft-pill-inset h-7.5 w-full rounded-full px-3.5 font-mono text-[11.5px] text-[var(--ink-primary)] outline-none"
               />
             </form>
-            {onOpenBiliImport && /bilibili\.com|b23\.tv/i.test(webActiveUrl) && (
+            {onOpenBiliImport && (
               <button
                 type="button"
-                onClick={() => onOpenBiliImport(webActiveUrl)}
+                onClick={() => void handleExtractCurrentWebPage()}
                 className="cta-secondary pressable inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 px-2.5 text-[11.5px]"
-                title="识别当前 B 站视频/多 P 课程并自动拆解排进每日学习任务"
+                title="提取当前 B 站 / YouTube / 网页课程（含播放列表与章节）并自动排进计划"
               >
                 <CalendarPlus className="h-3.5 w-3.5 text-[#FB7299]" />
-                <span>识别本课排期</span>
+                <span>提取本页排期</span>
               </button>
             )}
-            {/bilibili\.com/i.test(webActiveUrl) && (
+            {/(bilibili|youtube)\.com/i.test(webActiveUrl) && (
               <>
                 <button
                   type="button"
@@ -598,7 +632,7 @@ export function VideoCinemaView({
                     color: biliAmbientOn ? 'var(--ink-primary)' : 'var(--ink-muted)',
                     boxShadow: biliAmbientOn ? '0 0 0 1px var(--accent-primary)' : undefined,
                   }}
-                  title={biliAmbientOn ? '关闭 B 站多层动态环境光' : '开启 B 站多层动态环境光'}
+                  title={biliAmbientOn ? '关闭多层动态环境光' : '开启多层动态环境光（B 站 / YouTube）'}
                 >
                   <Sparkles className="h-3 w-3" />
                   <span>环境光</span>
