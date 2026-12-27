@@ -10,8 +10,6 @@ import {
 } from '../electron/scheduler';
 import {
   buildScheduleFromBiliCourse,
-  parseDescriptionChapters,
-  parseYouTubeUrl,
 } from '../electron/bilibili';
 import { extractStudyPlanJson } from '../src/lib/aiProviders';
 import { detectProvider, parseShareText } from '../src/lib/resourceLinks';
@@ -59,13 +57,13 @@ test('mutateSchedulePlan supports postpone_day, cascadeAllFollowing, move_block,
       title: '精听播客',
       subtitle: 'BBC 6 Minute English',
       estimatedMin: 30,
-      webUrl: 'https://www.youtube.com/watch?v=rfscVS0vtbw',
+      webUrl: 'https://www.bilibili.com/video/BV1qW4y1a7fU?p=1',
     },
   });
   const addedDay = sched.days.find((d) => d.date === '2026-12-29');
   const added = addedDay?.blocks.find((b) => b.title === '精听播客');
   assert.ok(added);
-  assert.equal(added.webUrl, 'https://www.youtube.com/watch?v=rfscVS0vtbw');
+  assert.equal(added.webUrl, 'https://www.bilibili.com/video/BV1qW4y1a7fU?p=1');
 
   // Cascade remaining days from 2026-12-28 forward by 2 days
   const beforeMaxDate = sched.days[sched.days.length - 1].date;
@@ -108,30 +106,6 @@ test('extractStudyPlanJson & parseAndNormalizeAiSchedule parse fenced AI replies
   assert.equal(normalized.days.length, 1);
   assert.equal(normalized.days[0].blocks.length, 2);
   assert.equal(normalized.days[0].totalEstMin, 50);
-});
-
-test('parseYouTubeUrl & parseDescriptionChapters handle watch, playlist, short links & chapters', () => {
-  assert.deepEqual(parseYouTubeUrl('https://www.youtube.com/watch?v=rfscVS0vtbw&list=PL123'), {
-    videoId: 'rfscVS0vtbw',
-    listId: 'PL123',
-  });
-  assert.deepEqual(parseYouTubeUrl('https://youtu.be/dQw4w9WgXcQ?t=42'), {
-    videoId: 'dQw4w9WgXcQ',
-    listId: undefined,
-  });
-  assert.deepEqual(parseYouTubeUrl('https://www.youtube.com/playlist?list=PLxyz'), {
-    videoId: undefined,
-    listId: 'PLxyz',
-  });
-
-  const chapters = parseDescriptionChapters(
-    `00:00 Introduction\n10:30 Variables and Types\n25:00 Control Flow\n`,
-    'rfscVS0vtbw',
-    2700,
-  );
-  assert.equal(chapters.length, 3);
-  assert.equal(chapters[1].url, 'https://www.youtube.com/watch?v=rfscVS0vtbw&t=630s');
-  assert.equal(chapters[1].durationSec, 870);
 });
 
 test('buildScheduleFromBiliCourse splits episodes across days with exact episode webUrl bindings', () => {

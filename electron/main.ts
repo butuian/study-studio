@@ -127,9 +127,6 @@ const MEDIA_MIME_MAP: Record<string, string> = {
   '.webp': 'image/webp',
 };
 
-const FIREFOX_LOGIN_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:135.0) Gecko/20100101 Firefox/135.0';
-
 const WEBVIEW_PARTITIONS = [
   'persist:study-video-web',
   'persist:study-ai',
@@ -151,93 +148,7 @@ function configureWebviewSessionsSecurity(): void {
     ses.setPermissionRequestHandler((_wc, permission, callback) => {
       callback(ALLOWED_WEBVIEW_PERMISSIONS.has(permission));
     });
-    // For Google sign-in endpoints inside the shared video partition, strip Chromium
-    // Client Hints and present a clean Firefox Desktop UA so login shares cookies cleanly.
-    if (part === 'persist:study-video-web') {
-      ses.webRequest.onBeforeSendHeaders(
-        {
-          urls: [
-            'https://accounts.google.com/*',
-            'https://accounts.youtube.com/*',
-          ],
-        },
-        (details, callback) => {
-          const headers = { ...details.requestHeaders };
-          for (const key of Object.keys(headers)) {
-            if (key.toLowerCase().startsWith('sec-ch-ua')) {
-              delete headers[key];
-            }
-          }
-          headers['User-Agent'] = FIREFOX_LOGIN_UA;
-          callback({ requestHeaders: headers });
-        },
-      );
-    }
   }
-}
-
-let activeYouTubeLoginWin: BrowserWindow | null = null;
-
-function openYouTubeLoginWindow(startUrl?: string): Promise<{ loggedIn: boolean }> {
-  if (activeYouTubeLoginWin && !activeYouTubeLoginWin.isDestroyed()) {
-    activeYouTubeLoginWin.focus();
-    return Promise.resolve({ loggedIn: false });
-  }
-  const loginUrl =
-    startUrl && /^https:\/\//i.test(startUrl)
-      ? startUrl
-      : 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F';
-
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (loggedIn: boolean) => {
-      if (settled) return;
-      settled = true;
-      resolve({ loggedIn });
-    };
-
-    const loginWin = new BrowserWindow({
-      width: 520,
-      height: 700,
-      title: '登录 YouTube / Google 账号（与放映室共享登录态）',
-      parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
-      autoHideMenuBar: true,
-      webPreferences: {
-        partition: 'persist:study-video-web',
-        contextIsolation: true,
-        nodeIntegration: false,
-      },
-    });
-    activeYouTubeLoginWin = loginWin;
-    loginWin.webContents.setUserAgent(FIREFOX_LOGIN_UA);
-
-    const checkSignedIn = (url: string) => {
-      try {
-        const parsed = new URL(url);
-        if (
-          (parsed.hostname === 'www.youtube.com' || parsed.hostname === 'm.youtube.com') &&
-          !parsed.pathname.startsWith('/signin') &&
-          !parsed.pathname.startsWith('/ServiceLogin')
-        ) {
-          finish(true);
-          if (!loginWin.isDestroyed()) loginWin.close();
-        }
-      } catch {
-        // ignore
-      }
-    };
-
-    loginWin.webContents.on('did-navigate', (_e, url) => checkSignedIn(url));
-    loginWin.webContents.on('did-redirect-navigation', (_e, url) => checkSignedIn(url));
-    loginWin.on('closed', () => {
-      if (activeYouTubeLoginWin === loginWin) activeYouTubeLoginWin = null;
-      finish(false);
-    });
-
-    void loginWin.loadURL(loginUrl, { userAgent: FIREFOX_LOGIN_UA }).catch(() => {
-      finish(false);
-    });
-  });
 }
 
 function todayIsoLocal(): string {
@@ -510,10 +421,6 @@ function registerIpcHandlers(): void {
       return currentSchedule;
     },
   );
-
-  ipcMain.handle('study:openYouTubeLogin', async () => {
-    return openYouTubeLoginWindow();
-  });
 
   ipcMain.handle('study:exportBackup', async () => {
     const today = todayIsoLocal();
@@ -1000,51 +907,19 @@ async function createMainWindow(): Promise<void> {
     } catch {
       // ignore
     }
-    const isGoogleLoginUrl = (url: string): boolean => {
-      try {
-        const parsed = new URL(url);
-        return (
-          parsed.protocol === 'https:' &&
-          (parsed.hostname === 'accounts.google.com' ||
-            parsed.hostname === 'accounts.youtube.com' ||
-            (parsed.hostname === 'www.youtube.com' && parsed.pathname === '/signin'))
-        );
-      } catch {
-        return false;
-      }
-    };
-
-    // Only allow http(s) navigation inside webviews; route Google sign-in into our
-    // dedicated same-partition login window so cookies are shared back to YouTube!
+    // Only allow http(s) navigation inside webviews
     guestContents.on('will-navigate', (event, url) => {
       if (!/^https?:\/\//i.test(url)) {
         event.preventDefault();
-        return;
-      }
-      if (isGoogleLoginUrl(url)) {
-        event.preventDefault();
-        void openYouTubeLoginWindow(url).then(({ loggedIn }) => {
-          if (loggedIn && !guestContents.isDestroyed()) {
-            guestContents.reload();
-          }
-        });
       }
     });
     guestContents.setWindowOpenHandler(({ url }) => {
       if (/^https?:\/\//i.test(url)) {
-        if (isGoogleLoginUrl(url)) {
-          void openYouTubeLoginWindow(url).then(({ loggedIn }) => {
-            if (loggedIn && !guestContents.isDestroyed()) {
-              guestContents.reload();
-            }
-          });
-        } else {
-          setImmediate(() => {
-            if (!guestContents.isDestroyed()) {
-              void guestContents.loadURL(url);
-            }
-          });
-        }
+        setImmediate(() => {
+          if (!guestContents.isDestroyed()) {
+            void guestContents.loadURL(url);
+          }
+        });
       }
       return { action: 'deny' };
     });

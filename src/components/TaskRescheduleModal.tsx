@@ -621,7 +621,7 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
             <input
               value={newWebUrl}
               onChange={(e) => setNewWebUrl(e.target.value)}
-              placeholder="关联视频直达链接（可选，如 B 站某集、MOOC 或 YouTube 网址）"
+              placeholder="关联视频直达链接（可选，如 B 站某集或 MOOC 课程网址）"
               className="soft-pill-inset h-8.5 w-full rounded-[10px] px-3 font-mono text-[11.5px] text-[var(--ink-primary)] outline-none"
             />
           </form>

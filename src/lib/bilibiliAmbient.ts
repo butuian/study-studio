@@ -1,16 +1,15 @@
 /**
  * ============================================================================
- * [PART P08b · Bilibili & YouTube Multi-Layer Ambient Light, Focus Mode & Page Extractor]
+ * [PART P08b · Bilibili Multi-Layer Ambient Light, Focus Mode & Page Extractor]
  * File: src/lib/bilibiliAmbient.ts
  * ----------------------------------------------------------------------------
  * 职责：
- *   1. 为内嵌在 Study Studio 放映室中的 B 站与 YouTube 视频页提供原生级增强体验：
+ *   1. 为内嵌在 Study Studio 放映室中的 B 站视频页提供原生级增强体验：
  *      - 3 层同心实时投影动态环境光（含自动黑边裁剪、时域平滑与暗色透明页面适配）；
- *      - 专注学习净化模式（一键隐藏右侧推荐流、广告、评论区，保留高清播放器与分集/播放列表）；
+ *      - 专注学习净化模式（一键隐藏右侧推荐流、广告、评论区，保留高清播放器与分集目录）；
  *      - 幂等热切换：window.__studyWebVideoUpdate({ ambient, focus, strength }) 即时生效无需刷新。
- *   2. 提供 BUILD_PAGE_COURSE_EXTRACT_SCRIPT：
- *      直接从当前正在浏览的 YouTube / B 站 / 任意课程网页 DOM 中实时提取播放列表、视频章节
- *      或单视频信息（即使在代理环境或需要登录态的私有播放列表下也 100% 可提取），一键排进计划！
+ *   2. 提供 PAGE_COURSE_EXTRACT_SCRIPT：
+ *      直接从当前正在浏览的 B 站或任意课程网页 DOM 中提取视频信息，一键排进计划。
  * ============================================================================
  */
 
@@ -160,81 +159,10 @@ html[data-ss-bili-focus="1"] :is(
 ) {
   display: none !important;
 }
-
-/* ==================== YouTube Dark-Transparent Ambient Adaptation ==================== */
-html[data-ss-yt-ambient="1"] {
-  background: #000000 !important;
-  color-scheme: dark !important;
-  --yt-spec-base-background: transparent !important;
-  --yt-spec-raised-background: rgba(14, 16, 22, 0.66) !important;
-  --yt-spec-menu-background: rgba(16, 18, 24, 0.90) !important;
-  --yt-spec-general-background-a: transparent !important;
-  --yt-spec-general-background-b: transparent !important;
-  --yt-spec-text-primary: #f1f2f3 !important;
-  --yt-spec-text-secondary: #b8bec8 !important;
-}
-
-html[data-ss-yt-ambient="1"] body,
-html[data-ss-yt-ambient="1"] ytd-app,
-html[data-ss-yt-ambient="1"] #page-manager,
-html[data-ss-yt-ambient="1"] ytd-watch-flexy,
-html[data-ss-yt-ambient="1"] #columns,
-html[data-ss-yt-ambient="1"] #primary,
-html[data-ss-yt-ambient="1"] #secondary,
-html[data-ss-yt-ambient="1"] #below,
-html[data-ss-yt-ambient="1"] #above-the-fold,
-html[data-ss-yt-ambient="1"] #cinematics,
-html[data-ss-yt-ambient="1"] #cinematics-container {
-  background: transparent !important;
-  background-color: transparent !important;
-}
-
-html[data-ss-yt-ambient="1"] body {
-  position: relative !important;
-  z-index: 1 !important;
-}
-
-/* Disable YouTube's dim built-in cinematics so our 3-layer ambient glow shines cleanly */
-html[data-ss-yt-ambient="1"] #cinematics,
-html[data-ss-yt-ambient="1"] #cinematics-container {
-  opacity: 0 !important;
-  pointer-events: none !important;
-}
-
-html[data-ss-yt-ambient="1"] #masthead-container,
-html[data-ss-yt-ambient="1"] ytd-masthead {
-  background: rgba(6, 8, 12, 0.56) !important;
-  backdrop-filter: blur(22px) saturate(1.25) !important;
-  -webkit-backdrop-filter: blur(22px) saturate(1.25) !important;
-}
-
-html[data-ss-yt-ambient="1"] #description,
-html[data-ss-yt-ambient="1"] ytd-playlist-panel-renderer #container.ytd-playlist-panel-renderer {
-  background: rgba(14, 16, 22, 0.56) !important;
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
-  backdrop-filter: blur(16px) !important;
-  -webkit-backdrop-filter: blur(16px) !important;
-}
-
-/* ==================== YouTube Focus Mode (Zero Distraction) ==================== */
-html[data-ss-yt-focus="1"] :is(
-  #related,
-  ytd-watch-next-secondary-results-renderer,
-  #comments,
-  ytd-comments,
-  #player-ads,
-  .ytd-ad-slot-renderer,
-  ytd-merch-shelf-renderer,
-  ytd-reel-shelf-renderer,
-  .ytp-ce-element,
-  .ytp-endscreen-content
-) {
-  display: none !important;
-}
 `;
 
 /**
- * 构造注入到 B 站 / YouTube <webview> 里的幂等初始化 + 热更新脚本
+ * 构造注入到 B 站 <webview> 里的幂等初始化 + 热更新脚本
  */
 export function buildBiliAmbientScript(opts: BiliAmbientOptions): string {
   const serializedOpts = JSON.stringify(opts);
@@ -256,7 +184,6 @@ export function buildBiliAmbientScript(opts: BiliAmbientOptions): string {
     const getSite = () => {
       const host = location.hostname || '';
       if (host.includes('bilibili.com')) return 'bilibili';
-      if (host.includes('youtube.com')) return 'youtube';
       return 'other';
     };
 
@@ -264,7 +191,6 @@ export function buildBiliAmbientScript(opts: BiliAmbientOptions): string {
       const site = getSite();
       const p = location.pathname || '';
       if (site === 'bilibili') return p.startsWith('/video/') || p.startsWith('/bangumi/play/');
-      if (site === 'youtube') return p === '/watch' || p.startsWith('/shorts/') || p.startsWith('/live/');
       return false;
     };
 
@@ -315,14 +241,6 @@ export function buildBiliAmbientScript(opts: BiliAmbientOptions): string {
         state.strength === 'soft' ? 0.62 : state.strength === 'vivid' ? 1.28 : 1.0;
 
       const findVideo = () => {
-        const site = getSite();
-        if (site === 'youtube') {
-          return (
-            document.querySelector('video.html5-main-video') ||
-            document.querySelector('#movie_player video') ||
-            document.querySelector('video')
-          );
-        }
         return (
           document.querySelector('#bilibili-player video') ||
           document.querySelector('.bpx-player-video-wrap video') ||
@@ -358,23 +276,10 @@ export function buildBiliAmbientScript(opts: BiliAmbientOptions): string {
         const showAmbient = state.ambient && onVideo && !document.fullscreenElement;
 
         if (site === 'bilibili') {
-          document.documentElement.removeAttribute('data-ss-yt-ambient');
-          document.documentElement.removeAttribute('data-ss-yt-focus');
           if (showAmbient) document.documentElement.setAttribute('data-ss-bili-ambient', '1');
           else document.documentElement.removeAttribute('data-ss-bili-ambient');
           if (state.focus && onVideo) document.documentElement.setAttribute('data-ss-bili-focus', '1');
           else document.documentElement.removeAttribute('data-ss-bili-focus');
-        } else if (site === 'youtube') {
-          document.documentElement.removeAttribute('data-ss-bili-ambient');
-          document.documentElement.removeAttribute('data-ss-bili-focus');
-          if (showAmbient) {
-            document.documentElement.setAttribute('data-ss-yt-ambient', '1');
-            document.documentElement.setAttribute('dark', '');
-          } else {
-            document.documentElement.removeAttribute('data-ss-yt-ambient');
-          }
-          if (state.focus && onVideo) document.documentElement.setAttribute('data-ss-yt-focus', '1');
-          else document.documentElement.removeAttribute('data-ss-yt-focus');
         }
 
         if (!showAmbient) {
@@ -470,190 +375,14 @@ export function buildBiliAmbientScript(opts: BiliAmbientOptions): string {
 }
 
 /**
- * 直接从当前已加载的网页 DOM 中提取课程/播放列表/章节/单视频结构（返回 BiliCoursePreview 或 null）
- * 适用于 YouTube（含登录态/代理播放列表、章节）、B 站及任意网页课程。
+ * 直接从当前已加载的网页 DOM 中提取课程/单视频结构（返回 BiliCoursePreview 或 null）
+ * 适用于 B 站及任意网页课程。
  */
 export const PAGE_COURSE_EXTRACT_SCRIPT = `(() => {
-  const parseClock = (txt) => {
-    if (!txt) return 0;
-    const parts = String(txt).trim().split(':').map((n) => Number(n.trim()));
-    if (parts.some((n) => !Number.isFinite(n))) return 0;
-    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-    if (parts.length === 2) return parts[0] * 60 + parts[1];
-    return parts[0] || 0;
-  };
-
   const host = location.hostname || '';
   const href = location.href;
 
-  // ==================== 1. YOUTUBE LIVE DOM EXTRACTION ====================
-  if (host.includes('youtube.com')) {
-    const u = new URL(href);
-    const listId = u.searchParams.get('list') || '';
-    const curVid = u.searchParams.get('v') || (u.pathname.startsWith('/shorts/') ? u.pathname.split('/')[2] : '') || listId || 'yt_video';
-    const videoEl = document.querySelector('video.html5-main-video, video');
-    const curDur = videoEl && Number.isFinite(videoEl.duration) && videoEl.duration > 10 ? Math.round(videoEl.duration) : 900;
-
-    // 1a. Playlist items (both /playlist page and watch-side playlist panel)
-    const playlistNodes = [
-      ...document.querySelectorAll('ytd-playlist-video-renderer'),
-      ...document.querySelectorAll('ytd-playlist-panel-video-renderer'),
-    ];
-    if (playlistNodes.length > 1) {
-      const seen = new Set();
-      const episodes = [];
-      for (const node of playlistNodes) {
-        const a = node.querySelector('a#video-title, a#wc-endpoint, a[href*="/watch?v="]');
-        const titleEl = node.querySelector('#video-title');
-        const durEl = node.querySelector('span.ytd-thumbnail-overlay-time-status-renderer, .badge-shape-wiz__text');
-        const linkHref = a ? new URL(a.getAttribute('href') || '', location.origin).toString() : '';
-        const vidMatch = linkHref.match(/[?&]v=([a-zA-Z0-9_-]{6,})/);
-        const vid = vidMatch ? vidMatch[1] : '';
-        if (!vid || seen.has(vid)) continue;
-        seen.add(vid);
-        const epTitle = (titleEl?.textContent || a?.textContent || ('视频 ' + (episodes.length + 1))).trim();
-        const durSec = Math.max(30, parseClock(durEl?.textContent || '') || 600);
-        episodes.push({
-          index: episodes.length + 1,
-          title: epTitle,
-          durationSec: durSec,
-          url: listId ? ('https://www.youtube.com/watch?v=' + vid + '&list=' + listId) : ('https://www.youtube.com/watch?v=' + vid),
-          bvid: vid,
-          page: episodes.length + 1,
-        });
-      }
-      if (episodes.length > 1) {
-        const plTitle = (
-          document.querySelector('yt-dynamic-sizing-formatted-string#container, ytd-playlist-header-renderer h1, ytd-playlist-panel-renderer .title')?.textContent ||
-          document.title.replace(/\\s*-\\s*YouTube$/i, '')
-        ).trim();
-        const owner = (
-          document.querySelector('ytd-playlist-header-renderer .metadata-owner a, ytd-playlist-panel-renderer .publisher, ytd-channel-name a')?.textContent ||
-          'YouTube 频道'
-        ).trim();
-        return {
-          bvid: listId || curVid,
-          platform: 'youtube',
-          title: plTitle || episodes[0].title,
-          owner,
-          totalDurationSec: episodes.reduce((s, e) => s + e.durationSec, 0),
-          sourceKind: 'playlist',
-          episodes,
-        };
-      }
-    }
-
-    // 1b. Video Chapters (from chapter markers panel or description timestamp links)
-    const chapterNodes = [...document.querySelectorAll('ytd-macro-markers-list-item-renderer')];
-    if (chapterNodes.length >= 2) {
-      const rawCh = [];
-      for (const ch of chapterNodes) {
-        const tEl = ch.querySelector('h4, .macro-markers');
-        const timeEl = ch.querySelector('#time');
-        const t = (tEl?.textContent || '').trim();
-        const sec = parseClock(timeEl?.textContent || '');
-        if (t) rawCh.push({ sec, title: t });
-      }
-      if (rawCh.length >= 2) {
-        const episodes = rawCh.map((item, idx) => {
-          const nextSec = idx + 1 < rawCh.length ? rawCh[idx + 1].sec : Math.max(curDur, item.sec + 180);
-          return {
-            index: idx + 1,
-            title: item.title,
-            durationSec: Math.max(30, nextSec - item.sec),
-            url: 'https://www.youtube.com/watch?v=' + curVid + '&t=' + item.sec + 's',
-            bvid: curVid,
-            page: idx + 1,
-          };
-        });
-        const vTitle = (
-          document.querySelector('h1.ytd-watch-metadata yt-formatted-string, h1.title')?.textContent ||
-          document.title.replace(/\\s*-\\s*YouTube$/i, '')
-        ).trim();
-        const owner = (document.querySelector('#owner ytd-channel-name a, #channel-name a')?.textContent || 'YouTube 频道').trim();
-        return {
-          bvid: curVid,
-          platform: 'youtube',
-          title: vTitle || 'YouTube 章节课程',
-          owner,
-          totalDurationSec: episodes.reduce((s, e) => s + e.durationSec, 0),
-          sourceKind: 'chapters',
-          episodes,
-        };
-      }
-    }
-
-    // 1c. Current YouTube single video (also check description timestamp links!)
-    const descTimeLinks = [...document.querySelectorAll('#description a[href*="t="]')];
-    if (descTimeLinks.length >= 2) {
-      const rawCh = [];
-      const seenSec = new Set();
-      for (const a of descTimeLinks) {
-        const clockText = (a.textContent || '').trim();
-        if (!/^\\d{1,2}:\\d{2}(?::\\d{2})?$/.test(clockText)) continue;
-        const sec = parseClock(clockText);
-        if (seenSec.has(sec)) continue;
-        seenSec.add(sec);
-        const lineText = (a.parentElement?.textContent || '').split(/\\r?\\n/).find((l) => l.includes(clockText)) || '';
-        const cleaned = lineText.replace(clockText, '').replace(/^\\s*[-–—|·:]+\\s*/, '').trim();
-        if (cleaned) rawCh.push({ sec, title: cleaned.slice(0, 80) });
-      }
-      if (rawCh.length >= 2) {
-        rawCh.sort((a, b) => a.sec - b.sec);
-        const episodes = rawCh.map((item, idx) => {
-          const nextSec = idx + 1 < rawCh.length ? rawCh[idx + 1].sec : Math.max(curDur, item.sec + 180);
-          return {
-            index: idx + 1,
-            title: item.title,
-            durationSec: Math.max(30, nextSec - item.sec),
-            url: 'https://www.youtube.com/watch?v=' + curVid + '&t=' + item.sec + 's',
-            bvid: curVid,
-            page: idx + 1,
-          };
-        });
-        const vTitle = (
-          document.querySelector('h1.ytd-watch-metadata yt-formatted-string, h1.title')?.textContent ||
-          document.title.replace(/\\s*-\\s*YouTube$/i, '')
-        ).trim();
-        const owner = (document.querySelector('#owner ytd-channel-name a, #channel-name a')?.textContent || 'YouTube 频道').trim();
-        return {
-          bvid: curVid,
-          platform: 'youtube',
-          title: vTitle || 'YouTube 章节课程',
-          owner,
-          totalDurationSec: episodes.reduce((s, e) => s + e.durationSec, 0),
-          sourceKind: 'chapters',
-          episodes,
-        };
-      }
-    }
-
-    const vTitle = (
-      document.querySelector('h1.ytd-watch-metadata yt-formatted-string, h1.title')?.textContent ||
-      document.title.replace(/\\s*-\\s*YouTube$/i, '')
-    ).trim();
-    const owner = (document.querySelector('#owner ytd-channel-name a, #channel-name a')?.textContent || 'YouTube 频道').trim();
-    return {
-      bvid: curVid,
-      platform: 'youtube',
-      title: vTitle || 'YouTube 学习视频',
-      owner,
-      totalDurationSec: curDur,
-      sourceKind: 'single',
-      episodes: [
-        {
-          index: 1,
-          title: vTitle || 'YouTube 学习视频',
-          durationSec: curDur,
-          url: href,
-          bvid: curVid,
-          page: 1,
-        },
-      ],
-    };
-  }
-
-  // ==================== 2. GENERIC WEB COURSE PAGE EXTRACTION ====================
+  // ==================== GENERIC WEB COURSE PAGE EXTRACTION ====================
   const videoEl = document.querySelector('video');
   const dur = videoEl && Number.isFinite(videoEl.duration) && videoEl.duration > 10 ? Math.round(videoEl.duration) : 1800;
   const pageTitle = (document.querySelector('h1')?.textContent || document.title || '网页学习课程').trim();

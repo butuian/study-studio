@@ -199,8 +199,8 @@ const FEATURE_CARDS = [
   },
   {
     icon: Tv,
-    title: '三模放映室（本地 + bilibili / YouTube）',
-    desc: '本地视频支持倍速、断点续播与边缘实时氛围光；也可直接看 bilibili / YouTube，切换页面不重载，还能截帧问 AI。',
+    title: '双模放映室（本地 + bilibili）',
+    desc: '本地视频支持倍速、断点续播与边缘实时氛围光；也可直接看 bilibili 课程，切换页面不重载，支持 3 层环境光、专注净化与截帧问 AI。',
   },
   {
     icon: Cloud,

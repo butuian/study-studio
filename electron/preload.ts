@@ -25,7 +25,6 @@ const api: StudyApi = {
   resolveBiliCourse: (urlOrBvid) => ipcRenderer.invoke('study:resolveBiliCourse', urlOrBvid),
   importBiliCourseSchedule: (options) =>
     ipcRenderer.invoke('study:importBiliCourseSchedule', options),
-  openYouTubeLogin: () => ipcRenderer.invoke('study:openYouTubeLogin'),
   exportBackup: () => ipcRenderer.invoke('study:exportBackup'),
   importBackup: () => ipcRenderer.invoke('study:importBackup'),
   updateConfig: (patch, regenerateSchedule) =>

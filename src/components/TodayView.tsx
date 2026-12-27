@@ -199,7 +199,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
               className="cta-secondary pressable inline-flex h-11 cursor-pointer items-center justify-center gap-2 px-4.5 text-[13px]"
             >
               <Tv className="h-4 w-4 text-[#FB7299]" />
-              <span>导入 B 站 / YouTube 课</span>
+              <span>导入 B 站课程</span>
             </button>
 
             <button
@@ -355,7 +355,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
               type="button"
               onClick={onOpenBiliImport}
               className="pressable soft-pill-inset inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-              title="粘贴 B 站 / YouTube 课程链接，自动拆解进「今日」与「计划」"
+              title="粘贴 B 站课程链接，自动拆解进「今日」与「计划」"
             >
               <Tv className="h-3.5 w-3.5 text-[#FB7299]" />
               <span>导入视频课</span>
@@ -502,24 +502,19 @@ export const TodayView: React.FC<TodayViewProps> = ({
                     <p className="mt-1 truncate tabular-nums text-[13px] font-normal text-[var(--ink-secondary)]">
                       {block.webUrl && (() => {
                         const isBili = /bilibili\.com|b23\.tv/i.test(block.webUrl);
-                        const isYt = /youtube\.com|youtu\.be/i.test(block.webUrl);
                         return (
                           <span
                             className="mr-1.5 inline-flex items-center rounded-full px-1.5 py-0.5 text-[10.5px] font-medium"
                             style={{
-                              backgroundColor: isYt
-                                ? 'rgba(255, 69, 58, 0.18)'
-                                : isBili
-                                  ? 'rgba(251, 114, 153, 0.18)'
-                                  : 'var(--surface-subtle)',
-                              color: isYt
-                                ? '#FF453A'
-                                : isBili
-                                  ? '#FB7299'
-                                  : 'var(--accent-primary)',
+                              backgroundColor: isBili
+                                ? 'rgba(251, 114, 153, 0.18)'
+                                : 'var(--surface-subtle)',
+                              color: isBili
+                                ? '#FB7299'
+                                : 'var(--accent-primary)',
                             }}
                           >
-                            {isYt ? 'YouTube 直达' : isBili ? 'B 站直达' : '网页直达'}
+                            {isBili ? 'B 站直达' : '网页直达'}
                           </span>
                         );
                       })()}

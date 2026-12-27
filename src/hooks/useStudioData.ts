@@ -312,12 +312,7 @@ export function useStudioData(): StudioDataState {
         const next = await window.study.importBiliCourseSchedule(options);
         setSchedule(next);
         setSchedulePulseKey((k) => k + 1);
-        const tag =
-          options.preview.platform === 'youtube'
-            ? 'YouTube'
-            : options.preview.platform === 'bilibili'
-              ? 'B 站'
-              : '网页';
+        const tag = options.preview.platform === 'bilibili' ? 'B 站' : '网页';
         toast.success(`已将 ${tag} 课程《${options.preview.title.slice(0, 18)}》同步进「今日」与「计划」`, {
           action: {
             label: '撤销',

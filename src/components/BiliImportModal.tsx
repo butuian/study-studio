@@ -88,9 +88,7 @@ export const BiliImportModal: React.FC<BiliImportModalProps> = ({
     }
     if (
       initialUrl &&
-      (/BV[0-9A-Za-z]{10}/.test(initialUrl) ||
-        /b23\.tv/i.test(initialUrl) ||
-        /youtube\.com|youtu\.be/i.test(initialUrl))
+      (/BV[0-9A-Za-z]{10}/.test(initialUrl) || /b23\.tv/i.test(initialUrl))
     ) {
       void runResolve(initialUrl);
     }
@@ -165,10 +163,10 @@ export const BiliImportModal: React.FC<BiliImportModalProps> = ({
             </span>
             <div>
               <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--ink-primary)]">
-                B 站 / YouTube 课程识别与自动排期
+                B 站课程识别与自动排期
               </h2>
               <p className="text-[11.5px] text-[var(--ink-muted)]">
-                支持 B 站多 P / 合集、YouTube 播放列表 / 长视频章节，也支持从放映室当前网页一键提取排进「今日」与「计划」
+                支持 B 站多 P / UP 主合集与 b23.tv 短链，也支持从放映室当前网页一键提取排进「今日」与「计划」
               </p>
             </div>
           </div>
@@ -197,7 +195,7 @@ export const BiliImportModal: React.FC<BiliImportModalProps> = ({
               <input
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
-                placeholder="粘贴 B 站或 YouTube 链接（BV号 / b23.tv / youtube.com/watch 或 playlist）"
+                placeholder="粘贴 B 站课程链接、BV 号或 b23.tv 短链"
                 className="w-full bg-transparent font-mono text-xs text-[var(--ink-primary)] outline-none"
               />
             </div>
@@ -221,10 +219,10 @@ export const BiliImportModal: React.FC<BiliImportModalProps> = ({
             <div className="rounded-[16px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-6 text-center space-y-2">
               <Tv className="mx-auto h-7 w-7 text-[var(--ink-muted)]" />
               <p className="text-[13.5px] font-medium text-[var(--ink-primary)]">
-                把 B 站与 YouTube 好课变成每天可打卡、零干扰直达的学习计划
+                把 B 站好课变成每天可打卡、零干扰直达的学习计划
               </p>
               <p className="mx-auto max-w-md text-xs leading-relaxed text-[var(--ink-muted)]">
-                支持自动识别 B 站多 P / 合集与 YouTube 播放列表 / 时间戳章节。排入后同步显示在「今日」与「计划」，点击即可直达该集并自动开启 3 层动态环境光与专注净化。
+                支持自动识别 B 站多 P 与 UP 主合集。排入后同步显示在「今日」与「计划」，点击即可直达该集并自动开启 3 层动态环境光与专注净化。
               </p>
             </div>
           )}
@@ -239,32 +237,22 @@ export const BiliImportModal: React.FC<BiliImportModalProps> = ({
                       className="rounded-full px-2 py-0.5 font-medium"
                       style={{
                         backgroundColor:
-                          preview.platform === 'youtube'
-                            ? 'rgba(255, 69, 58, 0.18)'
-                            : preview.platform === 'web'
-                              ? 'var(--surface-solid)'
-                              : 'rgba(251, 114, 153, 0.20)',
+                          preview.platform === 'web'
+                            ? 'var(--surface-solid)'
+                            : 'rgba(251, 114, 153, 0.20)',
                         color:
-                          preview.platform === 'youtube'
-                            ? '#FF453A'
-                            : preview.platform === 'web'
-                              ? 'var(--ink-primary)'
-                              : '#FB7299',
+                          preview.platform === 'web'
+                            ? 'var(--ink-primary)'
+                            : '#FB7299',
                       }}
                     >
                       {preview.sourceKind === 'multipage'
                         ? 'B 站多 P 分集'
                         : preview.sourceKind === 'season'
                           ? 'B 站 UP 主合集'
-                          : preview.sourceKind === 'playlist'
-                            ? 'YouTube 播放列表'
-                            : preview.sourceKind === 'chapters'
-                              ? 'YouTube 章节拆解'
-                              : preview.platform === 'youtube'
-                                ? 'YouTube 视频'
-                                : preview.platform === 'web'
-                                  ? '网页课程提取'
-                                  : 'B 站单视频'}
+                          : preview.platform === 'web'
+                            ? '网页课程提取'
+                            : 'B 站单视频'}
                     </span>
                     <span className="text-[var(--ink-muted)]">{preview.owner}</span>
                     <span className="font-mono text-[var(--ink-muted)]">· {preview.bvid}</span>

@@ -4,7 +4,7 @@
  * ----------------------------------------------------------------------------
  * 职责：
  *   1. 计划总览（subView='map'）：
- *      - 实时同步全部排期（包括 B 站多 P/合集、YouTube 播放列表/章节、AI 定制计划、手动任务），
+ *      - 实时同步全部排期（包括 B 站多 P/合集、AI 定制计划、手动任务），
  *        按天列出完整计划时间线，支持直接点击「直达播放」空降该集或「去当天打卡」；
  *      - 当已导入本地课程文件夹时，同时展示本地课程单元地图。
  *   2. 计划月历（subView='calendar'）：
@@ -65,9 +65,6 @@ function detectBlockWebBadge(webUrl?: string): { label: string; color: string; b
   if (/bilibili\.com|b23\.tv/i.test(webUrl)) {
     return { label: 'B 站直达', color: '#FB7299', bg: 'rgba(251, 114, 153, 0.16)' };
   }
-  if (/youtube\.com|youtu\.be/i.test(webUrl)) {
-    return { label: 'YouTube 直达', color: '#FF453A', bg: 'rgba(255, 69, 58, 0.16)' };
-  }
   return { label: '网页直达', color: 'var(--accent-primary)', bg: 'var(--surface-solid)' };
 }
 
@@ -119,12 +116,10 @@ export function RoadmapView({
     })).filter((g) => g.units.length > 0);
   }, [catalog.units, stageFilter, categoryFilter]);
 
-  // Summarize online video courses (Bilibili / YouTube / Web) synced inside schedule.days
+  // Summarize online video courses (Bilibili / Web) synced inside schedule.days
   const onlineCourseStats = useMemo(() => {
     let biliTotal = 0;
     let biliDone = 0;
-    let ytTotal = 0;
-    let ytDone = 0;
     let webTotal = 0;
     let webDone = 0;
     for (const d of schedule.days) {
@@ -133,16 +128,13 @@ export function RoadmapView({
         if (/bilibili\.com|b23\.tv/i.test(b.webUrl)) {
           biliTotal += 1;
           if (b.done) biliDone += 1;
-        } else if (/youtube\.com|youtu\.be/i.test(b.webUrl)) {
-          ytTotal += 1;
-          if (b.done) ytDone += 1;
         } else {
           webTotal += 1;
           if (b.done) webDone += 1;
         }
       }
     }
-    return { biliTotal, biliDone, ytTotal, ytDone, webTotal, webDone };
+    return { biliTotal, biliDone, webTotal, webDone };
   }, [schedule.days]);
 
   const dayMap = useMemo(() => {
@@ -218,7 +210,6 @@ export function RoadmapView({
                 </p>
 
                 {(onlineCourseStats.biliTotal > 0 ||
-                  onlineCourseStats.ytTotal > 0 ||
                   onlineCourseStats.webTotal > 0 ||
                   hasLocalUnits) && (
                   <div className="mt-3 flex flex-wrap items-center gap-2 text-[11.5px]">
@@ -228,14 +219,6 @@ export function RoadmapView({
                         style={{ backgroundColor: 'rgba(251, 114, 153, 0.16)', color: '#FB7299' }}
                       >
                         B 站课程任务 {onlineCourseStats.biliDone}/{onlineCourseStats.biliTotal}
-                      </span>
-                    )}
-                    {onlineCourseStats.ytTotal > 0 && (
-                      <span
-                        className="tabular-nums rounded-full px-2.5 py-0.5 font-medium"
-                        style={{ backgroundColor: 'rgba(255, 69, 58, 0.16)', color: '#FF453A' }}
-                      >
-                        YouTube 课程任务 {onlineCourseStats.ytDone}/{onlineCourseStats.ytTotal}
                       </span>
                     )}
                     {onlineCourseStats.webTotal > 0 && (
@@ -260,7 +243,7 @@ export function RoadmapView({
                     className="cta-pill pressable inline-flex h-9 cursor-pointer items-center gap-1.5 px-4 text-xs"
                   >
                     <Tv className="h-3.5 w-3.5" />
-                    <span>导入 B 站 / YouTube 课</span>
+                    <span>导入 B 站课程</span>
                   </button>
                 )}
                 <button
@@ -290,17 +273,17 @@ export function RoadmapView({
                 还没有学习计划
               </p>
               <p className="mt-1.5 max-w-md text-[13px] text-[var(--ink-muted)]">
-                粘贴一个 B 站 / YouTube 课程链接自动拆解排期、让右侧 AI 生成计划，或导入本地视频文件夹，都会实时同步显示在这里。
+                粘贴一个 B 站课程链接自动拆解排期、让右侧 AI 生成计划，或导入本地视频文件夹，都会实时同步显示在这里。
               </p>
             </section>
           )}
 
-          {/* Section 1: Synced Schedule Timeline (Bilibili / YouTube / AI / Manual Plans) */}
+          {/* Section 1: Synced Schedule Timeline (Bilibili / AI / Manual Plans) */}
           {hasScheduleDays && (
             <section className="space-y-3.5">
               <div className="flex items-center justify-between">
                 <h2 className="text-[15px] font-semibold text-[var(--ink-primary)]">
-                  每日计划清单（已同步 B 站 / YouTube / AI 排期）
+                  每日计划清单（已同步 B 站 / AI 排期）
                 </h2>
                 <span className="tabular-nums text-xs text-[var(--ink-muted)]">
                   共 {schedule.days.length} 天

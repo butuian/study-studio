@@ -237,12 +237,12 @@ export interface BiliEpisodeItem {
 
 export interface BiliCoursePreview {
   bvid: string;
-  platform?: 'bilibili' | 'youtube' | 'web';
+  platform?: 'bilibili' | 'web';
   title: string;
   owner: string;
   pic?: string;
   totalDurationSec: number;
-  sourceKind: 'single' | 'multipage' | 'season' | 'playlist' | 'chapters';
+  sourceKind: 'single' | 'multipage' | 'season';
   episodes: BiliEpisodeItem[];
 }
 
@@ -448,7 +448,7 @@ export interface CaptureRect {
 export type CoreNavTab = 'today' | 'video' | 'study' | 'resources' | 'roadmap' | 'mistakes';
 export type NavTab = CoreNavTab | `custom:${string}`;
 
-export type VideoSubTab = 'local' | 'bilibili' | 'youtube';
+export type VideoSubTab = 'local' | 'bilibili';
 
 export type StudySubTab = 'textbook' | 'workbook' | 'drill' | 'answer' | 'reference' | 'all';
 

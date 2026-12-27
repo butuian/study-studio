@@ -60,7 +60,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
     const applyIfBili = (urlHint?: string) => {
       if (!ready) return;
       const u = urlHint || activeUrl;
-      if (!/(bilibili|youtube)\.com/i.test(u)) return;
+      if (!/bilibili\.com/i.test(u)) return;
       const script = buildBiliAmbientScript({
         ambient: true,
         focus: false,

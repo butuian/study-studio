@@ -53,7 +53,6 @@ import { AiDrawer, type AiAutoInjection } from './components/AiDrawer';
 const VIDEO_TABS: TopBarTabItem[] = [
   { id: 'local', label: '本地视频' },
   { id: 'bilibili', label: 'bilibili' },
-  { id: 'youtube', label: 'YouTube' },
 ];
 
 const STUDY_TABS: TopBarTabItem[] = [

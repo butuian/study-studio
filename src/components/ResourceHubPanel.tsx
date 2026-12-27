@@ -535,7 +535,7 @@ export const ResourceHubPanel: React.FC<ResourceHubPanelProps> = ({
                           <Globe className="h-3 w-3" />
                           <span>内嵌打开</span>
                         </button>
-                        {(item.provider === 'bilibili' || /youtube\.com|youtu\.be/i.test(item.url)) && onOpenBiliImport && (
+                        {item.provider === 'bilibili' && onOpenBiliImport && (
                           <button
                             type="button"
                             onClick={() => onOpenBiliImport(item.url)}

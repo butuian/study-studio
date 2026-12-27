@@ -85,7 +85,6 @@ const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 
 const WEB_SUBTAB_URLS: Record<Exclude<VideoSubTab, 'local'>, string> = {
   bilibili: 'https://www.bilibili.com/',
-  youtube: 'https://www.youtube.com/',
 };
 
 export function VideoCinemaView({
@@ -174,7 +173,6 @@ export function VideoCinemaView({
   const [webMounted, setWebMounted] = useState(false);
   const [webUrlDraft, setWebUrlDraft] = useState('https://www.bilibili.com/');
   const [webActiveUrl, setWebActiveUrl] = useState('https://www.bilibili.com/');
-  const [loggingInYt, setLoggingInYt] = useState(false);
   const [biliAmbientOn, setBiliAmbientOn] = useState<boolean>(
     () => config.appearance?.cinemaAmbient ?? true,
   );
@@ -197,7 +195,7 @@ export function VideoCinemaView({
     } catch {
       return;
     }
-    if (!/(bilibili|youtube)\.com/i.test(curUrl)) return;
+    if (!/bilibili\.com/i.test(curUrl)) return;
     const script = buildBiliAmbientScript({
       ambient: biliAmbientOn,
       focus: biliFocusOn,
@@ -225,7 +223,7 @@ export function VideoCinemaView({
       onOpenBiliImport(curUrl, null);
       return;
     }
-    // On YouTube or any other web page, extract playlist / chapters / current video directly from live DOM!
+    // On any other web course page, extract current video directly from live DOM!
     if (el && webDomReadyRef.current) {
       try {
         const extracted = (await el.executeJavaScript(
@@ -267,17 +265,14 @@ export function VideoCinemaView({
     [webMounted],
   );
 
-  // Direct episode jump when clicking a Bilibili/YouTube/web-linked task from TodayView or Plan!
+  // Direct episode jump when clicking a Bilibili/web-linked task from TodayView or Plan!
   // Runs BEFORE the activeSubTab preset effect so clicking a task jumps directly without touching homepage first.
   useEffect(() => {
     if (!target?.webUrl) return;
     const url = target.webUrl.trim();
     if (!url) return;
-    const sub: Exclude<VideoSubTab, 'local'> = /youtube\.com|youtu\.be/i.test(url)
-      ? 'youtube'
-      : 'bilibili';
-    lastWebSubTabRef.current = sub;
-    onSelectSubTab(sub);
+    lastWebSubTabRef.current = 'bilibili';
+    onSelectSubTab('bilibili');
     navigateWebview(url);
   }, [target?.webUrl, onSelectSubTab, navigateWebview]);
 
@@ -694,7 +689,7 @@ export function VideoCinemaView({
         </header>
       )}
 
-      {/* Keep-Alive Web Player Stage (bilibili / YouTube — stays alive across page switches!) */}
+      {/* Keep-Alive Web Player Stage (bilibili — stays alive across page switches!) */}
       {webMounted && (
         <div
           className={`relative z-10 min-h-0 flex-1 flex-col gap-2.5 overflow-hidden ${
@@ -739,7 +734,7 @@ export function VideoCinemaView({
               <input
                 value={webUrlDraft}
                 onChange={(e) => setWebUrlDraft(e.target.value)}
-                placeholder="输入 bilibili / YouTube / 课程网页链接按 Enter 访问…"
+                placeholder="输入 bilibili 或课程网页链接按 Enter 访问…"
                 className="soft-pill-inset h-7.5 w-full rounded-full px-3.5 font-mono text-[11.5px] text-[var(--ink-primary)] outline-none"
               />
             </form>
@@ -748,13 +743,13 @@ export function VideoCinemaView({
                 type="button"
                 onClick={() => void handleExtractCurrentWebPage()}
                 className="cta-secondary pressable inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 px-2.5 text-[11.5px]"
-                title="提取当前 B 站 / YouTube / 网页课程（含播放列表与章节）并自动排进计划"
+                title="提取当前 B 站或网页课程并自动排进计划"
               >
                 <CalendarPlus className="h-3.5 w-3.5 text-[#FB7299]" />
                 <span>提取本页排期</span>
               </button>
             )}
-            {/(bilibili|youtube)\.com/i.test(webActiveUrl) && (
+            {/bilibili\.com/i.test(webActiveUrl) && (
               <>
                 <button
                   type="button"
@@ -764,7 +759,7 @@ export function VideoCinemaView({
                     color: biliAmbientOn ? 'var(--ink-primary)' : 'var(--ink-muted)',
                     boxShadow: biliAmbientOn ? '0 0 0 1px var(--accent-primary)' : undefined,
                   }}
-                  title={biliAmbientOn ? '关闭多层动态环境光' : '开启多层动态环境光（B 站 / YouTube）'}
+                  title={biliAmbientOn ? '关闭多层动态环境光' : '开启多层动态环境光（B 站）'}
                 >
                   <Sparkles className="h-3 w-3" />
                   <span>环境光</span>
@@ -792,28 +787,6 @@ export function VideoCinemaView({
               <Camera className="h-3.5 w-3.5" />
               <span>截当前帧问 AI</span>
             </button>
-            {activeSubTab === 'youtube' && (
-              <button
-                type="button"
-                disabled={loggingInYt}
-                onClick={async () => {
-                  setLoggingInYt(true);
-                  try {
-                    const res = await window.study.openYouTubeLogin();
-                    if (res?.loggedIn) {
-                      webviewRef.current?.reload();
-                    }
-                  } finally {
-                    setLoggingInYt(false);
-                  }
-                }}
-                className="cta-secondary pressable inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 px-2.5 text-[11.5px] disabled:opacity-50"
-                title="打开与放映室共享登录态的独立小窗登录 Google / YouTube（登录完成后自动刷新同步）"
-              >
-                <ExternalLink className="h-3 w-3" />
-                <span>{loggingInYt ? '登录中…' : '登录账号'}</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={() => void window.study.openExternalFile(webActiveUrl)}
@@ -845,7 +818,7 @@ export function VideoCinemaView({
             <Film className="mb-3 h-8 w-8 text-[var(--ink-muted)]" />
             <h2 className="text-[17px] font-semibold text-[var(--ink-primary)]">本地放映室还没有视频</h2>
             <p className="mt-1.5 text-[13px] text-[var(--ink-secondary)]">
-              你可以直接点最顶栏的「bilibili / YouTube」看网页课程（常驻不重载），也可以载入自带演示视频的 7 天示例，或导入本地视频文件夹。
+              你可以直接点最顶栏的「bilibili」看网页课程（常驻不重载），也可以载入自带演示视频的 7 天示例，或导入本地视频文件夹。
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <button
