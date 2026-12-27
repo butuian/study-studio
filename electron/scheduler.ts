@@ -14,8 +14,10 @@
 
 import type {
   CatalogData,
+  CourseUnit,
   DayPlan,
   ScheduleData,
+  ScheduleMutationAction,
   ScheduleSummary,
   StageId,
   StudioConfig,
@@ -93,7 +95,66 @@ export function createEmptySchedule(config: StudioConfig): ScheduleData {
 /**
  * 零文件开箱体验：按所选学习场景生成 7 天针对性示例日程（语言/技能编程/考试/阅读科研/通用）
  */
-export function createSampleSchedule(config: StudioConfig): ScheduleData {
+export const SAMPLE_DEMO_VIDEO_ID = 'sample_demo_video_01';
+export const SAMPLE_DEMO_UNIT_ID = 'sample_demo_unit_01';
+
+export function ensureSampleVideoInCatalog(
+  catalog: CatalogData,
+  sampleVideoPath: string,
+): CatalogData {
+  const exists = catalog.videos.some((v) => v.id === SAMPLE_DEMO_VIDEO_ID);
+  if (exists) return catalog;
+
+  const sampleVideo: VideoItem = {
+    id: SAMPLE_DEMO_VIDEO_ID,
+    title: 'Study Studio 7 天示例演示课（含边缘氛围光与截帧问 AI 演示）',
+    fileName: 'sample-lesson.webm',
+    path: sampleVideoPath,
+    durationSec: 12,
+    stage: 'warmup',
+    category: '示例演示',
+    unitNum: 1,
+    kind: 'lecture',
+    orderKey: '0000_sample',
+  };
+  const sampleUnit: CourseUnit = {
+    id: SAMPLE_DEMO_UNIT_ID,
+    stage: 'warmup',
+    category: '示例演示',
+    unitNum: 1,
+    title: '7 天示例演示单元',
+    orderKey: '0000_sample',
+    lectureVideoIds: [SAMPLE_DEMO_VIDEO_ID],
+    exerciseVideoIds: [],
+    drillVideoIds: [],
+    totalVideoSec: 12,
+  };
+
+  const videos = [sampleVideo, ...catalog.videos];
+  const units = catalog.units.some((u) => u.id === SAMPLE_DEMO_UNIT_ID)
+    ? catalog.units
+    : [sampleUnit, ...catalog.units];
+
+  return {
+    ...catalog,
+    videos,
+    units,
+    stats: {
+      ...catalog.stats,
+      videoCount: videos.filter((v) => !v.excluded).length,
+      unitCount: units.length,
+      totalVideoHours:
+        Math.round(
+          (videos.filter((v) => !v.excluded).reduce((s, v) => s + v.durationSec, 0) / 3600) * 10,
+        ) / 10,
+    },
+  };
+}
+
+export function createSampleSchedule(
+  config: StudioConfig,
+  includeSampleVideo = false,
+): ScheduleData {
   const start = parseIsoDate(config.startDate);
   type DayTpl = {
     phase: StageId;
@@ -416,6 +477,8 @@ export function createSampleSchedule(config: StudioConfig): ScheduleData {
       title: b.title,
       subtitle: b.subtitle,
       estimatedMin: b.estimatedMin,
+      unitId: includeSampleVideo && b.type === 'lecture' ? SAMPLE_DEMO_UNIT_ID : undefined,
+      videoIds: includeSampleVideo && b.type === 'lecture' ? [SAMPLE_DEMO_VIDEO_ID] : undefined,
       done: false,
     }));
     return {
@@ -791,6 +854,156 @@ export function toggleLowEnergyDay(
       totalEstMin: trimmedBlocks.reduce((acc, b) => acc + b.estimatedMin, 0),
     };
   });
+
+  return {
+    ...schedule,
+    updatedAt: new Date().toISOString(),
+    updatedBy: 'user',
+    summary: computeScheduleSummary(days, config.targetDate),
+    days,
+  };
+}
+
+function recalcDay(day: DayPlan): DayPlan {
+  const dt = parseIsoDate(day.date);
+  return {
+    ...day,
+    weekday: WEEKDAY_NAMES[dt.getUTCDay()],
+    totalEstMin: day.blocks.reduce((acc, b) => acc + Math.max(5, Math.round(b.estimatedMin || 0)), 0),
+    editedBy: 'user',
+  };
+}
+
+function ensureDayInMap(map: Map<string, DayPlan>, dateIso: string, fallbackPhase: StageId = 'foundation'): DayPlan {
+  const existing = map.get(dateIso);
+  if (existing) return existing;
+  const dt = parseIsoDate(dateIso);
+  const created: DayPlan = {
+    date: dateIso,
+    weekday: WEEKDAY_NAMES[dt.getUTCDay()],
+    phase: fallbackPhase,
+    title: '顺延调整学习日',
+    isBufferDay: false,
+    isLowEnergy: false,
+    totalEstMin: 0,
+    blocks: [],
+    editedBy: 'user',
+  };
+  map.set(dateIso, created);
+  return created;
+}
+
+/**
+ * 任务修改与推后顺延引擎（支持整日顺延、整体后续顺延、单条任务推后/改期、增删改任务）
+ */
+export function mutateSchedulePlan(
+  schedule: ScheduleData,
+  config: StudioConfig,
+  action: ScheduleMutationAction,
+): ScheduleData {
+  const dayMap = new Map<string, DayPlan>();
+  for (const d of schedule.days) {
+    dayMap.set(d.date, {
+      ...d,
+      blocks: d.blocks.map((b) => ({ ...b })),
+    });
+  }
+
+  if (action.kind === 'postpone_day') {
+    const offset = Math.max(1, Math.min(60, Math.round(action.offsetDays ?? 1)));
+    const fromDate = action.fromDate;
+
+    if (action.cascadeAllFollowing) {
+      // Shift all undone blocks on days >= fromDate forward by `offset` days
+      const affectedDates = [...dayMap.keys()].filter((d) => d >= fromDate).sort().reverse();
+      for (const dIso of affectedDates) {
+        const src = dayMap.get(dIso);
+        if (!src) continue;
+        const undone = src.blocks.filter((b) => !b.done);
+        if (undone.length === 0) continue;
+        const keptDone = src.blocks.filter((b) => b.done);
+        const targetIso = formatIsoDate(addDays(parseIsoDate(dIso), offset));
+        const dst = ensureDayInMap(dayMap, targetIso, src.phase);
+        if (dst.blocks.length === 0 && src.title) dst.title = src.title;
+        dst.blocks = [...undone, ...dst.blocks];
+        if (keptDone.length > 0) {
+          src.blocks = keptDone;
+        } else {
+          dayMap.delete(dIso);
+        }
+      }
+    } else {
+      const src = dayMap.get(fromDate);
+      if (src) {
+        const undone = src.blocks.filter((b) => !b.done);
+        if (undone.length > 0) {
+          const targetIso =
+            action.targetDate && /^\d{4}-\d{2}-\d{2}$/.test(action.targetDate)
+              ? action.targetDate
+              : formatIsoDate(addDays(parseIsoDate(fromDate), offset));
+          if (targetIso !== fromDate) {
+            const dst = ensureDayInMap(dayMap, targetIso, src.phase);
+            dst.blocks = [...dst.blocks, ...undone];
+            src.blocks = src.blocks.filter((b) => b.done);
+          }
+        }
+      }
+    }
+  } else if (action.kind === 'move_block') {
+    const src = dayMap.get(action.fromDate);
+    if (src && /^\d{4}-\d{2}-\d{2}$/.test(action.targetDate) && action.targetDate !== action.fromDate) {
+      const idx = src.blocks.findIndex((b) => b.id === action.blockId);
+      if (idx >= 0) {
+        const [moved] = src.blocks.splice(idx, 1);
+        const dst = ensureDayInMap(dayMap, action.targetDate, src.phase);
+        dst.blocks.push(moved);
+      }
+    }
+  } else if (action.kind === 'update_block') {
+    const day = dayMap.get(action.date);
+    if (day) {
+      day.blocks = day.blocks.map((b) =>
+        b.id === action.blockId
+          ? {
+              ...b,
+              title:
+                typeof action.patch.title === 'string' && action.patch.title.trim()
+                  ? action.patch.title.trim()
+                  : b.title,
+              subtitle:
+                typeof action.patch.subtitle === 'string' ? action.patch.subtitle.trim() : b.subtitle,
+              estimatedMin:
+                typeof action.patch.estimatedMin === 'number' && action.patch.estimatedMin > 0
+                  ? Math.round(action.patch.estimatedMin)
+                  : b.estimatedMin,
+              type: action.patch.type ?? b.type,
+            }
+          : b,
+      );
+    }
+  } else if (action.kind === 'add_block') {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(action.date) && action.block.title.trim()) {
+      const day = ensureDayInMap(dayMap, action.date);
+      day.blocks.push({
+        id: `user_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        type: action.block.type,
+        title: action.block.title.trim(),
+        subtitle: (action.block.subtitle || '').trim(),
+        estimatedMin: Math.max(5, Math.round(action.block.estimatedMin || 30)),
+        done: false,
+      });
+    }
+  } else if (action.kind === 'delete_block') {
+    const day = dayMap.get(action.date);
+    if (day) {
+      day.blocks = day.blocks.filter((b) => b.id !== action.blockId);
+    }
+  }
+
+  const days = [...dayMap.values()]
+    .filter((d) => d.blocks.length > 0 || d.isBufferDay)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map(recalcDay);
 
   return {
     ...schedule,

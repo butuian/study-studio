@@ -19,7 +19,9 @@ const api: StudyApi = {
   rescanLibrary: () => ipcRenderer.invoke('study:rescanLibrary'),
   loadSampleSchedule: () => ipcRenderer.invoke('study:loadSampleSchedule'),
   importScheduleJson: (rawJson) => ipcRenderer.invoke('study:importScheduleJson', rawJson),
+  mutateSchedule: (action) => ipcRenderer.invoke('study:mutateSchedule', action),
   saveCustomBoard: (tabId, cards) => ipcRenderer.invoke('study:saveCustomBoard', tabId, cards),
+  saveResources: (items) => ipcRenderer.invoke('study:saveResources', items),
   updateConfig: (patch, regenerateSchedule) =>
     ipcRenderer.invoke('study:updateConfig', patch, regenerateSchedule),
   toggleBlockDone: (date, blockId, done, actualMin) =>

@@ -37,7 +37,9 @@ import type {
   CustomBoardsData,
   MistakeItem,
   ProgressData,
+  ResourceLinkItem,
   ScheduleData,
+  ScheduleMutationAction,
   StudioBootstrap,
   StudioConfig,
   StudioConfigPatch,
@@ -48,7 +50,9 @@ import {
   computeScheduleSummary,
   createEmptySchedule,
   createSampleSchedule,
+  ensureSampleVideoInCatalog,
   generateSchedule,
+  mutateSchedulePlan,
   parseAndNormalizeAiSchedule,
   toggleBlockDone as applyToggleBlockDone,
   toggleLowEnergyDay as applyToggleLowEnergyDay,
@@ -64,6 +68,7 @@ import {
   loadCustomBoards,
   loadMistakes,
   loadProgress,
+  loadResources,
   loadSchedule,
   loadUndoSchedule,
   MISTAKES_DIR,
@@ -76,6 +81,7 @@ import {
   saveMistakeImageDataUrl,
   saveMistakes,
   saveProgress,
+  saveResources,
   saveSchedule,
   watchExternalData,
 } from './store';
@@ -101,7 +107,9 @@ let currentProgress: ProgressData = loadProgress();
 let currentMistakes: MistakeItem[] = loadMistakes();
 let currentAiMessages: AiChatMessage[] = loadAiMessages();
 let currentCustomBoards: CustomBoardsData = loadCustomBoards();
+let currentResources: ResourceLinkItem[] = loadResources();
 let savedClipboardText: string | null = null;
+const ASSETS_DIR = path.resolve(__dirname, '..', 'assets');
 
 const MEDIA_MIME_MAP: Record<string, string> = {
   '.mp4': 'video/mp4',
@@ -134,7 +142,7 @@ function addDaysIso(baseIso: string, days: number): string {
 
 function isPathAllowedForMedia(requestedPath: string): boolean {
   const resolved = path.resolve(requestedPath).toLowerCase();
-  const allowedDirs = [...currentConfig.roots, MISTAKES_DIR];
+  const allowedDirs = [...currentConfig.roots, MISTAKES_DIR, ASSETS_DIR];
   return allowedDirs.some((root) => {
     if (!root || !root.trim()) return false;
     const normRoot = path.resolve(root).toLowerCase();
@@ -275,6 +283,7 @@ function registerIpcHandlers(): void {
       mistakes: currentMistakes,
       aiMessages: currentAiMessages,
       customBoards: currentCustomBoards,
+      resources: currentResources,
     };
   });
 
@@ -321,6 +330,15 @@ function registerIpcHandlers(): void {
     },
   );
 
+  ipcMain.handle(
+    'study:saveResources',
+    async (_event, items: ResourceLinkItem[]): Promise<ResourceLinkItem[]> => {
+      currentResources = Array.isArray(items) ? items : [];
+      saveResources(currentResources);
+      return currentResources;
+    },
+  );
+
   ipcMain.handle('study:rescanLibrary', async () => {
     currentCatalog =
       currentConfig.roots.length > 0
@@ -333,14 +351,28 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('study:loadSampleSchedule', async () => {
-    currentSchedule = createSampleSchedule(currentConfig);
+    const sampleVideoPath = path.join(ASSETS_DIR, 'sample-lesson.webm');
+    const hasSampleVideo = fs.existsSync(sampleVideoPath);
+    const baseCatalog = currentCatalog ?? createEmptyCatalog();
+    currentCatalog = hasSampleVideo
+      ? ensureSampleVideoInCatalog(baseCatalog, sampleVideoPath)
+      : baseCatalog;
+    saveCatalog(currentCatalog);
+    currentSchedule = createSampleSchedule(currentConfig, hasSampleVideo);
     saveSchedule(currentSchedule, true);
-    return currentSchedule;
+    return { catalog: currentCatalog, schedule: currentSchedule };
   });
 
   ipcMain.handle('study:importScheduleJson', async (_event, rawJson: string) => {
     const next = parseAndNormalizeAiSchedule(rawJson, currentConfig, currentSchedule);
     currentSchedule = next;
+    saveSchedule(currentSchedule, true);
+    return currentSchedule;
+  });
+
+  ipcMain.handle('study:mutateSchedule', async (_event, action: ScheduleMutationAction) => {
+    const { schedule } = await ensureCatalogAndSchedule();
+    currentSchedule = mutateSchedulePlan(schedule, currentConfig, action);
     saveSchedule(currentSchedule, true);
     return currentSchedule;
   });

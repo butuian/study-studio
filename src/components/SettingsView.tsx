@@ -87,6 +87,7 @@ export interface SettingsModalProps {
   onApplyScenePreset: (scene: StudySceneId, includeRecommendedTabs?: boolean) => Promise<void>;
   onOpenOnboarding: () => void;
   onOpenAddTab: () => void;
+  onOpenReschedule: () => void;
   onPickFolders: () => Promise<void>;
   onRemoveFolder: (folder: string) => Promise<void>;
   onRescanLibrary: () => Promise<void>;
@@ -234,6 +235,7 @@ export function SettingsModal({
   onApplyScenePreset,
   onOpenOnboarding,
   onOpenAddTab,
+  onOpenReschedule,
   onPickFolders,
   onRemoveFolder,
   onRescanLibrary,
@@ -298,7 +300,6 @@ export function SettingsModal({
   const [exerciseRatio, setExerciseRatio] = useState(config.ratios.exercise);
   const [drillRatio, setDrillRatio] = useState(config.ratios.drill);
   const [bufferWeekday, setBufferWeekday] = useState(config.bufferWeekday);
-  const [lowEnergyMinutes, setLowEnergyMinutes] = useState(config.lowEnergyMinutes);
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [savedBanner, setSavedBanner] = useState(false);
 
@@ -361,7 +362,6 @@ export function SettingsModal({
           playbackSpeed,
           ratios: { lecture: lec, exercise: ex, drill: Math.max(0, 100 - lec - ex) },
           bufferWeekday,
-          lowEnergyMinutes,
         },
         true,
       );
@@ -1019,18 +1019,20 @@ export function SettingsModal({
                       ))}
                     </select>
                   </label>
-                  <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-[var(--ink-primary)]">低电量保底时长（分钟）</span>
-                    <input
-                      type="number"
-                      min={20}
-                      max={180}
-                      step={10}
-                      value={lowEnergyMinutes}
-                      onChange={(e) => setLowEnergyMinutes(Math.max(20, Number(e.target.value) || 60))}
-                      className="soft-pill-inset h-10 rounded-[12px] px-3 text-[13px] tabular-nums text-[var(--ink-primary)] outline-none"
-                    />
-                  </label>
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-xs font-medium text-[var(--ink-primary)]">任务修改与推后顺延</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenReschedule();
+                      }}
+                      className="pressable soft-pill-inset flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-[12px] px-3 text-[12.5px] font-medium text-[var(--ink-primary)] hover:bg-[var(--surface-solid)]"
+                    >
+                      <CalendarClock className="h-3.5 w-3.5" />
+                      <span>打开任务顺延与修改面板</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="space-y-2">

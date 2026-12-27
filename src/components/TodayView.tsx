@@ -17,6 +17,7 @@ import { motion, useReducedMotion } from 'motion/react';
 import {
   ArrowRight,
   BookOpen,
+  CalendarClock,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -67,6 +68,7 @@ export interface TodayViewProps {
   onPickPlanFile: () => void;
   onOpenOnboarding: () => void;
   onOpenAddTab: () => void;
+  onOpenReschedule: () => void;
   onPickFolders: () => void;
   onLoadSampleSchedule: () => void;
   focusTimerRunning: boolean;
@@ -111,6 +113,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onPickPlanFile,
   onOpenOnboarding,
   onOpenAddTab,
+  onOpenReschedule,
   onPickFolders,
   onLoadSampleSchedule,
   focusTimerRunning,
@@ -175,7 +178,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
               className="cta-pill pressable inline-flex h-11 cursor-pointer items-center justify-center gap-2 px-6 text-[13px]"
             >
               <Compass className="h-4 w-4" />
-              <span>打开 4 步新手引导（推荐）</span>
+              <span>打开 5 步新手引导（推荐）</span>
             </button>
 
             <button
@@ -213,7 +216,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
               className="pressable soft-pill-inset flex h-10 cursor-pointer items-center justify-center gap-2 rounded-[12px] px-3 text-xs"
             >
               <Play className="h-3.5 w-3.5" />
-              <span>载入「{sceneMeta.name}」7 天示例</span>
+              <span>载入 7 天示例（含演示视频）</span>
             </button>
 
             <button
@@ -312,11 +315,6 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 </button>
               </div>
 
-              {dayPlan.isLowEnergy && (
-                <span className="soft-pill-inset rounded-full px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--ink-secondary)]">
-                  低电量保底
-                </span>
-              )}
             </div>
 
             <p className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px] text-[var(--ink-secondary)]">
@@ -329,6 +327,16 @@ export const TodayView: React.FC<TodayViewProps> = ({
           </div>
 
           <div className="flex shrink-0 items-center gap-3">
+            <button
+              type="button"
+              onClick={onOpenReschedule}
+              className="pressable soft-pill-inset inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              title="修改今日任务、推后顺延未完成项或整体排期后移"
+            >
+              <CalendarClock className="h-3.5 w-3.5" />
+              <span>调整/顺延</span>
+            </button>
+
             <button
               type="button"
               onClick={onToggleFocusTimer}

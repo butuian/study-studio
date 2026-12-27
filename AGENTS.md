@@ -29,7 +29,7 @@ npm start           # 启动生产构建桌面端
    - 新增本地文件/系统能力时，严格按 3 步同步修改：
      `src/types/ipc.ts` → `electron/preload.ts` (`window.study.*`) → `electron/main.ts` (`ipcMain.handle('study:...')`)。
 2. **个人数据绝不进仓库**：
-   - 运行时数据全部存放在 `data/`（已被 `.gitignore` 忽略）：`config.json` / `catalog.json` / `schedule.json` / `schedule-undo.json` / `progress.json` / `mistakes.json` / `ai-chats.json` / `custom-tabs.json`。
+   - 运行时数据全部存放在 `data/`（已被 `.gitignore` 忽略）：`config.json` / `catalog.json` / `schedule.json` / `schedule-undo.json` / `progress.json` / `mistakes.json` / `ai-chats.json` / `custom-tabs.json` / `resources.json`。
    - 默认 `config.roots` 必须保持 `[]`，不得写死本机磁盘路径或 API Key。
 3. **Windows 原生 `<select>` 防白底白字**：
    - `src/index.css` 已全局声明 `color-scheme` 与 `select option` 实心背景色，新增 `<select>` 时不要用行内透明背景覆盖 `<option>`。
@@ -69,8 +69,9 @@ npm start           # 启动生产构建桌面端
 - `P10` `src/lib/scenes.ts`, `src/lib/format.ts` & `src/lib/motion.ts` — 5 大学习场景预设、常用网页工具预设、格式化与动效参数
 - `P11` `src/hooks/useStudioData.ts` & `useGestureDrawer.ts` — 状态管理与抽屉手势
 - `P12` `src/App.tsx`, `TitleBar.tsx`, `SidebarRail.tsx` — 桌面应用外壳
-- `P13` `TodayView.tsx`, `VideoCinemaView.tsx`, `StudyReaderView.tsx`, `RoadmapView.tsx`, `MistakesView.tsx`, `CustomTabView.tsx`, `RegionCaptureOverlay.tsx` — 五大业务视图、自定义栏目工作台与框选截屏
+- `P13` `TodayView.tsx`, `VideoCinemaView.tsx`, `StudyReaderView.tsx`, `ResourceHubPanel.tsx`, `RoadmapView.tsx`, `MistakesView.tsx`, `CustomTabView.tsx`, `RegionCaptureOverlay.tsx` — 核心视图、资料搜索与网盘导入、自定义栏目工作台与框选截屏
 - `P14` `src/components/AiDrawer.tsx` — 三模通用 AI 助手抽屉
 - `P15` `src/components/SettingsView.tsx` — 悬浮偏好设置弹窗
-- `P16` `src/components/OnboardingWizard.tsx` — 首次打开 4 步交互式新手引导弹窗
+- `P16` `src/components/OnboardingWizard.tsx` — 首次打开 5 步交互式新手引导弹窗（含功能导览、DSH/Claude Code/Codex 部署指南、常驻网页勾选）
 - `P17` `src/components/AddTabModal.tsx` — 「+ 添加栏目」弹窗与 AI 自主定制窗口指令入口
+- `P18` `src/components/TaskRescheduleModal.tsx` — 可推后延迟的任务修改与顺延面板

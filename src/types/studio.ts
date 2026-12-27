@@ -203,6 +203,60 @@ export interface CustomBoardCard {
 
 export type CustomBoardsData = Record<string, CustomBoardCard[]>;
 
+export type ResourceLinkProvider =
+  | 'baidu'
+  | 'quark'
+  | 'aliyun'
+  | '115'
+  | 'lanzou'
+  | 'bilibili'
+  | 'github'
+  | 'feishu'
+  | 'notion'
+  | 'web';
+
+export interface ResourceLinkItem {
+  id: string;
+  title: string;
+  url: string;
+  provider: ResourceLinkProvider;
+  extractCode?: string;
+  category: string;
+  note?: string;
+  createdAt: string;
+}
+
+export type ScheduleMutationAction =
+  | {
+      kind: 'postpone_day';
+      fromDate: string;
+      offsetDays?: number;
+      targetDate?: string;
+      cascadeAllFollowing?: boolean;
+    }
+  | {
+      kind: 'move_block';
+      fromDate: string;
+      blockId: string;
+      targetDate: string;
+    }
+  | {
+      kind: 'update_block';
+      date: string;
+      blockId: string;
+      patch: Partial<Pick<TaskBlock, 'title' | 'subtitle' | 'estimatedMin' | 'type'>>;
+    }
+  | {
+      kind: 'add_block';
+      date: string;
+      block: Pick<TaskBlock, 'type' | 'title' | 'subtitle' | 'estimatedMin'>;
+    }
+  | {
+      kind: 'delete_block';
+      date: string;
+      blockId: string;
+    };
+
 export interface AiConfig {
   mode: AiMode;
   assistantName: string;
@@ -350,6 +404,7 @@ export interface StudioBootstrap {
   mistakes: MistakeItem[];
   aiMessages: AiChatMessage[];
   customBoards: CustomBoardsData;
+  resources: ResourceLinkItem[];
 }
 
 export interface CaptureRect {
@@ -362,7 +417,7 @@ export interface CaptureRect {
 export type CoreNavTab = 'today' | 'video' | 'study' | 'roadmap' | 'mistakes';
 export type NavTab = CoreNavTab | `custom:${string}`;
 
-export type StudySubTab = 'textbook' | 'workbook' | 'drill' | 'answer' | 'reference' | 'all';
+export type StudySubTab = 'textbook' | 'workbook' | 'drill' | 'answer' | 'reference' | 'all' | 'resources';
 
 export type RoadmapSubTab = 'map' | 'calendar';
 

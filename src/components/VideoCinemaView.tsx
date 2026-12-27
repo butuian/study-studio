@@ -11,17 +11,22 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   Camera,
   CheckCircle2,
+  ExternalLink,
   Film,
   FolderPlus,
+  Globe,
   ListVideo,
   PanelRightClose,
   PanelRightOpen,
   Pause,
   Play,
+  RefreshCw,
   Sparkles,
+  Tv,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -35,6 +40,7 @@ import type {
   StudySubTab,
   VideoItem,
 } from '../types/studio';
+import type { ElectronWebviewElement } from '../types/webview';
 import {
   STAGE_META,
   formatDurationLabel,
@@ -60,9 +66,17 @@ export interface VideoCinemaViewProps {
   onAskAi: (payload: AskAiPayload) => void;
   onToggleCinemaAmbient?: (next: boolean) => void;
   onPickFolders: () => void;
+  onLoadSampleSchedule?: () => void;
 }
 
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 1.75, 2];
+
+const WEB_VIDEO_SITES: Array<{ name: string; url: string }> = [
+  { name: 'B 站学习', url: 'https://www.bilibili.com/' },
+  { name: '中国大学 MOOC', url: 'https://www.icourse163.org/' },
+  { name: 'YouTube', url: 'https://www.youtube.com/' },
+  { name: 'Coursera', url: 'https://www.coursera.org/' },
+];
 
 export function VideoCinemaView({
   isVisible,
@@ -77,6 +91,7 @@ export function VideoCinemaView({
   onAskAi,
   onToggleCinemaAmbient,
   onPickFolders,
+  onLoadSampleSchedule,
 }: VideoCinemaViewProps) {
   const videoMap = useMemo(() => {
     const map = new Map<string, VideoItem>();
@@ -132,12 +147,25 @@ export function VideoCinemaView({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const ambientBgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const ambientEdgeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const webviewRef = useRef<ElectronWebviewElement | null>(null);
+  const webStageRef = useRef<HTMLDivElement | null>(null);
   const lastAmbientDrawRef = useRef(0);
   const lastSavedAtRef = useRef(0);
+
+  const [playerMode, setPlayerMode] = useState<'local' | 'web'>('local');
+  const [webMounted, setWebMounted] = useState(false);
+  const [webUrlDraft, setWebUrlDraft] = useState('https://www.bilibili.com/');
+  const [webActiveUrl, setWebActiveUrl] = useState('https://www.bilibili.com/');
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [currentSec, setCurrentSec] = useState(0);
+
+  useEffect(() => {
+    if (target?.videoId) {
+      setPlayerMode('local');
+    }
+  }, [target?.videoId]);
   const [durationSec, setDurationSec] = useState(activeVideo?.durationSec ?? 0);
   const [playbackRate, setPlaybackRate] = useState<number>(config.playbackSpeed || 1.25);
   const [showQueue, setShowQueue] = useState(true);
@@ -261,34 +289,44 @@ export function VideoCinemaView({
     });
   };
 
-  if (!activeVideo) {
-    return (
-      <div className="flex h-full w-full flex-col items-center justify-center p-8 text-center">
-        <div className="glass-panel flex max-w-md flex-col items-center p-8">
-          <Film className="mb-3 h-8 w-8 text-[var(--ink-muted)]" />
-          <h2 className="text-[17px] font-semibold text-[var(--ink-primary)]">放映室还没有视频</h2>
-          <p className="mt-1.5 text-[13px] text-[var(--ink-secondary)]">
-            导入包含 .mp4 / .mkv / .webm 课程视频的本地文件夹后，即可开启带实时氛围光晕的沉浸式放映室。
-          </p>
-          <button
-            type="button"
-            onClick={onPickFolders}
-            className="cta-pill pressable mt-5 inline-flex h-10 cursor-pointer items-center gap-2 px-5 text-[13px]"
-          >
-            <FolderPlus className="h-4 w-4" />
-            <span>选择本地课程文件夹</span>
-          </button>
-        </div>
-      </div>
-    );
-  }
+  const switchToWebMode = (url?: string) => {
+    setWebMounted(true);
+    setPlayerMode('web');
+    if (url) {
+      setWebUrlDraft(url);
+      setWebActiveUrl(url);
+      try {
+        void webviewRef.current?.loadURL(url);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const handleCaptureWebFrame = () => {
+    const rect = webStageRef.current?.getBoundingClientRect();
+    if (!rect || rect.width < 20 || rect.height < 20) {
+      onAskAi({ contextText: `请帮我讲解当前网页视频（${webActiveUrl}）中的这段内容：` });
+      return;
+    }
+    onAskAi({
+      contextText: `请帮我讲解当前网页课程画面里的知识点：\n网页：${webActiveUrl}\n我的疑问：`,
+      captureRect: {
+        x: Math.round(rect.x),
+        y: Math.round(rect.y),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      },
+    });
+  };
 
   const pct = durationSec > 0 ? Math.min(100, (currentSec / durationSec) * 100) : 0;
+  const showAmbient = ambientEnabled && playerMode === 'local' && Boolean(activeVideo);
 
   return (
     <div className="relative flex h-full min-h-0 flex-1 flex-col gap-3 overflow-hidden p-4">
       {/* Layer 0: Full-Stage Ambient Glow Canvas */}
-      {ambientEnabled && (
+      {showAmbient && (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
           <canvas
             ref={ambientBgCanvasRef}
@@ -303,11 +341,41 @@ export function VideoCinemaView({
       {/* Top Frosted Control Bar */}
       <header
         className={`relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-[14px] px-3.5 py-2 ${
-          ambientEnabled ? 'cinema-glass' : 'glass-panel'
+          showAmbient ? 'cinema-glass' : 'glass-panel'
         }`}
       >
         <div className="flex min-w-0 items-center gap-2.5">
-          {catalog.units.length > 0 ? (
+          {/* Mode Switch: Local Video vs Web Video (Bilibili etc., Keep-Alive) */}
+          <div className="soft-pill-inset inline-flex shrink-0 items-center gap-0.5 rounded-full p-0.5">
+            <button
+              type="button"
+              onClick={() => setPlayerMode('local')}
+              className="pressable inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[11.5px]"
+              style={{
+                backgroundColor: playerMode === 'local' ? 'var(--surface-solid)' : 'transparent',
+                color: playerMode === 'local' ? 'var(--ink-primary)' : 'var(--ink-muted)',
+                fontWeight: playerMode === 'local' ? 600 : 400,
+              }}
+            >
+              <Film className="h-3 w-3" />
+              <span>本地视频</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => switchToWebMode()}
+              className="pressable inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[11.5px]"
+              style={{
+                backgroundColor: playerMode === 'web' ? 'var(--surface-solid)' : 'transparent',
+                color: playerMode === 'web' ? 'var(--ink-primary)' : 'var(--ink-muted)',
+                fontWeight: playerMode === 'web' ? 600 : 400,
+              }}
+            >
+              <Tv className="h-3 w-3" />
+              <span>网页播放（B站等）</span>
+            </button>
+          </div>
+
+          {playerMode === 'local' && catalog.units.length > 0 && (
             <select
               value={activeUnit?.id ?? ''}
               onChange={(e) => {
@@ -323,7 +391,7 @@ export function VideoCinemaView({
                     nextUnit.drillVideoIds[0],
                 });
               }}
-              className="soft-pill-inset max-w-[340px] cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-semibold outline-none"
+              className="soft-pill-inset max-w-[300px] cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-semibold outline-none"
               style={{ borderColor: 'var(--border-subtle)', color: 'var(--ink-primary)' }}
               title="切换当前单元"
             >
@@ -333,53 +401,201 @@ export function VideoCinemaView({
                 </option>
               ))}
             </select>
-          ) : (
-            <span className="text-xs font-semibold text-[var(--ink-primary)]">放映室</span>
+          )}
+
+          {playerMode === 'web' && (
+            <div className="flex flex-wrap items-center gap-1">
+              {WEB_VIDEO_SITES.map((s) => (
+                <button
+                  key={s.name}
+                  type="button"
+                  onClick={() => switchToWebMode(s.url)}
+                  className="pressable soft-pill-inset h-7 cursor-pointer rounded-full px-2.5 text-[11px] hover:text-[var(--ink-primary)]"
+                >
+                  {s.name}
+                </button>
+              ))}
+            </div>
           )}
         </div>
 
         <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => onJumpToStudy(activeUnit?.id, 'textbook')}
-            className="pressable inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-          >
-            <span>去配套资料</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
+          {playerMode === 'web' ? (
+            <>
+              <button
+                type="button"
+                onClick={handleCaptureWebFrame}
+                className="cta-pill pressable inline-flex h-8 cursor-pointer items-center gap-1.5 px-3 text-xs"
+              >
+                <Camera className="h-3.5 w-3.5" />
+                <span>截当前帧问 AI</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void window.study.openExternalFile(webActiveUrl)}
+                className="pressable btn-ghost flex h-8 w-8 cursor-pointer items-center justify-center rounded-full"
+                title="在系统浏览器打开"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => onJumpToStudy(activeUnit?.id, 'textbook')}
+                className="pressable inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              >
+                <span>去配套资料</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
 
-          <span className="h-3.5 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
+              <span className="h-3.5 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
 
-          <button
-            type="button"
-            onClick={() => {
-              const next = !ambientEnabled;
-              setAmbientEnabled(next);
-              onToggleCinemaAmbient?.(next);
-            }}
-            className="pressable btn-ghost flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium"
-            style={{
-              color: ambientEnabled ? 'var(--ink-primary)' : 'var(--ink-muted)',
-              backgroundColor: ambientEnabled ? 'var(--surface-subtle)' : 'transparent',
-            }}
-            title={ambientEnabled ? '关闭边缘环境光晕染' : '开启边缘环境光晕染'}
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">氛围光</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !ambientEnabled;
+                  setAmbientEnabled(next);
+                  onToggleCinemaAmbient?.(next);
+                }}
+                className="pressable btn-ghost flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium"
+                style={{
+                  color: ambientEnabled ? 'var(--ink-primary)' : 'var(--ink-muted)',
+                  backgroundColor: ambientEnabled ? 'var(--surface-subtle)' : 'transparent',
+                }}
+                title={ambientEnabled ? '关闭边缘环境光晕染' : '开启边缘环境光晕染'}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">氛围光</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setShowQueue((v) => !v)}
-            className="pressable btn-ghost flex h-8 w-8 cursor-pointer items-center justify-center rounded-full"
-            title={showQueue ? '收起视频队列' : '展开视频队列'}
-          >
-            {showQueue ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
-          </button>
+              <button
+                type="button"
+                onClick={() => setShowQueue((v) => !v)}
+                className="pressable btn-ghost flex h-8 w-8 cursor-pointer items-center justify-center rounded-full"
+                title={showQueue ? '收起视频队列' : '展开视频队列'}
+              >
+                {showQueue ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
+              </button>
+            </>
+          )}
         </div>
       </header>
 
+      {/* Keep-Alive Web Player Stage (Bilibili / MOOC / YouTube — stays alive across switches!) */}
+      {webMounted && (
+        <div
+          className={`relative z-10 min-h-0 flex-1 flex-col gap-2.5 overflow-hidden ${
+            playerMode === 'web' ? 'flex' : 'hidden'
+          }`}
+        >
+          <div className="glass-panel flex shrink-0 items-center gap-1.5 rounded-[12px] px-2.5 py-1.5">
+            <button
+              type="button"
+              onClick={() => webviewRef.current?.goBack()}
+              className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+              title="后退"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => webviewRef.current?.goForward()}
+              className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+              title="前进"
+            >
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => webviewRef.current?.reload()}
+              className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+              title="刷新"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </button>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                let next = webUrlDraft.trim();
+                if (!next) return;
+                if (!/^https?:\/\//i.test(next)) next = `https://${next}`;
+                setWebUrlDraft(next);
+                setWebActiveUrl(next);
+                try {
+                  void webviewRef.current?.loadURL(next);
+                } catch {
+                  // ignore
+                }
+              }}
+              className="flex min-w-0 flex-1 items-center"
+            >
+              <input
+                value={webUrlDraft}
+                onChange={(e) => setWebUrlDraft(e.target.value)}
+                placeholder="输入 B 站 / 课程网页链接按 Enter 访问…"
+                className="soft-pill-inset h-7.5 w-full rounded-full px-3.5 font-mono text-[11.5px] text-[var(--ink-primary)] outline-none"
+              />
+            </form>
+          </div>
+          <div
+            ref={webStageRef}
+            className="glass-panel min-h-0 flex-1 overflow-hidden rounded-[16px]"
+          >
+            <webview
+              ref={webviewRef}
+              src={webActiveUrl}
+              partition="persist:study-video-web"
+              className="h-full w-full border-0"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Local Video Empty State (only shown in local mode when no video imported) */}
+      {playerMode === 'local' && !activeVideo && (
+        <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center p-8 text-center">
+          <div className="glass-panel flex max-w-lg flex-col items-center p-8">
+            <Film className="mb-3 h-8 w-8 text-[var(--ink-muted)]" />
+            <h2 className="text-[17px] font-semibold text-[var(--ink-primary)]">本地放映室还没有视频</h2>
+            <p className="mt-1.5 text-[13px] text-[var(--ink-secondary)]">
+              你可以直接点上方「网页播放」看 B 站公开课（支持常驻不重载），也可以载入自带演示视频的 7 天示例，或导入本地视频文件夹。
+            </p>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => switchToWebMode('https://www.bilibili.com/')}
+                className="cta-pill pressable inline-flex h-10 cursor-pointer items-center gap-2 px-5 text-[13px]"
+              >
+                <Globe className="h-4 w-4" />
+                <span>直接看 B 站课程</span>
+              </button>
+              {onLoadSampleSchedule && (
+                <button
+                  type="button"
+                  onClick={onLoadSampleSchedule}
+                  className="cta-secondary pressable inline-flex h-10 cursor-pointer items-center gap-2 px-4.5 text-[13px]"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  <span>载入 7 天示例视频</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onPickFolders}
+                className="cta-secondary pressable inline-flex h-10 cursor-pointer items-center gap-2 px-4.5 text-[13px]"
+              >
+                <FolderPlus className="h-4 w-4" />
+                <span>选择本地文件夹</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Main Cinema Stage + Collapsible Queue */}
+      {playerMode === 'local' && activeVideo && (
       <div className="relative z-10 flex min-h-0 flex-1 gap-3 overflow-visible">
         <div className="relative flex min-w-0 flex-1 flex-col">
           {ambientEnabled && (
@@ -613,6 +829,7 @@ export function VideoCinemaView({
           </aside>
         )}
       </div>
+      )}
     </div>
   );
 }

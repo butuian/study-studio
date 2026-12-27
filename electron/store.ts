@@ -32,6 +32,7 @@ import type {
   LightPaletteId,
   MistakeItem,
   ProgressData,
+  ResourceLinkItem,
   ScheduleData,
   StudioConfig,
   StudySceneId,
@@ -53,6 +54,7 @@ const PROGRESS_FILE = 'progress.json';
 const MISTAKES_FILE = 'mistakes.json';
 const AI_CHATS_FILE = 'ai-chats.json';
 const CUSTOM_BOARDS_FILE = 'custom-tabs.json';
+const RESOURCES_FILE = 'resources.json';
 
 const SELF_WRITE_IGNORE_MS = 1200;
 const lastSelfWriteAt = new Map<string, number>();
@@ -524,6 +526,16 @@ export function loadCustomBoards(): CustomBoardsData {
 
 export function saveCustomBoards(boards: CustomBoardsData): void {
   writeJsonFile(CUSTOM_BOARDS_FILE, boards);
+}
+
+export function loadResources(): ResourceLinkItem[] {
+  const raw = readJsonFile<ResourceLinkItem[]>(RESOURCES_FILE);
+  if (!Array.isArray(raw)) return [];
+  return raw;
+}
+
+export function saveResources(items: ResourceLinkItem[]): void {
+  writeJsonFile(RESOURCES_FILE, items);
 }
 
 export function saveMistakeImageBuffer(pngBuffer: Buffer): string {

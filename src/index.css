@@ -730,17 +730,19 @@ select optgroup {
 
 /* 精简左下角工作区提示条（不遮挡侧边栏底部图标） */
 .study-toaster {
-  --width: auto !important;
+  --width: 340px !important;
   transition: left 240ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .study-toaster [data-sonner-toast] {
   width: fit-content !important;
+  max-width: 340px !important;
   min-height: unset !important;
   padding: 7px 12px !important;
   gap: 6px !important;
   font-size: 12px !important;
   line-height: 1.35 !important;
+  white-space: nowrap !important;
 }
 
 .cinema-ambient-veil {

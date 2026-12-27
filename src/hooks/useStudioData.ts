@@ -19,7 +19,9 @@ import type {
   CustomTabItem,
   MistakeItem,
   ProgressData,
+  ResourceLinkItem,
   ScheduleData,
+  ScheduleMutationAction,
   StudioConfig,
   StudioConfigPatch,
   StudySceneId,
@@ -55,6 +57,7 @@ export interface StudioDataState {
   mistakes: MistakeItem[];
   aiMessages: AiChatMessage[];
   customBoards: CustomBoardsData;
+  resources: ResourceLinkItem[];
   resolvedTheme: ResolvedTheme;
   schedulePulseKey: number;
   pickAndAddFolders: () => Promise<void>;
@@ -63,11 +66,13 @@ export interface StudioDataState {
   rescan: () => Promise<void>;
   loadSampleSchedule: () => Promise<void>;
   importScheduleJson: (rawJson: string) => Promise<boolean>;
+  mutateSchedule: (action: ScheduleMutationAction, toastLabel?: string) => Promise<void>;
   updateConfig: (patch: StudioConfigPatch, regenerateSchedule?: boolean) => Promise<void>;
   applyScenePreset: (scene: StudySceneId, includeRecommendedTabs?: boolean) => Promise<void>;
   addCustomTab: (tab: Omit<CustomTabItem, 'id'>) => Promise<CustomTabItem | null>;
   removeCustomTab: (tabId: string) => Promise<void>;
   saveCustomBoard: (tabId: string, cards: CustomBoardCard[]) => Promise<void>;
+  saveResources: (items: ResourceLinkItem[]) => Promise<void>;
   toggleBlockDone: (date: string, blockId: string, done: boolean, actualMin?: number) => Promise<void>;
   toggleLowEnergy: (date: string, enable: boolean) => Promise<void>;
   undoSchedule: () => Promise<void>;
@@ -107,6 +112,7 @@ export function useStudioData(): StudioDataState {
   const [mistakes, setMistakes] = useState<MistakeItem[]>([]);
   const [aiMessages, setAiMessages] = useState<AiChatMessage[]>([]);
   const [customBoards, setCustomBoards] = useState<CustomBoardsData>({});
+  const [resources, setResources] = useState<ResourceLinkItem[]>([]);
   const [schedulePulseKey, setSchedulePulseKey] = useState(0);
   const [clockTick, setClockTick] = useState(0);
 
@@ -160,6 +166,7 @@ export function useStudioData(): StudioDataState {
         setMistakes(boot.mistakes);
         setAiMessages(boot.aiMessages ?? []);
         setCustomBoards(boot.customBoards ?? {});
+        setResources(boot.resources ?? []);
         setLoading(false);
       })
       .catch((err) => {
@@ -258,10 +265,32 @@ export function useStudioData(): StudioDataState {
   }, []);
 
   const loadSampleSchedule = useCallback(async () => {
-    const next = await window.study.loadSampleSchedule();
-    setSchedule(next);
+    const res = await window.study.loadSampleSchedule();
+    setCatalog(res.catalog);
+    setSchedule(res.schedule);
     setSchedulePulseKey((k) => k + 1);
-    toast.success('已载入 7 天示例学习计划');
+    toast.success('已载入 7 天示例计划与演示视频');
+  }, []);
+
+  const mutateSchedule = useCallback(
+    async (action: ScheduleMutationAction, toastLabel?: string) => {
+      const next = await window.study.mutateSchedule(action);
+      setSchedule(next);
+      setSchedulePulseKey((k) => k + 1);
+      toast.success(toastLabel || '任务排期已调整', {
+        action: {
+          label: '撤销',
+          onClick: () => void undoScheduleRef.current(),
+        },
+      });
+    },
+    [],
+  );
+
+  const saveResources = useCallback(async (items: ResourceLinkItem[]) => {
+    setResources(items);
+    const updated = await window.study.saveResources(items);
+    setResources(updated);
   }, []);
 
   const importScheduleJson = useCallback(async (rawJson: string): Promise<boolean> => {
@@ -476,6 +505,7 @@ export function useStudioData(): StudioDataState {
       mistakes,
       aiMessages,
       customBoards,
+      resources,
       resolvedTheme,
       schedulePulseKey,
       pickAndAddFolders,
@@ -484,11 +514,13 @@ export function useStudioData(): StudioDataState {
       rescan,
       loadSampleSchedule,
       importScheduleJson,
+      mutateSchedule,
       updateConfig,
       applyScenePreset,
       addCustomTab,
       removeCustomTab,
       saveCustomBoard,
+      saveResources,
       toggleBlockDone,
       toggleLowEnergy,
       undoSchedule,
@@ -515,6 +547,7 @@ export function useStudioData(): StudioDataState {
       mistakes,
       aiMessages,
       customBoards,
+      resources,
       resolvedTheme,
       schedulePulseKey,
       pickAndAddFolders,
@@ -523,11 +556,13 @@ export function useStudioData(): StudioDataState {
       rescan,
       loadSampleSchedule,
       importScheduleJson,
+      mutateSchedule,
       updateConfig,
       applyScenePreset,
       addCustomTab,
       removeCustomTab,
       saveCustomBoard,
+      saveResources,
       toggleBlockDone,
       toggleLowEnergy,
       undoSchedule,

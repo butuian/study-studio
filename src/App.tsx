@@ -42,6 +42,7 @@ import { MistakesView } from './components/MistakesView';
 import { CustomTabView } from './components/CustomTabView';
 import { AddTabModal } from './components/AddTabModal';
 import { OnboardingWizard } from './components/OnboardingWizard';
+import { TaskRescheduleModal } from './components/TaskRescheduleModal';
 import { SettingsModal, type SettingsSectionId } from './components/SettingsView';
 import { AiDrawer, type AiAutoInjection } from './components/AiDrawer';
 
@@ -52,6 +53,7 @@ const STUDY_TABS: TopBarTabItem[] = [
   { id: 'answer', label: '解析' },
   { id: 'reference', label: '速查' },
   { id: 'all', label: '全部' },
+  { id: 'resources', label: '搜索与网盘' },
 ];
 
 const ROADMAP_TABS: TopBarTabItem[] = [
@@ -75,6 +77,8 @@ export const App: React.FC = () => {
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [onboardingAutoChecked, setOnboardingAutoChecked] = useState(false);
   const [addTabOpen, setAddTabOpen] = useState(false);
+  const [rescheduleOpen, setRescheduleOpen] = useState(false);
+  const [mountedWebTabIds, setMountedWebTabIds] = useState<string[]>([]);
   const [isMaximized, setIsMaximized] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string>(() => todayIso());
 
@@ -208,10 +212,15 @@ export const App: React.FC = () => {
     [handleAskAi, selectedDate, studio.catalog, studio.config, studio.dataDir, studio.schedule],
   );
 
-  const todayPlan = useMemo(() => {
-    if (!studio.schedule || studio.schedule.days.length === 0) return undefined;
-    return studio.schedule.days.find((d) => d.date === selectedDate) ?? studio.schedule.days[0];
-  }, [selectedDate, studio.schedule]);
+  // Track visited custom web tabs (e.g. Bilibili) so they stay Keep-Alive without reloading
+  useEffect(() => {
+    if (!activeTab.startsWith('custom:') || !studio.config) return;
+    const tabId = activeTab.slice('custom:'.length);
+    const tab = (studio.config.customTabs ?? []).find((t) => t.id === tabId);
+    if (tab && tab.kind === 'web') {
+      setMountedWebTabIds((prev) => (prev.includes(tabId) ? prev : [...prev, tabId]));
+    }
+  }, [activeTab, studio.config]);
 
   const mistakeDueCount = useMemo(() => {
     const today = todayIso();
@@ -286,6 +295,16 @@ export const App: React.FC = () => {
   }
 
   const sidebarWidth = railExpanded ? SIDEBAR_WIDTH_EXPANDED : SIDEBAR_WIDTH_COLLAPSED;
+  const activeCustomWebTabId = activeTab.startsWith('custom:')
+    ? (() => {
+        const id = activeTab.slice('custom:'.length);
+        const found = (studio.config.customTabs ?? []).find((t) => t.id === id);
+        return found?.kind === 'web' ? found.id : null;
+      })()
+    : null;
+  const residentWebTabs = (studio.config.customTabs ?? []).filter(
+    (t) => t.kind === 'web' && mountedWebTabIds.includes(t.id),
+  );
 
   return (
     <MotionConfig reducedMotion={studio.config.appearance?.reducedEffects ? 'always' : 'user'}>
@@ -322,11 +341,8 @@ export const App: React.FC = () => {
             onOpenOnboarding={() => setOnboardingOpen(true)}
             expanded={railExpanded}
             onToggleExpanded={() => setRailExpanded((v) => !v)}
-            isLowEnergyToday={Boolean(todayPlan?.isLowEnergy)}
-            onToggleLowEnergyToday={() => {
-              if (!todayPlan) return;
-              void studio.toggleLowEnergy(todayPlan.date, !todayPlan.isLowEnergy);
-            }}
+            rescheduleOpen={rescheduleOpen}
+            onToggleReschedule={() => setRescheduleOpen((v) => !v)}
             mistakeDueCount={mistakeDueCount}
             settingsOpen={settingsOpen}
             onToggleSettings={() => {
@@ -382,6 +398,7 @@ export const App: React.FC = () => {
                   void studio.updateConfig({ appearance: { cinemaAmbient: next } }, false)
                 }
                 onPickFolders={() => void studio.pickAndAddFolders()}
+                onLoadSampleSchedule={() => void studio.loadSampleSchedule()}
               />
             </div>
 
@@ -402,9 +419,12 @@ export const App: React.FC = () => {
                 mediaOrigin={studio.mediaOrigin}
                 catalog={studio.catalog}
                 progress={studio.progress}
+                resources={studio.resources}
                 target={studyTarget}
                 activeSubTab={studySubTab}
                 onChangeTarget={setStudyTarget}
+                onSelectSubTab={setStudySubTab}
+                onSaveResources={(next) => void studio.saveResources(next)}
                 onJumpToVideo={handleJumpToVideo}
                 onAskAi={(payload) => void handleAskAi(payload)}
                 onOpenExternal={(filePath) => void window.study.openExternalFile(filePath)}
@@ -412,8 +432,39 @@ export const App: React.FC = () => {
               />
             </div>
 
+            {/* Keep-Alive Layer 3+: Resident Custom Web Tabs (e.g. Bilibili, Dictionary, Whiteboard) */}
+            {residentWebTabs.map((webTab) => {
+              const isCur = activeCustomWebTabId === webTab.id;
+              return (
+                <div
+                  key={webTab.id}
+                  aria-hidden={!isCur}
+                  className="absolute inset-0"
+                  style={{
+                    visibility: isCur ? 'visible' : 'hidden',
+                    opacity: isCur ? 1 : 0,
+                    pointerEvents: isCur ? 'auto' : 'none',
+                    zIndex: isCur ? 10 : 0,
+                    transition: 'opacity 180ms cubic-bezier(0.23, 1, 0.32, 1)',
+                  }}
+                >
+                  <CustomTabView
+                    tab={webTab}
+                    cards={[]}
+                    onSaveCards={() => {}}
+                    onAskAi={(text) => void handleAskAi(text)}
+                    onRemoveTab={() => {
+                      setMountedWebTabIds((prev) => prev.filter((x) => x !== webTab.id));
+                      void studio.removeCustomTab(webTab.id);
+                      setActiveTab('today');
+                    }}
+                  />
+                </div>
+              );
+            })}
+
             {/* Routed Views */}
-            {activeTab !== 'video' && activeTab !== 'study' && (
+            {activeTab !== 'video' && activeTab !== 'study' && !activeCustomWebTabId && (
               <div className="relative z-10 h-full w-full overflow-hidden">
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.div
@@ -440,6 +491,7 @@ export const App: React.FC = () => {
                         onPickPlanFile={() => void studio.pickAndImportScheduleFile()}
                         onOpenOnboarding={() => setOnboardingOpen(true)}
                         onOpenAddTab={() => setAddTabOpen(true)}
+                        onOpenReschedule={() => setRescheduleOpen(true)}
                         onPickFolders={() => void studio.pickAndAddFolders()}
                         onLoadSampleSchedule={() => void studio.loadSampleSchedule()}
                         focusTimerRunning={focusTimerRunning}
@@ -481,7 +533,7 @@ export const App: React.FC = () => {
                     {activeTab.startsWith('custom:') && (() => {
                       const tabId = activeTab.slice('custom:'.length);
                       const customTab = (studio.config.customTabs ?? []).find((t) => t.id === tabId);
-                      if (!customTab) return null;
+                      if (!customTab || customTab.kind === 'web') return null;
                       return (
                         <CustomTabView
                           key={customTab.id}
@@ -543,7 +595,7 @@ export const App: React.FC = () => {
           />
         </div>
 
-        {/* Interactive 4-Step Onboarding Wizard */}
+        {/* Interactive 5-Step Onboarding Wizard */}
         <AnimatePresence>
           {onboardingOpen && (
             <OnboardingWizard
@@ -560,11 +612,53 @@ export const App: React.FC = () => {
               onPickPlanFile={studio.pickAndImportScheduleFile}
               onImportPlanText={studio.importScheduleJson}
               onLoadSample={studio.loadSampleSchedule}
-              onFinish={async () => {
+              onFinishWithTabs={async (scene, includeRecommendedBoard, pinnedWebTabs) => {
+                const meta = getSceneMeta(scene);
+                const existing = studio.config?.customTabs ?? [];
+                const existingTitles = new Set(existing.map((t) => t.title));
+                const additions = [
+                  ...pinnedWebTabs,
+                  ...(includeRecommendedBoard
+                    ? meta.recommendedTabs.filter((t) => t.kind === 'board')
+                    : []),
+                ]
+                  .filter((t) => !existingTitles.has(t.title))
+                  .map((t, idx) => ({
+                    ...t,
+                    id: `tab_${scene}_${idx + 1}_${Date.now().toString(36)}`,
+                  }));
+                await studio.updateConfig(
+                  {
+                    scene,
+                    workspaceName: meta.defaultWorkspaceName,
+                    goalTitle: meta.defaultGoalTitle,
+                    onboardingCompleted: true,
+                    customTabs: [...existing, ...additions],
+                  },
+                  false,
+                );
+                setOnboardingOpen(false);
+              }}
+              onSkip={async () => {
                 await studio.updateConfig({ onboardingCompleted: true }, false);
                 setOnboardingOpen(false);
               }}
               onOpenAiDrawer={() => drawer.setOpen(true)}
+            />
+          )}
+        </AnimatePresence>
+
+        {/* Task Delay & Schedule Edit Modal */}
+        <AnimatePresence>
+          {rescheduleOpen && (
+            <TaskRescheduleModal
+              schedule={studio.schedule}
+              initialDate={selectedDate}
+              scene={studio.config.scene}
+              resolvedTheme={studio.resolvedTheme}
+              onClose={() => setRescheduleOpen(false)}
+              onMutate={studio.mutateSchedule}
+              onSelectDate={setSelectedDate}
             />
           )}
         </AnimatePresence>
@@ -601,6 +695,7 @@ export const App: React.FC = () => {
               onApplyScenePreset={studio.applyScenePreset}
               onOpenOnboarding={() => setOnboardingOpen(true)}
               onOpenAddTab={() => setAddTabOpen(true)}
+              onOpenReschedule={() => setRescheduleOpen(true)}
               onPickFolders={studio.pickAndAddFolders}
               onRemoveFolder={studio.removeFolder}
               onRescanLibrary={studio.rescan}

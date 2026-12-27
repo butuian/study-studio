@@ -15,7 +15,9 @@ import type {
   CustomBoardsData,
   MistakeItem,
   ProgressData,
+  ResourceLinkItem,
   ScheduleData,
+  ScheduleMutationAction,
   StudioBootstrap,
   StudioConfig,
   StudioConfigPatch,
@@ -27,9 +29,11 @@ export interface StudyApi {
   pickStudyFolders(): Promise<string[]>;
   pickAndImportScheduleFile(): Promise<ScheduleData | null>;
   rescanLibrary(): Promise<{ catalog: CatalogData; schedule: ScheduleData }>;
-  loadSampleSchedule(): Promise<ScheduleData>;
+  loadSampleSchedule(): Promise<{ catalog: CatalogData; schedule: ScheduleData }>;
   importScheduleJson(rawJson: string): Promise<ScheduleData>;
+  mutateSchedule(action: ScheduleMutationAction): Promise<ScheduleData>;
   saveCustomBoard(tabId: string, cards: CustomBoardCard[]): Promise<CustomBoardsData>;
+  saveResources(items: ResourceLinkItem[]): Promise<ResourceLinkItem[]>;
   updateConfig(patch: StudioConfigPatch, regenerateSchedule?: boolean): Promise<{
     config: StudioConfig;
     schedule: ScheduleData;

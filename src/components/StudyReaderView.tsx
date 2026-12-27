@@ -12,6 +12,7 @@
 import { useMemo, useState } from 'react';
 import {
   BookOpen,
+  Cloud,
   Columns2,
   ExternalLink,
   FolderPlus,
@@ -26,26 +27,31 @@ import type {
   FocusTarget,
   PdfBook,
   ProgressData,
+  ResourceLinkItem,
   StudySubTab,
 } from '../types/studio';
 import { pdfFileUrl } from '../lib/format';
 import { RegionCaptureOverlay } from './RegionCaptureOverlay';
+import { ResourceHubPanel } from './ResourceHubPanel';
 
 export interface StudyReaderViewProps {
   isVisible: boolean;
   mediaOrigin: string;
   catalog: CatalogData;
   progress: ProgressData;
+  resources: ResourceLinkItem[];
   target: FocusTarget | null;
   activeSubTab: StudySubTab;
   onChangeTarget: (next: FocusTarget) => void;
+  onSelectSubTab: (sub: StudySubTab) => void;
+  onSaveResources: (next: ResourceLinkItem[]) => void;
   onJumpToVideo: (unitId: string) => void;
   onAskAi: (payload: AskAiPayload) => void;
   onOpenExternal: (filePath: string) => void;
   onPickFolders: () => void;
 }
 
-const SUBTAB_TO_CAT: Record<StudySubTab, BookCategory | 'all'> = {
+const SUBTAB_TO_CAT: Record<Exclude<StudySubTab, 'resources'>, BookCategory | 'all'> = {
   textbook: 'textbook',
   workbook: 'workbook',
   drill: 'drill_book',
@@ -58,9 +64,12 @@ export function StudyReaderView({
   mediaOrigin,
   catalog,
   progress,
+  resources,
   target,
   activeSubTab,
   onChangeTarget,
+  onSelectSubTab,
+  onSaveResources,
   onJumpToVideo,
   onAskAi,
   onOpenExternal,
@@ -70,6 +79,7 @@ export function StudyReaderView({
   const [captureActive, setCaptureActive] = useState(false);
 
   const filteredBooks = useMemo(() => {
+    if (activeSubTab === 'resources') return catalog.books;
     const cat = SUBTAB_TO_CAT[activeSubTab];
     if (cat === 'all') return catalog.books;
     const matched = catalog.books.filter((b) => b.category === cat);
@@ -95,23 +105,49 @@ export function StudyReaderView({
     );
   }, [catalog.books, primaryBook?.id, target?.secondaryBookId]);
 
+  if (activeSubTab === 'resources') {
+    return (
+      <ResourceHubPanel
+        books={catalog.books}
+        resources={resources}
+        onSaveResources={onSaveResources}
+        onOpenLocalBook={(book) => {
+          onChangeTarget({ ...target, mode: 'pdf', primaryBookId: book.id });
+          onSelectSubTab('all');
+        }}
+        onPickFolders={onPickFolders}
+        onAskAi={(text) => onAskAi({ contextText: text })}
+      />
+    );
+  }
+
   if (catalog.books.length === 0) {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center p-8 text-center">
-        <div className="glass-panel flex max-w-md flex-col items-center p-8">
+        <div className="glass-panel flex max-w-lg flex-col items-center p-8">
           <BookOpen className="mb-3 h-8 w-8 text-[var(--ink-muted)]" />
           <h2 className="text-[17px] font-semibold text-[var(--ink-primary)]">暂无本地 PDF 资料</h2>
           <p className="mt-1.5 text-[13px] text-[var(--ink-secondary)]">
-            导入包含 PDF 讲义、习题册、论文或参考书的文件夹后，支持双栏对照阅读与一键框选截题问 AI。
+            你可以导入本地 PDF 文件夹开启双栏对照与框选截题，也可以直接搜索全网资料或粘贴百度/夸克/阿里云盘分享链接入库。
           </p>
-          <button
-            type="button"
-            onClick={onPickFolders}
-            className="cta-pill pressable mt-5 inline-flex h-10 cursor-pointer items-center gap-2 px-5 text-[13px]"
-          >
-            <FolderPlus className="h-4 w-4" />
-            <span>选择本地资料文件夹</span>
-          </button>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => onSelectSubTab('resources')}
+              className="cta-pill pressable inline-flex h-10 cursor-pointer items-center gap-2 px-5 text-[13px]"
+            >
+              <Cloud className="h-4 w-4" />
+              <span>搜索资料 / 导入网盘链接</span>
+            </button>
+            <button
+              type="button"
+              onClick={onPickFolders}
+              className="cta-secondary pressable inline-flex h-10 cursor-pointer items-center gap-2 px-5 text-[13px]"
+            >
+              <FolderPlus className="h-4 w-4" />
+              <span>选择本地 PDF 文件夹</span>
+            </button>
+          </div>
         </div>
       </div>
     );

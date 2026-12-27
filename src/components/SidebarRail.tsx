@@ -13,11 +13,11 @@ import { motion } from 'motion/react';
 import {
   BookOpen,
   Bookmark,
+  CalendarClock,
   CalendarDays,
   CheckSquare,
   Code2,
   Compass,
-  Feather,
   Globe,
   Languages,
   Layers,
@@ -53,8 +53,8 @@ export interface SidebarRailProps {
   onOpenOnboarding: () => void;
   expanded: boolean;
   onToggleExpanded: () => void;
-  isLowEnergyToday: boolean;
-  onToggleLowEnergyToday: () => void;
+  rescheduleOpen: boolean;
+  onToggleReschedule: () => void;
   mistakeDueCount: number;
   settingsOpen: boolean;
   onToggleSettings: () => void;
@@ -91,8 +91,8 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
   onOpenOnboarding,
   expanded,
   onToggleExpanded,
-  isLowEnergyToday,
-  onToggleLowEnergyToday,
+  rescheduleOpen,
+  onToggleReschedule,
   mistakeDueCount,
   settingsOpen,
   onToggleSettings,
@@ -288,7 +288,7 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
         </nav>
       </div>
 
-      {/* Bottom Icon-Only Controls: Onboarding + Low-Energy Toggle + Floating Settings */}
+      {/* Bottom Icon-Only Controls: Onboarding + Task Delay/Edit + Floating Settings */}
       <div
         className={`flex items-center gap-1.5 ${
           expanded ? 'flex-row justify-start px-2' : 'w-full flex-col justify-center px-0'
@@ -298,28 +298,24 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
           type="button"
           onClick={onOpenOnboarding}
           className="pressable flex h-[34px] w-[34px] cursor-pointer items-center justify-center rounded-[9px] text-[var(--ink-nav)] transition-[background-color,color] duration-150 hover:bg-[var(--sidebar-hover)] hover:text-[var(--ink-primary)]"
-          title="新手引导与 AI 定制说明"
+          title="新手引导与功能说明"
         >
           <Compass className="h-[15px] w-[15px] shrink-0 opacity-85" />
         </button>
 
         <button
           type="button"
-          onClick={onToggleLowEnergyToday}
+          onClick={onToggleReschedule}
           className="pressable relative flex h-[34px] w-[34px] cursor-pointer items-center justify-center rounded-[9px] transition-[background-color,color] duration-150 hover:bg-[var(--sidebar-hover)]"
           style={{
-            color: isLowEnergyToday ? 'var(--ink-primary)' : 'var(--ink-nav)',
-            backgroundColor: isLowEnergyToday ? 'var(--sidebar-active)' : 'transparent',
+            color: rescheduleOpen ? 'var(--ink-primary)' : 'var(--ink-nav)',
+            backgroundColor: rescheduleOpen ? 'var(--sidebar-active)' : 'transparent',
           }}
-          title={
-            isLowEnergyToday
-              ? '低电量保底模式（已开启，点击恢复常规）'
-              : '低电量保底模式'
-          }
-          aria-pressed={isLowEnergyToday}
+          title="任务修改与推后顺延"
+          aria-pressed={rescheduleOpen}
         >
-          <Feather
-            className={`h-[15px] w-[15px] shrink-0 ${isLowEnergyToday ? 'opacity-100' : 'opacity-80'}`}
+          <CalendarClock
+            className={`h-[15px] w-[15px] shrink-0 ${rescheduleOpen ? 'opacity-100' : 'opacity-80'}`}
           />
         </button>
 
