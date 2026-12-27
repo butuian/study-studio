@@ -50,6 +50,24 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
     setActiveUrl(nextUrl);
   }, [tab.id, tab.url]);
 
+  useEffect(() => {
+    if (tab.kind !== 'web') return;
+    const el = webviewRef.current;
+    if (!el) return;
+    const handleNav = (evt: Event) => {
+      const url = (evt as Event & { url?: string }).url;
+      if (url && /^https?:\/\//i.test(url)) {
+        setUrlDraft(url);
+      }
+    };
+    el.addEventListener('did-navigate', handleNav);
+    el.addEventListener('did-navigate-in-page', handleNav);
+    return () => {
+      el.removeEventListener('did-navigate', handleNav);
+      el.removeEventListener('did-navigate-in-page', handleNav);
+    };
+  }, [tab.kind, tab.id]);
+
   const [titleInput, setTitleInput] = useState('');
   const [tagInput, setTagInput] = useState('');
   const [contentInput, setContentInput] = useState('');
@@ -144,6 +162,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
             ref={webviewRef}
             src={activeUrl}
             partition="persist:study-web-tools"
+            allowpopups={'true' as unknown as boolean}
             className="h-full w-full border-0"
           />
         </div>

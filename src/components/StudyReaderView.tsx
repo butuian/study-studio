@@ -27,31 +27,27 @@ import type {
   FocusTarget,
   PdfBook,
   ProgressData,
-  ResourceLinkItem,
   StudySubTab,
 } from '../types/studio';
 import { pdfFileUrl } from '../lib/format';
 import { RegionCaptureOverlay } from './RegionCaptureOverlay';
-import { ResourceHubPanel } from './ResourceHubPanel';
 
 export interface StudyReaderViewProps {
   isVisible: boolean;
   mediaOrigin: string;
   catalog: CatalogData;
   progress: ProgressData;
-  resources: ResourceLinkItem[];
   target: FocusTarget | null;
   activeSubTab: StudySubTab;
   onChangeTarget: (next: FocusTarget) => void;
-  onSelectSubTab: (sub: StudySubTab) => void;
-  onSaveResources: (next: ResourceLinkItem[]) => void;
+  onOpenResources: () => void;
   onJumpToVideo: (unitId: string) => void;
   onAskAi: (payload: AskAiPayload) => void;
   onOpenExternal: (filePath: string) => void;
   onPickFolders: () => void;
 }
 
-const SUBTAB_TO_CAT: Record<Exclude<StudySubTab, 'resources'>, BookCategory | 'all'> = {
+const SUBTAB_TO_CAT: Record<StudySubTab, BookCategory | 'all'> = {
   textbook: 'textbook',
   workbook: 'workbook',
   drill: 'drill_book',
@@ -64,12 +60,10 @@ export function StudyReaderView({
   mediaOrigin,
   catalog,
   progress,
-  resources,
   target,
   activeSubTab,
   onChangeTarget,
-  onSelectSubTab,
-  onSaveResources,
+  onOpenResources,
   onJumpToVideo,
   onAskAi,
   onOpenExternal,
@@ -79,7 +73,6 @@ export function StudyReaderView({
   const [captureActive, setCaptureActive] = useState(false);
 
   const filteredBooks = useMemo(() => {
-    if (activeSubTab === 'resources') return catalog.books;
     const cat = SUBTAB_TO_CAT[activeSubTab];
     if (cat === 'all') return catalog.books;
     const matched = catalog.books.filter((b) => b.category === cat);
@@ -105,22 +98,6 @@ export function StudyReaderView({
     );
   }, [catalog.books, primaryBook?.id, target?.secondaryBookId]);
 
-  if (activeSubTab === 'resources') {
-    return (
-      <ResourceHubPanel
-        books={catalog.books}
-        resources={resources}
-        onSaveResources={onSaveResources}
-        onOpenLocalBook={(book) => {
-          onChangeTarget({ ...target, mode: 'pdf', primaryBookId: book.id });
-          onSelectSubTab('all');
-        }}
-        onPickFolders={onPickFolders}
-        onAskAi={(text) => onAskAi({ contextText: text })}
-      />
-    );
-  }
-
   if (catalog.books.length === 0) {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center p-8 text-center">
@@ -133,7 +110,7 @@ export function StudyReaderView({
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
-              onClick={() => onSelectSubTab('resources')}
+              onClick={onOpenResources}
               className="cta-pill pressable inline-flex h-10 cursor-pointer items-center gap-2 px-5 text-[13px]"
             >
               <Cloud className="h-4 w-4" />

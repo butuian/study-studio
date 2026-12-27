@@ -414,10 +414,12 @@ export interface CaptureRect {
   height: number;
 }
 
-export type CoreNavTab = 'today' | 'video' | 'study' | 'roadmap' | 'mistakes';
+export type CoreNavTab = 'today' | 'video' | 'study' | 'resources' | 'roadmap' | 'mistakes';
 export type NavTab = CoreNavTab | `custom:${string}`;
 
-export type StudySubTab = 'textbook' | 'workbook' | 'drill' | 'answer' | 'reference' | 'all' | 'resources';
+export type VideoSubTab = 'local' | 'bilibili' | 'mooc' | 'youtube' | 'web';
+
+export type StudySubTab = 'textbook' | 'workbook' | 'drill' | 'answer' | 'reference' | 'all';
 
 export type RoadmapSubTab = 'map' | 'calendar';
 

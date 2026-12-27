@@ -23,6 +23,7 @@ export interface SceneMeta {
     today: string;
     video: string;
     study: string;
+    resources: string;
     roadmap: string;
     mistakes: string;
   };
@@ -43,6 +44,7 @@ export const STUDY_SCENES: Record<StudySceneId, SceneMeta> = {
       today: '今日',
       video: '放映室',
       study: '资料与文档',
+      resources: '搜索与网盘',
       roadmap: '排期',
       mistakes: '复盘库',
     },
@@ -69,6 +71,7 @@ export const STUDY_SCENES: Record<StudySceneId, SceneMeta> = {
       today: '今日',
       video: '视听放映室',
       study: '精读材料',
+      resources: '搜索与网盘',
       roadmap: '计划',
       mistakes: '生词与句型',
     },
@@ -95,6 +98,7 @@ export const STUDY_SCENES: Record<StudySceneId, SceneMeta> = {
       today: '今日',
       video: '教程放映室',
       study: '文档手册',
+      resources: '搜索与网盘',
       roadmap: '路线图',
       mistakes: '踩坑笔记',
     },
@@ -121,6 +125,7 @@ export const STUDY_SCENES: Record<StudySceneId, SceneMeta> = {
       today: '今日',
       video: '放映室',
       study: '讲义与习题',
+      resources: '搜索与网盘',
       roadmap: '排期',
       mistakes: '错题本',
     },
@@ -146,6 +151,7 @@ export const STUDY_SCENES: Record<StudySceneId, SceneMeta> = {
       today: '今日',
       video: '讲座放映室',
       study: '文献书库',
+      resources: '搜索与网盘',
       roadmap: '进度',
       mistakes: '摘录与灵感',
     },

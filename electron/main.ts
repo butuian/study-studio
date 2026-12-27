@@ -743,6 +743,35 @@ async function createMainWindow(): Promise<void> {
   win.on('maximize', emitWindowState);
   win.on('unmaximize', emitWindowState);
 
+  // Ensure every <webview> allows popups so setWindowOpenHandler can redirect target="_blank" in-place
+  win.webContents.on('will-attach-webview', (_event, _webPreferences, params) => {
+    (params as Record<string, unknown>).allowpopups = true;
+  });
+
+  // Register AFTER Electron's internal guest-view-manager attaches the <webview>,
+  // so our setWindowOpenHandler is never overwritten and target="_blank" links load in-place!
+  win.webContents.on('did-attach-webview', (_event, guestContents) => {
+    try {
+      const cleanUa = guestContents
+        .getUserAgent()
+        .replace(/\s*Electron\/[^\s]+/gi, '')
+        .replace(/\s*study-studio\/[^\s]+/gi, '');
+      guestContents.setUserAgent(cleanUa);
+    } catch {
+      // ignore
+    }
+    guestContents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\//i.test(url)) {
+        setImmediate(() => {
+          if (!guestContents.isDestroyed()) {
+            void guestContents.loadURL(url);
+          }
+        });
+      }
+      return { action: 'deny' };
+    });
+  });
+
   mainWindow = win;
   win.once('ready-to-show', () => win.show());
   win.on('closed', () => {
@@ -761,6 +790,7 @@ app.whenReady().then(async () => {
   if (process.platform === 'win32') {
     app.setAppUserModelId('com.studystudio.app');
   }
+
   ensureDataDirs();
   await startMediaServer();
   registerIpcHandlers();

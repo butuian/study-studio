@@ -21,6 +21,7 @@ import type {
   RoadmapSubTab,
   StudySubTab,
   TopBarTabItem,
+  VideoSubTab,
 } from './types/studio';
 import { todayIso } from './lib/format';
 import { buildPlanCustomizationPrompt } from './lib/aiProviders';
@@ -37,6 +38,7 @@ import {
 import { TodayView } from './components/TodayView';
 import { VideoCinemaView } from './components/VideoCinemaView';
 import { StudyReaderView } from './components/StudyReaderView';
+import { ResourceHubPanel } from './components/ResourceHubPanel';
 import { RoadmapView } from './components/RoadmapView';
 import { MistakesView } from './components/MistakesView';
 import { CustomTabView } from './components/CustomTabView';
@@ -46,6 +48,14 @@ import { TaskRescheduleModal } from './components/TaskRescheduleModal';
 import { SettingsModal, type SettingsSectionId } from './components/SettingsView';
 import { AiDrawer, type AiAutoInjection } from './components/AiDrawer';
 
+const VIDEO_TABS: TopBarTabItem[] = [
+  { id: 'local', label: '本地视频' },
+  { id: 'bilibili', label: 'B 站' },
+  { id: 'mooc', label: '大学 MOOC' },
+  { id: 'youtube', label: 'YouTube' },
+  { id: 'web', label: '网页播放' },
+];
+
 const STUDY_TABS: TopBarTabItem[] = [
   { id: 'textbook', label: '讲义' },
   { id: 'workbook', label: '练习' },
@@ -53,7 +63,6 @@ const STUDY_TABS: TopBarTabItem[] = [
   { id: 'answer', label: '解析' },
   { id: 'reference', label: '速查' },
   { id: 'all', label: '全部' },
-  { id: 'resources', label: '搜索与网盘' },
 ];
 
 const ROADMAP_TABS: TopBarTabItem[] = [
@@ -82,6 +91,7 @@ export const App: React.FC = () => {
   const [isMaximized, setIsMaximized] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string>(() => todayIso());
 
+  const [videoSubTab, setVideoSubTab] = useState<VideoSubTab>('local');
   const [studySubTab, setStudySubTab] = useState<StudySubTab>('textbook');
   const [roadmapSubTab, setRoadmapSubTab] = useState<RoadmapSubTab>('map');
   const [mistakesFilter, setMistakesFilter] = useState<MistakesFilterTab>('all');
@@ -246,7 +256,12 @@ export const App: React.FC = () => {
       case 'today':
         return { title: `${sceneMeta.navLabels.today}任务` };
       case 'video':
-        return { title: sceneMeta.navLabels.video };
+        return {
+          title: sceneMeta.navLabels.video,
+          tabs: VIDEO_TABS,
+          activeTabId: videoSubTab,
+          onSelectTabId: (id: string) => setVideoSubTab(id as VideoSubTab),
+        };
       case 'study':
         return {
           title: sceneMeta.navLabels.study,
@@ -254,6 +269,8 @@ export const App: React.FC = () => {
           activeTabId: studySubTab,
           onSelectTabId: (id: string) => setStudySubTab(id as StudySubTab),
         };
+      case 'resources':
+        return { title: sceneMeta.navLabels.resources };
       case 'roadmap':
         return {
           title: `${sceneMeta.navLabels.roadmap}与地图`,
@@ -271,7 +288,7 @@ export const App: React.FC = () => {
       default:
         return { title: studio.config?.workspaceName || 'Study Studio' };
     }
-  }, [activeTab, mistakesFilter, roadmapSubTab, studio.config?.customTabs, studio.config?.scene, studio.config?.workspaceName, studySubTab]);
+  }, [activeTab, mistakesFilter, roadmapSubTab, studio.config?.customTabs, studio.config?.scene, studio.config?.workspaceName, studySubTab, videoSubTab]);
 
   if (studio.loading || !studio.config || !studio.catalog || !studio.schedule || !studio.progress) {
     return (
@@ -388,6 +405,8 @@ export const App: React.FC = () => {
                 progress={studio.progress}
                 config={studio.config}
                 target={videoTarget}
+                activeSubTab={videoSubTab}
+                onSelectSubTab={setVideoSubTab}
                 onChangeTarget={setVideoTarget}
                 onJumpToStudy={handleJumpToStudy}
                 onSaveVideoProgress={(videoId, cur, dur, done) =>
@@ -419,16 +438,40 @@ export const App: React.FC = () => {
                 mediaOrigin={studio.mediaOrigin}
                 catalog={studio.catalog}
                 progress={studio.progress}
-                resources={studio.resources}
                 target={studyTarget}
                 activeSubTab={studySubTab}
                 onChangeTarget={setStudyTarget}
-                onSelectSubTab={setStudySubTab}
-                onSaveResources={(next) => void studio.saveResources(next)}
+                onOpenResources={() => setActiveTab('resources')}
                 onJumpToVideo={handleJumpToVideo}
                 onAskAi={(payload) => void handleAskAi(payload)}
                 onOpenExternal={(filePath) => void window.study.openExternalFile(filePath)}
                 onPickFolders={() => void studio.pickAndAddFolders()}
+              />
+            </div>
+
+            {/* Keep-Alive Layer 3: Dedicated Resource Search & Cloud Drive Hub */}
+            <div
+              aria-hidden={activeTab !== 'resources'}
+              className="absolute inset-0"
+              style={{
+                visibility: activeTab === 'resources' ? 'visible' : 'hidden',
+                opacity: activeTab === 'resources' ? 1 : 0,
+                pointerEvents: activeTab === 'resources' ? 'auto' : 'none',
+                zIndex: activeTab === 'resources' ? 10 : 0,
+                transition: 'opacity 180ms cubic-bezier(0.23, 1, 0.32, 1)',
+              }}
+            >
+              <ResourceHubPanel
+                books={studio.catalog.books}
+                resources={studio.resources}
+                onSaveResources={(next) => void studio.saveResources(next)}
+                onOpenLocalBook={(book) => {
+                  setStudyTarget({ mode: 'pdf', primaryBookId: book.id, studySubTab: 'all' });
+                  setStudySubTab('all');
+                  setActiveTab('study');
+                }}
+                onPickFolders={() => void studio.pickAndAddFolders()}
+                onAskAi={(text) => void handleAskAi(text)}
               />
             </div>
 
@@ -464,7 +507,7 @@ export const App: React.FC = () => {
             })}
 
             {/* Routed Views */}
-            {activeTab !== 'video' && activeTab !== 'study' && !activeCustomWebTabId && (
+            {activeTab !== 'video' && activeTab !== 'study' && activeTab !== 'resources' && !activeCustomWebTabId && (
               <div className="relative z-10 h-full w-full overflow-hidden">
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.div

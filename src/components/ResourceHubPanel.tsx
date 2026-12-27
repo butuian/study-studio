@@ -11,7 +11,7 @@
  * ============================================================================
  */
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -164,6 +164,24 @@ export const ResourceHubPanel: React.FC<ResourceHubPanelProps> = ({
 
   const [browserUrl, setBrowserUrl] = useState<string | null>(null);
   const [browserDraft, setBrowserDraft] = useState('');
+
+  useEffect(() => {
+    if (!browserUrl) return;
+    const el = webviewRef.current;
+    if (!el) return;
+    const handleNav = (evt: Event) => {
+      const url = (evt as Event & { url?: string }).url;
+      if (url && /^https?:\/\//i.test(url)) {
+        setBrowserDraft(url);
+      }
+    };
+    el.addEventListener('did-navigate', handleNav);
+    el.addEventListener('did-navigate-in-page', handleNav);
+    return () => {
+      el.removeEventListener('did-navigate', handleNav);
+      el.removeEventListener('did-navigate-in-page', handleNav);
+    };
+  }, [browserUrl]);
 
   const handleSmartPasteChange = (val: string) => {
     setSharePaste(val);
@@ -355,6 +373,7 @@ export const ResourceHubPanel: React.FC<ResourceHubPanelProps> = ({
             ref={webviewRef}
             src={browserUrl}
             partition="persist:study-resources"
+            allowpopups={'true' as unknown as boolean}
             className="h-full w-full border-0"
           />
         </div>

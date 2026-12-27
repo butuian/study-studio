@@ -16,6 +16,7 @@ import {
   CalendarClock,
   CalendarDays,
   CheckSquare,
+  Cloud,
   Code2,
   Compass,
   Globe,
@@ -67,6 +68,7 @@ const CORE_NAV_ICONS: Array<{
   { id: 'today', icon: CheckSquare },
   { id: 'video', icon: PlayCircle },
   { id: 'study', icon: BookOpen },
+  { id: 'resources', icon: Cloud },
   { id: 'roadmap', icon: Map },
   { id: 'mistakes', icon: CalendarDays },
 ];

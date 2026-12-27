@@ -704,6 +704,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                 ref={webviewRef}
                 src={ai.webviewUrl || 'https://www.doubao.com/chat/'}
                 partition="persist:study-ai"
+                allowpopups={'true' as unknown as boolean}
                 className="h-full w-full border-0"
               />
             )}
