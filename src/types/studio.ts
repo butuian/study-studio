@@ -1,0 +1,355 @@
+/**
+ * ============================================================================
+ * [PART P01 · Domain Types & Data Contract]  src/types/studio.ts
+ * ----------------------------------------------------------------------------
+ * 职责：定义 Study Studio 前后端共享的全部数据结构（课程目录、学习计划、进度、
+ *       错题本、外观配置、通用 AI 助手配置）。
+ * 改造指南：
+ *   - 新增学科/阶段：可直接扩展 StageId，或在 config.workspaceName / 自定义分类里修改显示名。
+ *   - 接入新 AI 厂商：在 AiConfig.providerPreset 增加预设项即可，底层走标准 OpenAI 兼容协议。
+ *   - AI 自动生成排期：遵循 DayPlan / TaskBlock / ScheduleData 结构（见 docs/SCHEDULE_SCHEMA.md）。
+ * ============================================================================
+ */
+
+export type StageId =
+  | 'warmup'
+  | 'foundation'
+  | 'intensive'
+  | 'practice'
+  | 'review';
+
+/** 通用学科/分类标签（支持任意自定义字符串，不再写死单一科目） */
+export type CategoryId = string;
+
+export type VideoKind =
+  | 'lecture'
+  | 'exercise'
+  | 'drill'
+  | 'summary'
+  | 'exam'
+  | 'extra';
+
+export interface VideoItem {
+  id: string;
+  title: string;
+  fileName: string;
+  path: string;
+  durationSec: number;
+  stage: StageId;
+  category: CategoryId;
+  unitNum: number | null;
+  kind: VideoKind;
+  excluded?: boolean;
+  excludeReason?: string;
+  orderKey: string;
+}
+
+export type BookCategory =
+  | 'textbook'
+  | 'workbook'
+  | 'drill_book'
+  | 'answer'
+  | 'reference'
+  | 'notes';
+
+export interface PdfBook {
+  id: string;
+  title: string;
+  fileName: string;
+  path: string;
+  category: BookCategory;
+  stage: StageId;
+  categoryName: CategoryId;
+  sizeBytes: number;
+}
+
+export interface CourseUnit {
+  id: string;
+  stage: StageId;
+  category: CategoryId;
+  unitNum: number;
+  title: string;
+  orderKey: string;
+  lectureVideoIds: string[];
+  exerciseVideoIds: string[];
+  drillVideoIds: string[];
+  totalVideoSec: number;
+  textbookId?: string;
+  workbookId?: string;
+  drillBookId?: string;
+  answerBookId?: string;
+  referenceBookId?: string;
+}
+
+export interface CatalogStats {
+  totalFilesScanned: number;
+  videoCount: number;
+  excludedVideoCount: number;
+  totalVideoHours: number;
+  bookCount: number;
+  unitCount: number;
+}
+
+export interface CatalogData {
+  scannedAt: string;
+  roots: string[];
+  stats: CatalogStats;
+  units: CourseUnit[];
+  videos: VideoItem[];
+  books: PdfBook[];
+}
+
+export type ThemeMode = 'auto' | 'paper' | 'ink';
+
+export type LightPaletteId =
+  | 'porcelain'
+  | 'warm-paper'
+  | 'celadon'
+  | 'matcha'
+  | 'rose-mist'
+  | 'custom';
+
+export type DarkPaletteId =
+  | 'obsidian'
+  | 'midnight'
+  | 'forest'
+  | 'espresso'
+  | 'oled'
+  | 'custom';
+
+export type AccentPresetId =
+  | 'cobalt'
+  | 'monochrome'
+  | 'emerald'
+  | 'amber'
+  | 'crimson'
+  | 'violet'
+  | 'custom';
+
+export type SurfaceStyleId = 'translucent' | 'balanced' | 'solid';
+export type CornerStyleId = 'sharp' | 'balanced' | 'rounded';
+export type UiDensityId = 'compact' | 'comfortable';
+export type CinemaGlowStrength = 'soft' | 'standard' | 'vivid';
+
+export interface AppearanceConfig {
+  lightPalette: LightPaletteId;
+  darkPalette: DarkPaletteId;
+  customLightBg: string;
+  customDarkBg: string;
+  accentPreset: AccentPresetId;
+  customAccent: string;
+  surfaceStyle: SurfaceStyleId;
+  workspaceGlow: boolean;
+  cornerStyle: CornerStyleId;
+  fontScale: number;
+  density: UiDensityId;
+  cinemaAmbient: boolean;
+  cinemaAmbientStrength: CinemaGlowStrength;
+  reducedEffects: boolean;
+}
+
+/**
+ * 通用 AI 助手接入模式：
+ * - 'api'    : 内置原生对话，支持任何 OpenAI 兼容 API（DeepSeek / OpenAI / Ollama / OpenRouter / SiliconFlow 等）
+ * - 'webview': 内嵌任意网页 AI 或本地 Agent GUI（Open WebUI / DeepSeek Web / ChatGPT / Claude / DSH 等）
+ * - 'agent'  : 外部 Agent 文件协议桥接（Claude Code / Codex / Cursor / DSH 直接读写 data/schedule.json 热重载）
+ */
+export type AiMode = 'api' | 'webview' | 'agent';
+
+export type AiProviderPreset =
+  | 'deepseek'
+  | 'openai'
+  | 'openrouter'
+  | 'siliconflow'
+  | 'ollama'
+  | 'custom';
+
+export interface AiConfig {
+  mode: AiMode;
+  assistantName: string;
+  providerPreset: AiProviderPreset;
+  apiBaseUrl: string;
+  apiKey: string;
+  model: string;
+  temperature: number;
+  systemPrompt: string;
+  webviewUrl: string;
+  preloadWebview: boolean;
+}
+
+export interface AiChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  imageDataUrl?: string;
+  createdAt: string;
+}
+
+export interface StudioConfig {
+  workspaceName: string; // e.g. 'Study Studio' or '考研英语 / CS61B / CFA'
+  goalTitle: string; // e.g. '目标考试' / '期末冲刺' / '技能通关'
+  startDate: string; // YYYY-MM-DD
+  targetDate: string; // YYYY-MM-DD
+  dailyMinutes: number; // default 180 (3h)
+  playbackSpeed: number; // default 1.25
+  ratios: {
+    lecture: number; // default 40
+    exercise: number; // default 30
+    drill: number; // default 30
+  };
+  bufferWeekday: number; // 0 = Sunday
+  lowEnergyMinutes: number; // default 60
+  roots: string[]; // Local study folders (empty by default for zero-file open-source repo)
+  theme: ThemeMode;
+  showExcluded: boolean;
+  appearance: AppearanceConfig;
+  ai: AiConfig;
+}
+
+export type StudioConfigPatch = Omit<Partial<StudioConfig>, 'ratios' | 'appearance' | 'ai'> & {
+  ratios?: Partial<StudioConfig['ratios']>;
+  appearance?: Partial<AppearanceConfig>;
+  ai?: Partial<AiConfig>;
+};
+
+export type TaskBlockType = 'lecture' | 'exercise' | 'drill' | 'review';
+
+export interface TaskBlock {
+  id: string;
+  type: TaskBlockType;
+  title: string;
+  subtitle: string;
+  estimatedMin: number;
+  unitId?: string;
+  videoIds?: string[];
+  bookId?: string;
+  secondaryBookId?: string;
+  done: boolean;
+  actualMin?: number;
+  note?: string;
+}
+
+export interface DayPlan {
+  date: string; // YYYY-MM-DD
+  weekday: string;
+  phase: StageId;
+  title: string;
+  isBufferDay: boolean;
+  isLowEnergy: boolean;
+  totalEstMin: number;
+  blocks: TaskBlock[];
+  editedBy?: 'auto' | 'user' | 'ai';
+}
+
+export interface ScheduleSummary {
+  totalDays: number;
+  estimatedFinishDate: string;
+  daysBeforeTarget: number;
+  completedBlocks: number;
+  totalBlocks: number;
+}
+
+export interface ScheduleData {
+  version: number;
+  updatedAt: string;
+  updatedBy: 'auto' | 'user' | 'ai';
+  summary: ScheduleSummary;
+  days: DayPlan[];
+}
+
+export interface VideoProgress {
+  currentSec: number;
+  durationSec: number;
+  completed: boolean;
+  updatedAt: string;
+}
+
+export interface VideoNote {
+  id: string;
+  videoId: string;
+  timestampSec: number;
+  text: string;
+  createdAt: string;
+}
+
+export interface ProgressData {
+  videoPositions: Record<string, VideoProgress>;
+  pdfPages: Record<string, number>;
+  notes: VideoNote[];
+  dailyFocusSec: Record<string, number>;
+}
+
+export type MistakeSource = '课后练习' | '专题刷题' | '真题/模拟' | '讲义例题' | '其他';
+
+export interface MistakeItem {
+  id: string;
+  createdAt: string;
+  title: string;
+  stage: StageId;
+  category: CategoryId;
+  unitLabel: string;
+  source: MistakeSource;
+  tags: string[];
+  note: string;
+  imageFile?: string;
+  reviewCount: number;
+  nextReviewDate: string;
+  mastered: boolean;
+}
+
+export interface StudioBootstrap {
+  mediaOrigin: string;
+  dataDir: string;
+  config: StudioConfig;
+  catalog: CatalogData;
+  schedule: ScheduleData;
+  progress: ProgressData;
+  mistakes: MistakeItem[];
+  aiMessages: AiChatMessage[];
+}
+
+export interface CaptureRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type NavTab = 'today' | 'video' | 'study' | 'roadmap' | 'mistakes';
+
+export type StudySubTab = 'textbook' | 'workbook' | 'drill' | 'answer' | 'reference' | 'all';
+
+export type RoadmapSubTab = 'map' | 'calendar';
+
+export type MistakesFilterTab = 'all' | 'due' | 'unmastered' | 'mastered';
+
+export interface TopBarTabItem {
+  id: string;
+  label: string;
+}
+
+export interface FocusTarget {
+  mode: 'video' | 'pdf';
+  unitId?: string;
+  videoId?: string;
+  primaryBookId?: string;
+  secondaryBookId?: string;
+  studySubTab?: StudySubTab;
+  taskDate?: string;
+  taskBlockId?: string;
+}
+
+export interface AskAiPayload {
+  contextText: string;
+  imageDataUrl?: string;
+  captureRect?: CaptureRect;
+  saveToMistake?: {
+    title: string;
+    stage: StageId;
+    category: CategoryId;
+    unitLabel: string;
+    source: MistakeSource;
+    tags: string[];
+    note: string;
+  };
+}

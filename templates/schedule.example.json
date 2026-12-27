@@ -1,0 +1,52 @@
+{
+  "days": [
+    {
+      "date": "2027-01-10",
+      "phase": "warmup",
+      "title": "导学与学习路径拆解",
+      "isBufferDay": false,
+      "isLowEnergy": false,
+      "blocks": [
+        {
+          "type": "lecture",
+          "title": "通览课程大纲与核心模块",
+          "subtitle": "标记高权重章节与薄弱前置知识",
+          "estimatedMin": 45
+        },
+        {
+          "type": "exercise",
+          "title": "完成前测诊断并记录错题标签",
+          "subtitle": "把易错概念写入错题本",
+          "estimatedMin": 45
+        }
+      ]
+    },
+    {
+      "date": "2027-01-11",
+      "phase": "foundation",
+      "title": "模块一 · 核心原理精讲",
+      "isBufferDay": false,
+      "isLowEnergy": false,
+      "blocks": [
+        {
+          "type": "lecture",
+          "title": "视频主课 · 第 1 单元",
+          "subtitle": "1.25x 倍速看课并记下关键结论",
+          "estimatedMin": 60
+        },
+        {
+          "type": "exercise",
+          "title": "配套讲义例题与课后习题",
+          "subtitle": "独立完成 1-12 题后对照解析",
+          "estimatedMin": 50
+        },
+        {
+          "type": "drill",
+          "title": "专题巩固与错题整理",
+          "subtitle": "提炼 3 条核心解题模板",
+          "estimatedMin": 40
+        }
+      ]
+    }
+  ]
+}

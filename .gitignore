@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+dist-electron/
+
+# Local user data & personal study progress (NEVER commit!)
+data/
+.tmp/
+.electron-cache/
+.electron-userdata/
+.npm-cache/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# OS / IDE clutter
+.DS_Store
+Thumbs.db
+*.log
+*.lnk
+*.exe

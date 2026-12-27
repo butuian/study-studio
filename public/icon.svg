@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- Refined obsidian outer medallion for crisp contrast on any light or dark wallpaper -->
+    <linearGradient id="outerDisc" x1="0.22" y1="0.04" x2="0.78" y2="0.98">
+      <stop offset="0%" stop-color="#252730" />
+      <stop offset="48%" stop-color="#131419" />
+      <stop offset="100%" stop-color="#090A0D" />
+    </linearGradient>
+
+    <!-- Delicate top specular rim -->
+    <linearGradient id="rimStroke" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.30" />
+      <stop offset="42%" stop-color="#FFFFFF" stop-opacity="0.09" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.04" />
+    </linearGradient>
+
+    <!-- Luminous pearl-white signature ring -->
+    <linearGradient id="pearlRing" x1="0.3" y1="0.06" x2="0.7" y2="0.96">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="62%" stop-color="#F1F3F7" />
+      <stop offset="100%" stop-color="#D8DCE6" />
+    </linearGradient>
+
+    <!-- Deep obsidian core -->
+    <radialGradient id="coreDot" cx="0.4" cy="0.32" r="0.72">
+      <stop offset="0%" stop-color="#1C1E26" />
+      <stop offset="100%" stop-color="#08090C" />
+    </radialGradient>
+
+    <filter id="ringShadow" x="-18%" y="-18%" width="136%" height="136%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000000" flood-opacity="0.48" />
+    </filter>
+  </defs>
+
+  <!-- Pure circular obsidian base -->
+  <circle cx="256" cy="256" r="236" fill="url(#outerDisc)" />
+  <circle
+    cx="256"
+    cy="256"
+    r="233.5"
+    fill="none"
+    stroke="url(#rimStroke)"
+    stroke-width="3"
+  />
+
+  <!-- Signature minimalist pearl circle + centered obsidian core (exact 17:6 optical proportion) -->
+  <g filter="url(#ringShadow)">
+    <circle cx="256" cy="256" r="144" fill="url(#pearlRing)" />
+    <circle cx="256" cy="256" r="52" fill="url(#coreDot)" />
+  </g>
+</svg>

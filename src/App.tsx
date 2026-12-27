@@ -1,0 +1,527 @@
+/**
+ * ============================================================================
+ * [PART P12 · Root Application Shell]  src/App.tsx
+ * ----------------------------------------------------------------------------
+ * 职责：
+ *   1. 组装整个 Study Studio 桌面客户端外壳（TitleBar + SidebarRail + 主工作区 +
+ *      右侧通用 AiDrawer + 悬浮 SettingsModal + 精简 Toaster）；
+ *   2. 对「放映室」与「资料与文档」采用 Keep-Alive 常驻层，切换页面时不丢视频进度与 PDF 滚动位；
+ *   3. 统一处理快捷键（Ctrl+, 打开/关闭悬浮设置）、专注计时与截题问 AI 联动。
+ * ============================================================================
+ */
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { Toaster, toast } from 'sonner';
+import type {
+  AskAiPayload,
+  FocusTarget,
+  MistakesFilterTab,
+  NavTab,
+  RoadmapSubTab,
+  StudySubTab,
+  TopBarTabItem,
+} from './types/studio';
+import { todayIso } from './lib/format';
+import { buildPlanCustomizationPrompt } from './lib/aiProviders';
+import { VIEW_SWAP_TRANSITION } from './lib/motion';
+import { useStudioData } from './hooks/useStudioData';
+import { useGestureDrawer } from './hooks/useGestureDrawer';
+import { TitleBar } from './components/TitleBar';
+import {
+  SIDEBAR_WIDTH_COLLAPSED,
+  SIDEBAR_WIDTH_EXPANDED,
+  SidebarRail,
+} from './components/SidebarRail';
+import { TodayView } from './components/TodayView';
+import { VideoCinemaView } from './components/VideoCinemaView';
+import { StudyReaderView } from './components/StudyReaderView';
+import { RoadmapView } from './components/RoadmapView';
+import { MistakesView } from './components/MistakesView';
+import { SettingsModal, type SettingsSectionId } from './components/SettingsView';
+import { AiDrawer, type AiAutoInjection } from './components/AiDrawer';
+
+const STUDY_TABS: TopBarTabItem[] = [
+  { id: 'textbook', label: '讲义' },
+  { id: 'workbook', label: '练习' },
+  { id: 'drill', label: '题库' },
+  { id: 'answer', label: '解析' },
+  { id: 'reference', label: '速查' },
+  { id: 'all', label: '全部' },
+];
+
+const ROADMAP_TABS: TopBarTabItem[] = [
+  { id: 'map', label: '课程地图' },
+  { id: 'calendar', label: '排期月历' },
+];
+
+const MISTAKES_TABS: TopBarTabItem[] = [
+  { id: 'all', label: '全部错题' },
+  { id: 'due', label: '今日待复盘' },
+  { id: 'unmastered', label: '未掌握' },
+  { id: 'mastered', label: '已掌握' },
+];
+
+export const App: React.FC = () => {
+  const studio = useStudioData();
+  const [activeTab, setActiveTab] = useState<NavTab>('today');
+  const [railExpanded, setRailExpanded] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('appearance');
+  const [isMaximized, setIsMaximized] = useState(false);
+  const [selectedDate, setSelectedDate] = useState<string>(() => todayIso());
+
+  const [studySubTab, setStudySubTab] = useState<StudySubTab>('textbook');
+  const [roadmapSubTab, setRoadmapSubTab] = useState<RoadmapSubTab>('map');
+  const [mistakesFilter, setMistakesFilter] = useState<MistakesFilterTab>('all');
+
+  const [videoTarget, setVideoTarget] = useState<FocusTarget | null>(null);
+  const [studyTarget, setStudyTarget] = useState<FocusTarget | null>(null);
+  const [pendingInjection, setPendingInjection] = useState<AiAutoInjection | null>(null);
+  const [focusTimerRunning, setFocusTimerRunning] = useState(false);
+
+  const drawer = useGestureDrawer({
+    minWidth: 360,
+    maxWidth: 680,
+    defaultWidth: 420,
+    initialOpen: false,
+  });
+
+  useEffect(() => {
+    let active = true;
+    void window.study.getWindowState().then((st) => {
+      if (active) setIsMaximized(st.isMaximized);
+    });
+    const unsub = window.study.onWindowStateChange((st) => setIsMaximized(st.isMaximized));
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!studio.schedule || studio.schedule.days.length === 0) return;
+    const today = todayIso();
+    const hasSelected = studio.schedule.days.some((d) => d.date === selectedDate);
+    if (!hasSelected) {
+      const hasToday = studio.schedule.days.some((d) => d.date === today);
+      setSelectedDate(hasToday ? today : studio.schedule.days[0].date);
+    }
+  }, [studio.schedule, selectedDate]);
+
+  useEffect(() => {
+    if (!focusTimerRunning) return;
+    const interval = setInterval(() => {
+      void studio.addFocusSeconds(todayIso(), 15);
+    }, 15000);
+    return () => clearInterval(interval);
+  }, [focusTimerRunning, studio]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+        e.preventDefault();
+        setSettingsSection('appearance');
+        setSettingsOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleOpenFocus = useCallback((target: FocusTarget) => {
+    if (target.mode === 'video') {
+      setVideoTarget(target);
+      setActiveTab('video');
+    } else {
+      if (target.studySubTab) setStudySubTab(target.studySubTab);
+      setStudyTarget(target);
+      setActiveTab('study');
+    }
+  }, []);
+
+  const handleJumpToStudy = useCallback(
+    (unitId: string | undefined, subTab: StudySubTab, bookId?: string) => {
+      setStudySubTab(subTab);
+      setStudyTarget({ mode: 'pdf', unitId, primaryBookId: bookId, studySubTab: subTab });
+      setActiveTab('study');
+    },
+    [],
+  );
+
+  const handleJumpToVideo = useCallback((unitId: string) => {
+    setVideoTarget({ mode: 'video', unitId });
+    setActiveTab('video');
+  }, []);
+
+  const handleAskAi = useCallback(
+    async (payloadOrText: AskAiPayload | string) => {
+      const payload: AskAiPayload =
+        typeof payloadOrText === 'string' ? { contextText: payloadOrText } : payloadOrText;
+      try {
+        const res = await studio.askAi(payload);
+        drawer.setOpen(true);
+        setPendingInjection({
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          text: payload.contextText,
+          imageDataUrl: res.imageDataUrl,
+          hasImage: res.copiedImage,
+        });
+        if (res.savedMistakeId) {
+          toast.success('已收入错题本');
+        }
+      } catch (err) {
+        toast.error(`唤起 AI 助手失败：${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [drawer, studio],
+  );
+
+  const handleAskAiCustomizePlan = useCallback(
+    (focusDay?: string) => {
+      if (!studio.config || !studio.catalog || !studio.schedule) return;
+      const prompt = buildPlanCustomizationPrompt(
+        studio.config,
+        studio.catalog,
+        studio.schedule,
+        studio.dataDir,
+        focusDay ?? selectedDate,
+      );
+      void handleAskAi({ contextText: prompt });
+    },
+    [handleAskAi, selectedDate, studio.catalog, studio.config, studio.dataDir, studio.schedule],
+  );
+
+  const todayPlan = useMemo(() => {
+    if (!studio.schedule || studio.schedule.days.length === 0) return undefined;
+    return studio.schedule.days.find((d) => d.date === selectedDate) ?? studio.schedule.days[0];
+  }, [selectedDate, studio.schedule]);
+
+  const mistakeDueCount = useMemo(() => {
+    const today = todayIso();
+    return studio.mistakes.filter((m) => !m.mastered && m.nextReviewDate <= today).length;
+  }, [studio.mistakes]);
+
+  const focusSecondsToday = studio.progress?.dailyFocusSec[todayIso()] ?? 0;
+
+  const handleCycleTheme = useCallback(() => {
+    if (!studio.config) return;
+    const next = studio.resolvedTheme === 'paper' ? 'ink' : 'paper';
+    void studio.updateConfig({ theme: next }, false);
+  }, [studio]);
+
+  const topBarConfig = useMemo(() => {
+    switch (activeTab) {
+      case 'today':
+        return { title: '今日任务' };
+      case 'video':
+        return { title: '放映室' };
+      case 'study':
+        return {
+          title: '资料与文档',
+          tabs: STUDY_TABS,
+          activeTabId: studySubTab,
+          onSelectTabId: (id: string) => setStudySubTab(id as StudySubTab),
+        };
+      case 'roadmap':
+        return {
+          title: '排期与地图',
+          tabs: ROADMAP_TABS,
+          activeTabId: roadmapSubTab,
+          onSelectTabId: (id: string) => setRoadmapSubTab(id as RoadmapSubTab),
+        };
+      case 'mistakes':
+        return {
+          title: '错题本',
+          tabs: MISTAKES_TABS,
+          activeTabId: mistakesFilter,
+          onSelectTabId: (id: string) => setMistakesFilter(id as MistakesFilterTab),
+        };
+    }
+  }, [activeTab, mistakesFilter, roadmapSubTab, studySubTab]);
+
+  if (studio.loading || !studio.config || !studio.catalog || !studio.schedule || !studio.progress) {
+    return (
+      <div
+        className={`flex h-screen w-screen flex-col items-center justify-center overflow-hidden text-[var(--ink-primary)] ${
+          isMaximized ? 'rounded-none' : 'rounded-[16px] border'
+        }`}
+        style={{
+          backgroundColor: 'var(--shell-chrome)',
+          borderColor: isMaximized ? 'transparent' : 'var(--window-border)',
+        }}
+      >
+        <div className="glass-panel flex flex-col items-center px-8 py-7">
+          <div className="h-7 w-7 animate-spin rounded-full border-2 border-[var(--border-subtle)] border-t-[var(--ink-primary)]" />
+          <p className="mt-4 text-[13px] font-medium text-[var(--ink-secondary)]">
+            正在装载 Study Studio…
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const sidebarWidth = railExpanded ? SIDEBAR_WIDTH_EXPANDED : SIDEBAR_WIDTH_COLLAPSED;
+
+  return (
+    <MotionConfig reducedMotion={studio.config.appearance?.reducedEffects ? 'always' : 'user'}>
+      <div
+        className={`relative flex h-screen w-screen flex-col overflow-hidden text-[var(--ink-primary)] ${
+          isMaximized ? 'rounded-none border-0' : 'rounded-[16px] border'
+        }`}
+        style={{
+          backgroundColor: 'var(--shell-chrome)',
+          borderColor: isMaximized ? 'transparent' : 'var(--window-border)',
+        }}
+      >
+        <TitleBar
+          brandName={studio.config.workspaceName}
+          title={topBarConfig.title}
+          tabs={topBarConfig.tabs}
+          activeTabId={topBarConfig.activeTabId}
+          onSelectTabId={topBarConfig.onSelectTabId}
+          resolvedTheme={studio.resolvedTheme}
+          onCycleTheme={handleCycleTheme}
+          aiOpen={drawer.open}
+          assistantName={studio.config.ai.assistantName}
+          onToggleAi={drawer.toggle}
+          sidebarWidth={sidebarWidth}
+        />
+
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          <SidebarRail
+            activeTab={activeTab}
+            onSelectTab={setActiveTab}
+            expanded={railExpanded}
+            onToggleExpanded={() => setRailExpanded((v) => !v)}
+            isLowEnergyToday={Boolean(todayPlan?.isLowEnergy)}
+            onToggleLowEnergyToday={() => {
+              if (!todayPlan) return;
+              void studio.toggleLowEnergy(todayPlan.date, !todayPlan.isLowEnergy);
+            }}
+            mistakeDueCount={mistakeDueCount}
+            settingsOpen={settingsOpen}
+            onToggleSettings={() => {
+              setSettingsSection('appearance');
+              setSettingsOpen((v) => !v);
+            }}
+          />
+
+          <main
+            className={`workspace-inset relative min-w-0 flex-1 overflow-hidden ${
+              isMaximized ? 'rounded-tl-[14px] border-t border-l' : 'mb-1.5 rounded-[11px] border'
+            }`}
+            style={{
+              borderColor: 'var(--workspace-rim)',
+              marginRight: drawer.open
+                ? `${drawer.width + (isMaximized ? 0 : 6)}px`
+                : isMaximized
+                  ? '0px'
+                  : '6px',
+              transition: drawer.isDragging
+                ? 'none'
+                : 'margin-right 300ms cubic-bezier(0.23, 1, 0.32, 1)',
+            }}
+          >
+            <div className="workspace-ambient pointer-events-none absolute inset-0" />
+
+            {/* Keep-Alive Layer 1: Screening Room */}
+            <div
+              aria-hidden={activeTab !== 'video'}
+              className="absolute inset-0"
+              style={{
+                visibility: activeTab === 'video' ? 'visible' : 'hidden',
+                opacity: activeTab === 'video' ? 1 : 0,
+                pointerEvents: activeTab === 'video' ? 'auto' : 'none',
+                zIndex: activeTab === 'video' ? 10 : 0,
+                transition: 'opacity 180ms cubic-bezier(0.23, 1, 0.32, 1)',
+              }}
+            >
+              <VideoCinemaView
+                isVisible={activeTab === 'video'}
+                mediaOrigin={studio.mediaOrigin}
+                catalog={studio.catalog}
+                progress={studio.progress}
+                config={studio.config}
+                target={videoTarget}
+                onChangeTarget={setVideoTarget}
+                onJumpToStudy={handleJumpToStudy}
+                onSaveVideoProgress={(videoId, cur, dur, done) =>
+                  void studio.saveVideoProgress(videoId, cur, dur, done)
+                }
+                onAskAi={(payload) => void handleAskAi(payload)}
+                onToggleCinemaAmbient={(next) =>
+                  void studio.updateConfig({ appearance: { cinemaAmbient: next } }, false)
+                }
+                onPickFolders={() => void studio.pickAndAddFolders()}
+              />
+            </div>
+
+            {/* Keep-Alive Layer 2: Dual-Pane Study Reader */}
+            <div
+              aria-hidden={activeTab !== 'study'}
+              className="absolute inset-0"
+              style={{
+                visibility: activeTab === 'study' ? 'visible' : 'hidden',
+                opacity: activeTab === 'study' ? 1 : 0,
+                pointerEvents: activeTab === 'study' ? 'auto' : 'none',
+                zIndex: activeTab === 'study' ? 10 : 0,
+                transition: 'opacity 180ms cubic-bezier(0.23, 1, 0.32, 1)',
+              }}
+            >
+              <StudyReaderView
+                isVisible={activeTab === 'study'}
+                mediaOrigin={studio.mediaOrigin}
+                catalog={studio.catalog}
+                progress={studio.progress}
+                target={studyTarget}
+                activeSubTab={studySubTab}
+                onChangeTarget={setStudyTarget}
+                onJumpToVideo={handleJumpToVideo}
+                onAskAi={(payload) => void handleAskAi(payload)}
+                onOpenExternal={(filePath) => void window.study.openExternalFile(filePath)}
+                onPickFolders={() => void studio.pickAndAddFolders()}
+              />
+            </div>
+
+            {/* Routed Views */}
+            {activeTab !== 'video' && activeTab !== 'study' && (
+              <div className="relative z-10 h-full w-full overflow-hidden">
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={activeTab}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={VIEW_SWAP_TRANSITION}
+                    className="h-full w-full overflow-y-auto"
+                  >
+                    {activeTab === 'today' && (
+                      <TodayView
+                        schedule={studio.schedule}
+                        catalog={studio.catalog}
+                        progress={studio.progress}
+                        config={studio.config}
+                        selectedDate={selectedDate}
+                        onSelectDate={setSelectedDate}
+                        onToggleBlock={(date, blockId, done) =>
+                          void studio.toggleBlockDone(date, blockId, done)
+                        }
+                        onOpenFocus={handleOpenFocus}
+                        onAskAiCustomizePlan={() => handleAskAiCustomizePlan()}
+                        onPickFolders={() => void studio.pickAndAddFolders()}
+                        onLoadSampleSchedule={() => void studio.loadSampleSchedule()}
+                        focusTimerRunning={focusTimerRunning}
+                        focusSecondsToday={focusSecondsToday}
+                        onToggleFocusTimer={() => setFocusTimerRunning((v) => !v)}
+                      />
+                    )}
+
+                    {activeTab === 'roadmap' && (
+                      <RoadmapView
+                        catalog={studio.catalog}
+                        schedule={studio.schedule}
+                        progress={studio.progress}
+                        selectedDate={selectedDate}
+                        subView={roadmapSubTab}
+                        onSelectDateAndGoToday={(date) => {
+                          setSelectedDate(date);
+                          setActiveTab('today');
+                        }}
+                        onOpenFocus={handleOpenFocus}
+                        onAskAiCustomizePlan={(day) => handleAskAiCustomizePlan(day)}
+                        onPickFolders={() => void studio.pickAndAddFolders()}
+                      />
+                    )}
+
+                    {activeTab === 'mistakes' && (
+                      <MistakesView
+                        mediaOrigin={studio.mediaOrigin}
+                        mistakes={studio.mistakes}
+                        filterTab={mistakesFilter}
+                        onAddMistake={(item) => void studio.addMistake(item)}
+                        onUpdateMistake={(id, patch) => void studio.updateMistake(id, patch)}
+                        onDeleteMistake={(id) => void studio.deleteMistake(id)}
+                        onAskAi={(text) => void handleAskAi(text)}
+                      />
+                    )}
+                  </motion.div>
+                </AnimatePresence>
+              </div>
+            )}
+          </main>
+
+          {/* Universal Pluggable Right AI Drawer */}
+          <AiDrawer
+            open={drawer.open}
+            width={drawer.width}
+            isDragging={drawer.isDragging}
+            dragHandlers={drawer.dragHandlers}
+            onClose={() => drawer.setOpen(false)}
+            config={studio.config}
+            catalog={studio.catalog}
+            schedule={studio.schedule}
+            dataDir={studio.dataDir}
+            messages={studio.aiMessages}
+            onSaveMessages={studio.setAndSaveAiMessages}
+            onImportScheduleJson={studio.importScheduleJson}
+            onOpenAiSettings={() => {
+              setSettingsSection('ai');
+              setSettingsOpen(true);
+            }}
+            onOpenDataFolder={() => void window.study.openDataFolder()}
+            pendingInjection={pendingInjection}
+            onInjectionConsumed={(id) =>
+              setPendingInjection((prev) => (prev?.id === id ? null : prev))
+            }
+          />
+        </div>
+
+        {/* Floating Preferences Modal */}
+        <AnimatePresence>
+          {settingsOpen && (
+            <SettingsModal
+              initialSection={settingsSection}
+              config={studio.config}
+              resolvedTheme={studio.resolvedTheme}
+              catalog={studio.catalog}
+              schedule={studio.schedule}
+              dataDir={studio.dataDir}
+              onClose={() => setSettingsOpen(false)}
+              onUpdateConfig={studio.updateConfig}
+              onPickFolders={studio.pickAndAddFolders}
+              onRemoveFolder={studio.removeFolder}
+              onRescanLibrary={studio.rescan}
+              onOpenDataFolder={() => void window.study.openDataFolder()}
+            />
+          )}
+        </AnimatePresence>
+
+        <Toaster
+          position="bottom-left"
+          theme={studio.resolvedTheme === 'ink' ? 'dark' : 'light'}
+          className="study-toaster"
+          duration={2000}
+          visibleToasts={2}
+          offset={{ bottom: 14, left: sidebarWidth + 14 }}
+          mobileOffset={{ bottom: 14, left: sidebarWidth + 14 }}
+          toastOptions={{
+            style: {
+              background: 'var(--surface-solid)',
+              border: '1px solid var(--border-subtle)',
+              color: 'var(--ink-primary)',
+              borderRadius: '10px',
+              padding: '7px 12px',
+              fontSize: '12px',
+              width: 'fit-content',
+              maxWidth: '280px',
+              boxShadow: 'var(--shadow-float)',
+            },
+          }}
+        />
+      </div>
+    </MotionConfig>
+  );
+};
+
+export default App;
