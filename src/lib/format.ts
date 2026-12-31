@@ -3,16 +3,21 @@
  * [PART P10 · Formatting & Universal Stage Metadata]  src/lib/format.ts
  * ----------------------------------------------------------------------------
  * 职责：提供通用学习阶段标签、日期/时长格式化、以及本地 HTTP 媒体 URL 拼接工具。
- * 改造指南：修改 STAGE_META 即可把 5 个学习阶段改名成你任意课程体系的名称。
+ * 改造指南：修改 STAGE_META / STAGE_META_EN 即可自定义 5 个学习阶段的中英文名称。
  * ============================================================================
  */
 
-import type { StageId } from '../types/studio';
+import type { AppLanguage, StageId } from '../types/studio';
+import { getCurrentLanguage } from './langState';
 
-export const STAGE_META: Record<
-  StageId,
-  { label: string; shortLabel: string; accent: string; description: string }
-> = {
+export interface StageMetaItem {
+  label: string;
+  shortLabel: string;
+  accent: string;
+  description: string;
+}
+
+export const STAGE_META: Record<StageId, StageMetaItem> = {
   warmup: {
     label: '阶段 0 · 导学与热身',
     shortLabel: '热身',
@@ -44,6 +49,53 @@ export const STAGE_META: Record<
     description: '高频错题回顾、知识图谱与查漏补缺',
   },
 };
+
+export const STAGE_META_EN: Record<StageId, StageMetaItem> = {
+  warmup: {
+    label: 'Stage 0 · Warm-up',
+    shortLabel: 'Warm-up',
+    accent: '#C48332',
+    description: 'Prerequisites, study workflow, and environment setup',
+  },
+  foundation: {
+    label: 'Stage 1 · Foundation',
+    shortLabel: 'Foundation',
+    accent: '#3D8B68',
+    description: 'Core concepts paired with structured fundamentals',
+  },
+  intensive: {
+    label: 'Stage 2 · Deep Dive',
+    shortLabel: 'Deep Dive',
+    accent: '#3B6FD8',
+    description: 'Hard topics, problem patterns, and synthesis drills',
+  },
+  practice: {
+    label: 'Stage 3 · Practice',
+    shortLabel: 'Practice',
+    accent: '#7156C9',
+    description: 'Timed mock tests, real projects, and hands-on sprints',
+  },
+  review: {
+    label: 'Stage 4 · Review',
+    shortLabel: 'Review',
+    accent: '#6B7280',
+    description: 'Spaced repetition, mistake audit, and gap closing',
+  },
+};
+
+export function getStageMeta(
+  stage: StageId,
+  lang: AppLanguage = getCurrentLanguage(),
+): StageMetaItem {
+  const table = lang === 'en' ? STAGE_META_EN : STAGE_META;
+  return table[stage] ?? table.foundation;
+}
+
+export function getStageMetaMap(
+  lang: AppLanguage = getCurrentLanguage(),
+): Record<StageId, StageMetaItem> {
+  return lang === 'en' ? STAGE_META_EN : STAGE_META;
+}
 
 const CATEGORY_PALETTE = ['#3B6FD8', '#3D8B68', '#C48332', '#7156C9', '#C25343', '#2A8A9C'];
 
@@ -100,9 +152,20 @@ export function daysBetween(fromIso: string, toIso: string): number {
   return Math.round((b - a) / 86400000);
 }
 
-export function formatDateShort(iso: string): string {
+const EN_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export function formatDateShort(
+  iso: string,
+  lang: AppLanguage = getCurrentLanguage(),
+): string {
   const [, m, d] = iso.split('-');
-  return `${Number(m)}月${Number(d)}日`;
+  const monthNum = Number(m);
+  const dayNum = Number(d);
+  if (lang === 'en') {
+    const mon = EN_MONTHS[monthNum - 1] ?? m;
+    return `${mon} ${dayNum}`;
+  }
+  return `${monthNum}月${dayNum}日`;
 }
 
 export function mediaFileUrl(mediaOrigin: string, filePath: string): string {

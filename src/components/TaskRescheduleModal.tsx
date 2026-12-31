@@ -35,6 +35,7 @@ import type {
 import { formatDateShort, todayIso } from '../lib/format';
 import { getSceneMeta } from '../lib/scenes';
 import { POPOVER_ENTER } from '../lib/motion';
+import { useI18n } from '../lib/i18n';
 
 export interface TaskRescheduleModalProps {
   schedule: ScheduleData;
@@ -54,6 +55,14 @@ function addDaysIso(iso: string, offset: number): string {
 }
 
 const BLOCK_TYPES: TaskBlockType[] = ['lecture', 'exercise', 'drill', 'review'];
+const WEEKDAY_LABELS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WEEKDAY_LABELS_ZH = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+function weekdayOfIso(iso: string, isEn: boolean): string {
+  const dt = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(dt.getTime())) return '';
+  return (isEn ? WEEKDAY_LABELS_EN : WEEKDAY_LABELS_ZH)[dt.getDay()] ?? '';
+}
 
 export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
   schedule,
@@ -65,7 +74,8 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
   onSelectDate,
 }) => {
   const isDark = resolvedTheme === 'ink';
-  const sceneMeta = useMemo(() => getSceneMeta(scene), [scene]);
+  const { isEn, lang, t } = useI18n();
+  const sceneMeta = useMemo(() => getSceneMeta(scene, lang), [scene, lang]);
 
   const [curDate, setCurDate] = useState(
     schedule.days.some((d) => d.date === initialDate)
@@ -139,7 +149,7 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
           type: editType,
         },
       },
-      '已更新任务内容',
+      t('已更新任务内容', 'Task updated'),
     );
     setEditingId(null);
   };
@@ -159,7 +169,10 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
           estimatedMin: Math.max(5, Number(newMin) || 30),
         },
       },
-      `已向 ${formatDateShort(curDate)} 新增任务`,
+      t(
+        `已向 ${formatDateShort(curDate, lang)} 新增任务`,
+        `Task added to ${formatDateShort(curDate, lang)}`,
+      ),
     );
     setNewTitle('');
     setNewSubtitle('');
@@ -185,7 +198,7 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
       <motion.div
         role="dialog"
         aria-modal="true"
-        aria-label="任务修改与推后顺延"
+        aria-label={t('任务修改与推后顺延', 'Edit & Postpone Tasks')}
         initial={{ opacity: 0, scale: 0.97, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.97, y: 8 }}
@@ -203,10 +216,13 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
             </span>
             <div>
               <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--ink-primary)]">
-                任务修改与推后顺延
+                {t('任务修改与推后顺延', 'Edit & Postpone Tasks')}
               </h2>
               <p className="text-[11.5px] text-[var(--ink-muted)]">
-                今天没空或临时有事？可一键顺延未完成任务、整体计划后移，或自由修改单条任务（支持撤销）
+                {t(
+                  '今天没空或临时有事？可一键顺延未完成任务、整体计划后移，或自由修改单条任务（支持撤销）',
+                  'Busy today or something came up? Postpone unfinished tasks, shift the whole plan, or freely edit any single task — undo is supported.',
+                )}
               </p>
             </div>
           </div>
@@ -248,12 +264,14 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                 <ChevronRight className="h-4 w-4" />
               </button>
               <span className="ml-1 text-xs font-medium text-[var(--ink-secondary)]">
-                {dayPlan ? `${formatDateShort(dayPlan.date)} · ${dayPlan.weekday} · ${dayPlan.title}` : '该日暂无排期'}
+                {dayPlan
+                  ? `${formatDateShort(dayPlan.date, lang)} · ${weekdayOfIso(dayPlan.date, isEn)} · ${dayPlan.title}`
+                  : t('该日暂无排期', 'No schedule for this day')}
               </span>
             </div>
 
             <span className="tabular-nums rounded-full bg-[var(--surface-solid)] px-2.5 py-1 text-[11px] text-[var(--ink-secondary)]">
-              待完成 {undoneCount} 项
+              {t(`待完成 ${undoneCount} 项`, `${undoneCount} to do`)}
             </span>
           </div>
 
@@ -261,15 +279,15 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
           <section className="rounded-[16px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-4.5 space-y-3">
             <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--ink-primary)]">
               <FastForward className="h-4 w-4 text-[var(--accent-primary)]" />
-              <span>一键推后 / 顺延今日未完成任务</span>
+              <span>{t('一键推后 / 顺延今日未完成任务', 'Postpone unfinished tasks')}</span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               {[
-                { label: '顺延到明天 (+1 天)', days: 1 },
-                { label: '推后 2 天', days: 2 },
-                { label: '推后 3 天', days: 3 },
-                { label: '推后 1 周 (+7 天)', days: 7 },
+                { label: t('顺延到明天 (+1 天)', 'Move to tomorrow (+1 day)'), days: 1 },
+                { label: t('推后 2 天', 'Postpone 2 days'), days: 2 },
+                { label: t('推后 3 天', 'Postpone 3 days'), days: 3 },
+                { label: t('推后 1 周 (+7 天)', 'Postpone 1 week (+7 days)'), days: 7 },
               ].map((opt) => (
                 <button
                   key={opt.days}
@@ -284,7 +302,10 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                         offsetDays: opt.days,
                         cascadeAllFollowing: false,
                       },
-                      `已将 ${undoneCount} 项未完成任务顺延至 ${formatDateShort(nextIso)}`,
+                      t(
+                        `已将 ${undoneCount} 项未完成任务顺延至 ${formatDateShort(nextIso, lang)}`,
+                        `Postponed ${undoneCount} unfinished tasks to ${formatDateShort(nextIso, lang)}`,
+                      ),
                     );
                     switchDay(nextIso);
                   }}
@@ -298,7 +319,9 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
             <div className="grid grid-cols-1 gap-2.5 pt-1 sm:grid-cols-2">
               {/* Postpone to exact date */}
               <div className="flex items-center gap-2 rounded-[12px] bg-[var(--surface-solid)] p-2.5">
-                <span className="shrink-0 text-[11.5px] text-[var(--ink-secondary)]">移到指定日：</span>
+                <span className="shrink-0 text-[11.5px] text-[var(--ink-secondary)]">
+                  {t('移到指定日：', 'Move to date:')}
+                </span>
                 <input
                   type="date"
                   value={customTargetDate}
@@ -316,19 +339,24 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                         targetDate: customTargetDate,
                         cascadeAllFollowing: false,
                       },
-                      `已将未完成任务移至 ${formatDateShort(customTargetDate)}`,
+                      t(
+                        `已将未完成任务移至 ${formatDateShort(customTargetDate, lang)}`,
+                        `Moved unfinished tasks to ${formatDateShort(customTargetDate, lang)}`,
+                      ),
                     );
                     switchDay(customTargetDate);
                   }}
                   className="cta-pill pressable h-7.5 shrink-0 cursor-pointer px-3 text-[11.5px] disabled:opacity-40"
                 >
-                  顺延
+                  {t('顺延', 'Postpone')}
                 </button>
               </div>
 
               {/* Cascade entire remaining schedule forward */}
               <div className="flex items-center gap-2 rounded-[12px] bg-[var(--surface-solid)] p-2.5">
-                <span className="shrink-0 text-[11.5px] text-[var(--ink-secondary)]">整体计划后移：</span>
+                <span className="shrink-0 text-[11.5px] text-[var(--ink-secondary)]">
+                  {t('整体计划后移：', 'Shift whole plan:')}
+                </span>
                 <input
                   type="number"
                   min={1}
@@ -337,7 +365,7 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                   onChange={(e) => setCascadeDays(Math.max(1, Math.min(30, Number(e.target.value) || 1)))}
                   className="soft-pill-inset h-7.5 w-14 rounded-full px-2.5 text-center font-mono text-[11.5px] text-[var(--ink-primary)] outline-none"
                 />
-                <span className="text-[11.5px] text-[var(--ink-muted)]">天</span>
+                <span className="text-[11.5px] text-[var(--ink-muted)]">{t('天', 'days')}</span>
                 <button
                   type="button"
                   disabled={schedule.days.length === 0}
@@ -350,13 +378,16 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                         offsetDays: cascadeDays,
                         cascadeAllFollowing: true,
                       },
-                      `已将 ${formatDateShort(curDate)} 及后续计划整体顺延 ${cascadeDays} 天`,
+                      t(
+                        `已将 ${formatDateShort(curDate, lang)} 及后续计划整体顺延 ${cascadeDays} 天`,
+                        `Shifted the plan from ${formatDateShort(curDate, lang)} onward by ${cascadeDays} days`,
+                      ),
                     );
                     switchDay(nextIso);
                   }}
                   className="cta-secondary pressable ml-auto h-7.5 shrink-0 cursor-pointer px-3 text-[11.5px] disabled:opacity-40"
                 >
-                  整体顺延
+                  {t('整体顺延', 'Shift All')}
                 </button>
               </div>
             </div>
@@ -365,12 +396,15 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
           {/* Per-Task Edit & Individual Postpone List */}
           <section className="space-y-2.5">
             <h3 className="text-[13px] font-semibold text-[var(--ink-primary)]">
-              当日任务列表（可单条修改或单独推后）
+              {t('当日任务列表（可单条修改或单独推后）', "Today's task list (edit or postpone individually)")}
             </h3>
 
             {!dayPlan || dayPlan.blocks.length === 0 ? (
               <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-6 text-center text-xs text-[var(--ink-muted)]">
-                这一天目前没有任务，可以在下方直接新增一条，或切换其他日期查看。
+                {t(
+                  '这一天目前没有任务，可以在下方直接新增一条，或切换其他日期查看。',
+                  'No tasks on this day yet. Add one below or switch to another date.',
+                )}
               </div>
             ) : (
               <div className="space-y-2">
@@ -392,9 +426,9 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                               onChange={(e) => setEditType(e.target.value as TaskBlockType)}
                               className="soft-pill-inset h-8.5 rounded-[9px] px-2.5 text-xs text-[var(--ink-primary)] outline-none sm:col-span-3"
                             >
-                              {BLOCK_TYPES.map((t) => (
-                                <option key={t} value={t}>
-                                  {sceneMeta.blockLabels[t].label}
+                              {BLOCK_TYPES.map((bt) => (
+                                <option key={bt} value={bt}>
+                                  {sceneMeta.blockLabels[bt].label}
                                 </option>
                               ))}
                             </select>
@@ -402,7 +436,7 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                               value={editTitle}
                               onChange={(e) => setEditTitle(e.target.value)}
                               className="soft-pill-inset h-8.5 rounded-[9px] px-3 text-xs text-[var(--ink-primary)] outline-none sm:col-span-7"
-                              placeholder="任务标题"
+                              placeholder={t('任务标题', 'Task title')}
                             />
                             <input
                               type="number"
@@ -411,20 +445,23 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                               value={editMin}
                               onChange={(e) => setEditMin(Number(e.target.value) || 30)}
                               className="soft-pill-inset h-8.5 rounded-[9px] px-2.5 text-xs tabular-nums text-[var(--ink-primary)] outline-none sm:col-span-2"
-                              title="预计分钟数"
+                              title={t('预计分钟数', 'Estimated minutes')}
                             />
                           </div>
                           <input
                             value={editSubtitle}
                             onChange={(e) => setEditSubtitle(e.target.value)}
                             className="soft-pill-inset h-8.5 w-full rounded-[9px] px-3 text-xs text-[var(--ink-primary)] outline-none"
-                            placeholder="备注 / 具体章节或行动清单"
+                            placeholder={t('备注 / 具体章节或行动清单', 'Notes / chapters or action checklist')}
                           />
                           <input
                             value={editWebUrl}
                             onChange={(e) => setEditWebUrl(e.target.value)}
                             className="soft-pill-inset h-8.5 w-full rounded-[9px] px-3 font-mono text-[11.5px] text-[var(--ink-primary)] outline-none"
-                            placeholder="关联视频网址（可选，如 https://www.bilibili.com/video/BV...?p=3）"
+                            placeholder={t(
+                              '关联视频网址（可选，如 https://www.bilibili.com/video/BV...?p=3）',
+                              'Video URL (optional, e.g. https://www.bilibili.com/video/BV...?p=3)',
+                            )}
                           />
                           <div className="flex items-center justify-end gap-2">
                             <button
@@ -432,7 +469,7 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                               onClick={() => setEditingId(null)}
                               className="soft-pill-inset pressable h-7.5 cursor-pointer rounded-full px-3 text-xs"
                             >
-                              取消
+                              {t('取消', 'Cancel')}
                             </button>
                             <button
                               type="button"
@@ -440,7 +477,7 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                               className="cta-pill pressable inline-flex h-7.5 cursor-pointer items-center gap-1 px-3.5 text-xs"
                             >
                               <Check className="h-3.5 w-3.5" />
-                              <span>保存修改</span>
+                              <span>{t('保存修改', 'Save Changes')}</span>
                             </button>
                           </div>
                         </div>
@@ -464,7 +501,7 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                             <p className="mt-1 flex items-center gap-2 text-[11.5px] text-[var(--ink-muted)]">
                               <span className="inline-flex items-center gap-1 tabular-nums">
                                 <Clock className="h-3 w-3" />
-                                {block.estimatedMin} 分钟
+                                {t(`${block.estimatedMin} 分钟`, `${block.estimatedMin} min`)}
                               </span>
                               {block.subtitle && <span className="truncate">· {block.subtitle}</span>}
                             </p>
@@ -484,13 +521,16 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                                         blockId: block.id,
                                         targetDate: nextIso,
                                       },
-                                      `已将「${block.title}」推后到明天`,
+                                      t(
+                                        `已将「${block.title}」推后到明天`,
+                                        `Moved "${block.title}" to tomorrow`,
+                                      ),
                                     );
                                   }}
                                   className="soft-pill-inset pressable h-7.5 cursor-pointer rounded-full px-2.5 text-[11px] hover:text-[var(--ink-primary)]"
-                                  title="单独推后到明天"
+                                  title={t('单独推后到明天', 'Postpone to tomorrow')}
                                 >
-                                  推后 1 天
+                                  {t('推后 1 天', 'Postpone 1 day')}
                                 </button>
                                 <button
                                   type="button"
@@ -499,9 +539,9 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                                     setMoveTargetDate(addDaysIso(curDate, 1));
                                   }}
                                   className="soft-pill-inset pressable h-7.5 cursor-pointer rounded-full px-2.5 text-[11px] hover:text-[var(--ink-primary)]"
-                                  title="改期到指定日期"
+                                  title={t('改期到指定日期', 'Reschedule to a specific date')}
                                 >
-                                  改期
+                                  {t('改期', 'Reschedule')}
                                 </button>
                               </>
                             )}
@@ -509,7 +549,7 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                               type="button"
                               onClick={() => startEdit(block)}
                               className="pressable flex h-7.5 w-7.5 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-solid)] hover:text-[var(--ink-primary)]"
-                              title="编辑此任务"
+                              title={t('编辑此任务', 'Edit this task')}
                             >
                               <Pencil className="h-3.5 w-3.5" />
                             </button>
@@ -518,11 +558,11 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                               onClick={() =>
                                 void onMutate(
                                   { kind: 'delete_block', date: curDate, blockId: block.id },
-                                  `已删除「${block.title}」`,
+                                  t(`已删除「${block.title}」`, `Deleted "${block.title}"`),
                                 )
                               }
                               className="pressable flex h-7.5 w-7.5 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-solid)] hover:text-[var(--tone-terracotta)]"
-                              title="删除此任务"
+                              title={t('删除此任务', 'Delete this task')}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -532,7 +572,9 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
 
                       {isMoving && (
                         <div className="mt-2.5 flex items-center gap-2 border-t border-[var(--border-subtle)] pt-2.5">
-                          <span className="text-[11.5px] text-[var(--ink-secondary)]">移至日期：</span>
+                          <span className="text-[11.5px] text-[var(--ink-secondary)]">
+                            {t('移至日期：', 'Move to date:')}
+                          </span>
                           <input
                             type="date"
                             value={moveTargetDate}
@@ -550,13 +592,16 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                                   blockId: block.id,
                                   targetDate: moveTargetDate,
                                 },
-                                `已将「${block.title}」移至 ${formatDateShort(moveTargetDate)}`,
+                                t(
+                                  `已将「${block.title}」移至 ${formatDateShort(moveTargetDate, lang)}`,
+                                  `Moved "${block.title}" to ${formatDateShort(moveTargetDate, lang)}`,
+                                ),
                               );
                               setMovingBlockId(null);
                             }}
                             className="cta-pill pressable h-7.5 cursor-pointer px-3 text-[11.5px] disabled:opacity-40"
                           >
-                            确认改期
+                            {t('确认改期', 'Confirm Move')}
                           </button>
                         </div>
                       )}
@@ -574,7 +619,12 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
           >
             <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--ink-primary)]">
               <CalendarPlus className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-              <span>给 {formatDateShort(curDate)} 手动新增一条任务</span>
+              <span>
+                {t(
+                  `给 ${formatDateShort(curDate, lang)} 手动新增一条任务`,
+                  `Manually add a task to ${formatDateShort(curDate, lang)}`,
+                )}
+              </span>
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
               <select
@@ -582,16 +632,19 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                 onChange={(e) => setNewType(e.target.value as TaskBlockType)}
                 className="soft-pill-inset h-9 rounded-[10px] px-2.5 text-xs text-[var(--ink-primary)] outline-none sm:col-span-3"
               >
-                {BLOCK_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {sceneMeta.blockLabels[t].label}
+                {BLOCK_TYPES.map((bt) => (
+                  <option key={bt} value={bt}>
+                    {sceneMeta.blockLabels[bt].label}
                   </option>
                 ))}
               </select>
               <input
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
-                placeholder="输入新任务标题（如：精读一篇经济学人短文）"
+                placeholder={t(
+                  '输入新任务标题（如：精读一篇经济学人短文）',
+                  'Enter a new task title (e.g. Read one Economist article closely)',
+                )}
                 className="soft-pill-inset h-9 rounded-[10px] px-3 text-xs text-[var(--ink-primary)] outline-none sm:col-span-5"
               />
               <input
@@ -601,7 +654,7 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                 value={newMin}
                 onChange={(e) => setNewMin(Number(e.target.value) || 30)}
                 className="soft-pill-inset h-9 rounded-[10px] px-2.5 text-xs tabular-nums text-[var(--ink-primary)] outline-none sm:col-span-2"
-                title="预计分钟"
+                title={t('预计分钟', 'Estimated minutes')}
               />
               <button
                 type="submit"
@@ -609,19 +662,22 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
                 className="cta-pill pressable inline-flex h-9 cursor-pointer items-center justify-center gap-1 px-3 text-xs disabled:opacity-40 sm:col-span-2"
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>添加</span>
+                <span>{t('添加', 'Add')}</span>
               </button>
             </div>
             <input
               value={newSubtitle}
               onChange={(e) => setNewSubtitle(e.target.value)}
-              placeholder="补充章节、网盘资料或具体步骤（可选）"
+              placeholder={t('补充章节、网盘资料或具体步骤（可选）', 'Add chapters, cloud files, or steps (optional)')}
               className="soft-pill-inset h-8.5 w-full rounded-[10px] px-3 text-xs text-[var(--ink-primary)] outline-none"
             />
             <input
               value={newWebUrl}
               onChange={(e) => setNewWebUrl(e.target.value)}
-              placeholder="关联视频直达链接（可选，如 B 站某集或 MOOC 课程网址）"
+              placeholder={t(
+                '关联视频直达链接（可选，如 B 站某集或 MOOC 课程网址）',
+                'Direct video link (optional, e.g. a Bilibili episode or MOOC URL)',
+              )}
               className="soft-pill-inset h-8.5 w-full rounded-[10px] px-3 font-mono text-[11.5px] text-[var(--ink-primary)] outline-none"
             />
           </form>

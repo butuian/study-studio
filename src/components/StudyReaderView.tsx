@@ -31,6 +31,7 @@ import type {
   StudySubTab,
 } from '../types/studio';
 import { pdfFileUrl } from '../lib/format';
+import { useI18n } from '../lib/i18n';
 import { useStudyContext } from '../core/studyContext';
 import { RegionCaptureOverlay } from './RegionCaptureOverlay';
 
@@ -60,6 +61,26 @@ const SUBTAB_TO_CAT: Record<StudySubTab, BookCategory | 'all'> = {
   all: 'all',
 };
 
+/** 把内置资料分类键映射为当前语言的可读名称（非内置自定义分类原样显示） */
+function bookCategoryLabel(categoryName: string, t: (zh: string, en: string) => string): string {
+  switch (categoryName) {
+    case 'textbook':
+      return t('讲义', 'Textbook');
+    case 'workbook':
+      return t('习题', 'Workbook');
+    case 'drill_book':
+      return t('题库', 'Problem Bank');
+    case 'answer':
+      return t('解析', 'Solutions');
+    case 'reference':
+      return t('速查', 'Reference');
+    case 'notes':
+      return t('笔记', 'Notes');
+    default:
+      return categoryName;
+  }
+}
+
 export function StudyReaderView({
   isVisible,
   mediaOrigin,
@@ -76,6 +97,7 @@ export function StudyReaderView({
   onPickFolders,
 }: StudyReaderViewProps) {
   const { setActivePdf } = useStudyContext();
+  const { isEn, t } = useI18n();
   const [splitMode, setSplitMode] = useState(false);
   const [captureActive, setCaptureActive] = useState(false);
   const [pageInput, setPageInput] = useState('1');
@@ -129,9 +151,14 @@ export function StudyReaderView({
       <div className="flex h-full w-full flex-col items-center justify-center p-8 text-center">
         <div className="glass-panel flex max-w-lg flex-col items-center p-8">
           <BookOpen className="mb-3 h-8 w-8 text-[var(--ink-muted)]" />
-          <h2 className="text-[17px] font-semibold text-[var(--ink-primary)]">暂无本地 PDF 资料</h2>
+          <h2 className="text-[17px] font-semibold text-[var(--ink-primary)]">
+            {t('暂无本地 PDF 资料', 'No Local PDFs Yet')}
+          </h2>
           <p className="mt-1.5 text-[13px] text-[var(--ink-secondary)]">
-            你可以直接导入 PDF 文件或选择本地资料文件夹，开启双栏对照与框选截题；导入的资料只保存在本机。
+            {t(
+              '你可以直接导入 PDF 文件或选择本地资料文件夹，开启双栏对照与框选截题；导入的资料只保存在本机。',
+              'Import PDF files or choose a local materials folder to unlock dual-pane comparison and region snips. Imported materials stay on this device.',
+            )}
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
             <button
@@ -140,7 +167,7 @@ export function StudyReaderView({
               className="cta-pill pressable inline-flex h-10 cursor-pointer items-center gap-2 px-5 text-[13px]"
             >
               <FilePlus2 className="h-4 w-4" />
-              <span>导入 PDF</span>
+              <span>{t('导入 PDF', 'Import PDF')}</span>
             </button>
             <button
               type="button"
@@ -148,7 +175,7 @@ export function StudyReaderView({
               className="cta-secondary pressable inline-flex h-10 cursor-pointer items-center gap-2 px-5 text-[13px]"
             >
               <FolderPlus className="h-4 w-4" />
-              <span>选择本地 PDF 文件夹</span>
+              <span>{t('选择本地 PDF 文件夹', 'Choose Local PDF Folder')}</span>
             </button>
           </div>
         </div>
@@ -171,7 +198,7 @@ export function StudyReaderView({
           >
             {filteredBooks.map((b) => (
               <option key={b.id} value={b.id}>
-                [{b.categoryName}] {b.title}
+                [{bookCategoryLabel(b.categoryName, t)}] {b.title}
               </option>
             ))}
           </select>
@@ -187,7 +214,7 @@ export function StudyReaderView({
             >
               {catalog.books.map((b) => (
                 <option key={b.id} value={b.id}>
-                  右栏 · {b.title}
+                  {t(`右栏 · ${b.title}`, `Right Pane · ${b.title}`)}
                 </option>
               ))}
             </select>
@@ -205,10 +232,15 @@ export function StudyReaderView({
                 setJumpSeq((s) => s + 1);
               }}
               className="soft-pill-inset inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs"
-              title="输入页码按回车可跳页并自动记住断点，下次打开直接续读"
+              title={t(
+                '输入页码按回车可跳页并自动记住断点，下次打开直接续读',
+                'Enter a page number and press Enter to jump there; your place is saved automatically for next time',
+              )}
             >
               <Bookmark className="h-3 w-3 text-[var(--ink-muted)]" />
-              <span className="text-[11px] text-[var(--ink-muted)]">第</span>
+              <span className="text-[11px] text-[var(--ink-muted)]">
+                {t('第', 'Page')}
+              </span>
               <input
                 type="number"
                 min={1}
@@ -216,12 +248,14 @@ export function StudyReaderView({
                 onChange={(e) => setPageInput(e.target.value)}
                 className="w-11 bg-transparent text-center font-mono text-xs text-[var(--ink-primary)] outline-none"
               />
-              <span className="text-[11px] text-[var(--ink-muted)]">页</span>
+              {!isEn && (
+                <span className="text-[11px] text-[var(--ink-muted)]">页</span>
+              )}
               <button
                 type="submit"
                 className="pressable ml-0.5 cursor-pointer rounded-full bg-[var(--surface-solid)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-primary)]"
               >
-                记页
+                {t('记页', 'Save Page')}
               </button>
             </form>
           )}
@@ -233,7 +267,7 @@ export function StudyReaderView({
               className="pressable soft-pill-inset inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs"
             >
               <PlayCircle className="h-3.5 w-3.5" />
-              <span>回放映室</span>
+              <span>{t('回放映室', 'Back to Cinema')}</span>
             </button>
           )}
 
@@ -241,30 +275,40 @@ export function StudyReaderView({
             type="button"
             onClick={onOpenImportFiles}
             className="pressable soft-pill-inset inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs"
-            title="导入 PDF / 计划 / 图片等学习资料"
+            title={t(
+              '导入 PDF / 计划 / 图片等学习资料',
+              'Import PDFs, plans, images, and other study materials',
+            )}
           >
             <FilePlus2 className="h-3.5 w-3.5" />
-            <span>导入 PDF</span>
+            <span>{t('导入 PDF', 'Import PDF')}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setSplitMode((v) => !v)}
             className="pressable soft-pill-inset inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs"
-            title={splitMode ? '切回单栏' : '开启双栏对照'}
+            title={
+              splitMode
+                ? t('切回单栏', 'Switch back to single pane')
+                : t('开启双栏对照', 'Enable dual-pane comparison')
+            }
           >
             {splitMode ? <Square className="h-3.5 w-3.5" /> : <Columns2 className="h-3.5 w-3.5" />}
-            <span>{splitMode ? '单栏' : '双栏对照'}</span>
+            <span>{splitMode ? t('单栏', 'Single Pane') : t('双栏对照', 'Dual Pane')}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setCaptureActive(true)}
             className="cta-pill pressable inline-flex h-8 cursor-pointer items-center gap-1.5 px-3 text-xs"
-            title="框选页面局部截图发给 AI 助手"
+            title={t(
+              '框选页面局部截图发给 AI 助手',
+              'Snip a region of the page and send it to the AI assistant',
+            )}
           >
             <Scissors className="h-3.5 w-3.5" />
-            <span>框选截题问 AI</span>
+            <span>{t('框选截题问 AI', 'Snip to AI')}</span>
           </button>
 
           {primaryBook && (
@@ -272,7 +316,7 @@ export function StudyReaderView({
               type="button"
               onClick={() => onOpenExternal(primaryBook.path)}
               className="pressable flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-              title="用系统默认阅读器打开"
+              title={t('用系统默认阅读器打开', 'Open with the system default viewer')}
             >
               <ExternalLink className="h-3.5 w-3.5" />
             </button>
@@ -311,20 +355,29 @@ export function StudyReaderView({
         onCancel={() => setCaptureActive(false)}
         onConfirm={(rect, action) => {
           setCaptureActive(false);
+          const docTitle = primaryBook?.title ?? t('本地资料', 'Local document');
           onAskAi({
             contextText:
               action === 'mistake'
-                ? `请帮我复盘这道错题并总结易错点：\n文档：${primaryBook?.title ?? '本地资料'}\n我的疑问：`
-                : `请帮我解析这道题/这段资料：\n文档：${primaryBook?.title ?? '本地资料'}\n我的疑问：`,
+                ? t(
+                    `请帮我复盘这道错题并总结易错点：\n文档：${docTitle}\n我的疑问：`,
+                    `Please help me review this mistake and summarize the common pitfalls:\nDocument: ${docTitle}\nMy question: `,
+                  )
+                : t(
+                    `请帮我解析这道题/这段资料：\n文档：${docTitle}\n我的疑问：`,
+                    `Please help me explain this problem / excerpt:\nDocument: ${docTitle}\nMy question: `,
+                  ),
             captureRect: rect,
             saveToMistake: {
-              title: primaryBook ? `${primaryBook.title} · 截题` : '截题笔记',
+              title: primaryBook
+                ? t(`${primaryBook.title} · 截题`, `${primaryBook.title} · Snip`)
+                : t('截题笔记', 'Snip Note'),
               stage: primaryBook?.stage ?? 'foundation',
-              category: primaryBook?.categoryName ?? '综合',
+              category: primaryBook?.categoryName ?? t('综合', 'General'),
               unitLabel: primaryBook?.title ?? '',
               source: '讲义例题',
-              tags: [primaryBook?.categoryName ?? '截题'],
-              note: '来自资料阅读器框选截题',
+              tags: [primaryBook?.categoryName ?? t('截题', 'Snip')],
+              note: t('来自资料阅读器框选截题', 'Captured from the PDF reader'),
             },
           });
         }}

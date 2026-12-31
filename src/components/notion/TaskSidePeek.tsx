@@ -42,14 +42,15 @@ import type {
   VideoItem,
 } from '../../types/studio';
 import {
-  STAGE_META,
   formatDateShort,
   formatDurationLabel,
   formatMinLabel,
+  getStageMeta,
   todayIso,
 } from '../../lib/format';
 import type { SceneMeta } from '../../lib/scenes';
 import { EASE_OUT_STRONG, SPRING_DRAWER } from '../../lib/motion';
+import { useI18n } from '../../lib/i18n';
 
 export interface TaskSidePeekProps {
   open: boolean;
@@ -80,6 +81,14 @@ export interface TaskSidePeekProps {
 const BILI_URL_RE = /bilibili\.com|b23\.tv/i;
 const BLOCK_TYPES: TaskBlockType[] = ['lecture', 'exercise', 'drill', 'review'];
 const DURATION_PRESETS = [25, 45, 60, 90];
+const WEEKDAY_LABELS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WEEKDAY_LABELS_ZH = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+function weekdayOfIso(iso: string, isEn: boolean): string {
+  const dt = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(dt.getTime())) return '';
+  return (isEn ? WEEKDAY_LABELS_EN : WEEKDAY_LABELS_ZH)[dt.getDay()] ?? '';
+}
 
 export const TASK_TYPE_STYLE: Record<
   TaskBlockType,
@@ -117,7 +126,23 @@ function addDaysToIso(iso: string, offset: number): string {
   return `${y}-${m}-${d}`;
 }
 
-function buildAskPrompt(day: DayPlan, block: TaskBlock, typeLabel: string): string {
+function buildAskPrompt(
+  day: DayPlan,
+  block: TaskBlock,
+  typeLabel: string,
+  lang: 'zh-CN' | 'en',
+): string {
+  if (lang === 'en') {
+    const lines = [
+      `I'm working on the study task for ${day.date}: "${block.title}" (${typeLabel}, about ${block.estimatedMin} min).`,
+    ];
+    if (block.subtitle) lines.push(`Task notes: ${block.subtitle}`);
+    if (block.webUrl) lines.push(`Course link: ${block.webUrl}`);
+    lines.push(
+      'Please help me break down the key learning points and action steps, and answer my questions along the way.',
+    );
+    return lines.join('\n');
+  }
   const lines = [
     `我正在推进 ${day.date} 的学习任务：「${block.title}」（${typeLabel}，预计 ${block.estimatedMin} 分钟）。`,
   ];
@@ -148,6 +173,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
   onLocateDay,
 }) => {
   const reduceMotion = useReducedMotion();
+  const { isEn, lang, t } = useI18n();
   const [titleDraft, setTitleDraft] = useState('');
   const [subtitleDraft, setSubtitleDraft] = useState('');
   const [minDraft, setMinDraft] = useState('30');
@@ -234,19 +260,19 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
       return;
     }
     if (trimmed !== block.title) {
-      void onUpdateBlock(day.date, block.id, { title: trimmed }, '已更新任务标题');
+      void onUpdateBlock(day.date, block.id, { title: trimmed }, t('已更新任务标题', 'Task title updated'));
       flashSaved();
     }
-  }, [day, block, titleDraft, onUpdateBlock, flashSaved]);
+  }, [day, block, titleDraft, onUpdateBlock, flashSaved, t]);
 
   const commitSubtitle = useCallback(() => {
     if (!day || !block) return;
     const trimmed = subtitleDraft.trim();
     if (trimmed !== (block.subtitle ?? '')) {
-      void onUpdateBlock(day.date, block.id, { subtitle: trimmed }, '已保存任务说明');
+      void onUpdateBlock(day.date, block.id, { subtitle: trimmed }, t('已保存任务说明', 'Task notes saved'));
       flashSaved();
     }
-  }, [day, block, subtitleDraft, onUpdateBlock, flashSaved]);
+  }, [day, block, subtitleDraft, onUpdateBlock, flashSaved, t]);
 
   const commitMinutes = useCallback(
     (nextVal?: number) => {
@@ -259,21 +285,33 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
       const clamped = Math.max(5, Math.min(600, Math.round(parsed)));
       setMinDraft(String(clamped));
       if (clamped !== block.estimatedMin) {
-        void onUpdateBlock(day.date, block.id, { estimatedMin: clamped }, '已更新预计时长');
+        void onUpdateBlock(
+          day.date,
+          block.id,
+          { estimatedMin: clamped },
+          t('已更新预计时长', 'Estimated duration updated'),
+        );
         flashSaved();
       }
     },
-    [day, block, minDraft, onUpdateBlock, flashSaved],
+    [day, block, minDraft, onUpdateBlock, flashSaved, t],
   );
 
   const commitUrl = useCallback(() => {
     if (!day || !block) return;
     const trimmed = urlDraft.trim();
     if (trimmed !== (block.webUrl ?? '')) {
-      void onUpdateBlock(day.date, block.id, { webUrl: trimmed }, trimmed ? '已关联课程链接' : '已清除链接');
+      void onUpdateBlock(
+        day.date,
+        block.id,
+        { webUrl: trimmed },
+        trimmed
+          ? t('已关联课程链接', 'Course link attached')
+          : t('已清除链接', 'Link cleared'),
+      );
       flashSaved();
     }
-  }, [day, block, urlDraft, onUpdateBlock, flashSaved]);
+  }, [day, block, urlDraft, onUpdateBlock, flashSaved, t]);
 
   const handleMove = useCallback(
     (targetDate: string) => {
@@ -290,15 +328,18 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
 
   const books = useMemo(() => {
     const list: Array<{ book: PdfBook; role: string }> = [];
-    if (primaryBook) list.push({ book: primaryBook, role: '主教材 / 讲义' });
+    if (primaryBook) list.push({ book: primaryBook, role: t('主教材 / 讲义', 'Main textbook / handout') });
     if (secondaryBook && secondaryBook.id !== primaryBook?.id) {
-      list.push({ book: secondaryBook, role: '配套解析 / 辅册' });
+      list.push({
+        book: secondaryBook,
+        role: t('配套解析 / 辅册', 'Companion solutions / workbook'),
+      });
     }
     return list;
-  }, [primaryBook, secondaryBook]);
+  }, [primaryBook, secondaryBook, t]);
 
   const isBili = Boolean(urlDraft.trim() && BILI_URL_RE.test(urlDraft.trim()));
-  const stageMeta = day ? STAGE_META[day.phase] : undefined;
+  const stageMeta = day ? getStageMeta(day.phase, lang) : undefined;
 
   if (typeof document === 'undefined') return null;
 
@@ -309,7 +350,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
           className="fixed top-[36px] right-0 bottom-0 left-0 z-50 flex justify-end"
           role="dialog"
           aria-modal="true"
-          aria-label={`任务详情：${block.title}`}
+          aria-label={t(`任务详情：${block.title}`, `Task details: ${block.title}`)}
         >
           {/* Subtle click-outside scrim (keeps underlying database visible like Notion) */}
           <motion.div
@@ -336,13 +377,13 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                   type="button"
                   onClick={onClose}
                   className="pressable flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-[var(--ink-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                  title="收起详情面板 (Esc)"
-                  aria-label="收起详情面板"
+                  title={t('收起详情面板 (Esc)', 'Collapse details panel (Esc)')}
+                  aria-label={t('收起详情面板', 'Collapse details panel')}
                 >
                   <ChevronsRight className="h-4 w-4" />
                 </button>
                 <div className="flex min-w-0 items-center gap-1 text-[12px] text-[var(--ink-muted)]">
-                  <span>计划</span>
+                  <span>{t('计划', 'Plan')}</span>
                   <span className="opacity-45">/</span>
                   <button
                     type="button"
@@ -351,7 +392,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                       onClose();
                     }}
                     className="cursor-pointer truncate rounded-[4px] px-1 py-0.5 tabular-nums font-medium text-[var(--ink-secondary)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                    title="定位到当天视图"
+                    title={t('定位到当天视图', 'Go to that day')}
                   >
                     {day.date}
                   </button>
@@ -359,7 +400,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                 {savedPulse && (
                   <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10.5px] text-[var(--tone-sage)]">
                     <Check className="h-2.5 w-2.5" />
-                    已保存
+                    {t('已保存', 'Saved')}
                   </span>
                 )}
               </div>
@@ -369,10 +410,10 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                   type="button"
                   onClick={() => onOpenFocus(day, block)}
                   className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-[6px] bg-[var(--cta-bg)] px-2.5 text-[11.5px] font-medium text-[var(--cta-fg)] transition-[opacity,transform] duration-150 hover:opacity-90"
-                  title="立即进入放映室或资料阅读"
+                  title={t('立即进入放映室或资料阅读', 'Open in Cinema or Reader now')}
                 >
                   <Play className="h-3 w-3" />
-                  <span>学习</span>
+                  <span>{t('学习', 'Study')}</span>
                 </button>
 
                 {onOpenTaskNote && (
@@ -380,10 +421,10 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                     type="button"
                     onClick={() => onOpenTaskNote(day, block)}
                     className="pressable flex h-7 cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[11.5px] font-medium text-[var(--ink-secondary)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                    title="打开或创建该任务的 Notion 笔记页"
+                    title={t('打开或创建该任务的 Notion 笔记页', "Open or create this task's Notion note")}
                   >
                     <NotebookPen className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">笔记</span>
+                    <span className="hidden sm:inline">{t('笔记', 'Note')}</span>
                   </button>
                 )}
 
@@ -391,13 +432,13 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                   <button
                     type="button"
                     onClick={() =>
-                      onAskAi(buildAskPrompt(day, block, sceneMeta.blockLabels[block.type].label))
+                      onAskAi(buildAskPrompt(day, block, sceneMeta.blockLabels[block.type].label, lang))
                     }
                     className="pressable flex h-7 cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[11.5px] font-medium text-[var(--ink-secondary)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                    title="将该任务上下文发送给 AI 助手"
+                    title={t('将该任务上下文发送给 AI 助手', 'Send this task context to the AI assistant')}
                   >
                     <Sparkles className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">问 AI</span>
+                    <span className="hidden sm:inline">{t('问 AI', 'Ask AI')}</span>
                   </button>
                 )}
 
@@ -413,17 +454,17 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                       backgroundColor: 'var(--m3-danger-soft)',
                       color: 'var(--tone-terracotta)',
                     }}
-                    title="再次点击确认删除"
+                    title={t('再次点击确认删除', 'Click again to confirm delete')}
                   >
-                    确认删除
+                    {t('确认删除', 'Confirm delete')}
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(true)}
                     className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--ink-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--m3-danger-soft)] hover:text-[var(--tone-terracotta)]"
-                    title="删除任务"
-                    aria-label="删除任务"
+                    title={t('删除任务', 'Delete task')}
+                    aria-label={t('删除任务', 'Delete task')}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -433,8 +474,8 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                   type="button"
                   onClick={onClose}
                   className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--ink-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                  title="关闭 (Esc)"
-                  aria-label="关闭"
+                  title={t('关闭 (Esc)', 'Close (Esc)')}
+                  aria-label={t('关闭', 'Close')}
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -473,7 +514,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                       }}
                     >
                       <Check className="h-3 w-3" />
-                      已完成
+                      {t('已完成', 'Done')}
                     </span>
                   )}
                 </div>
@@ -494,7 +535,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                       e.currentTarget.blur();
                     }
                   }}
-                  placeholder="无标题任务"
+                  placeholder={t('无标题任务', 'Untitled task')}
                   className={`selectable w-full resize-none overflow-hidden bg-transparent text-[22px] leading-[1.3] font-semibold tracking-[-0.024em] outline-none placeholder:text-[var(--ink-muted)]/60 ${
                     block.done ? 'text-[var(--ink-muted)] line-through' : 'text-[var(--ink-primary)]'
                   }`}
@@ -502,12 +543,12 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
               </div>
 
               {/* Notion Property Table */}
-              <section aria-label="任务属性" className="space-y-1">
+              <section aria-label={t('任务属性', 'Task properties')} className="space-y-1">
                 {/* 1. Status */}
                 <div className="grid grid-cols-[106px_minmax(0,1fr)] items-center gap-2 rounded-[7px] px-1.5 py-1.5 transition-[background-color] duration-150 hover:bg-[var(--surface-subtle)]/70">
                   <span className="flex items-center gap-2 text-[12.5px] text-[var(--ink-muted)]">
                     <CircleDot className="h-3.5 w-3.5 shrink-0" />
-                    状态
+                    {t('状态', 'Status')}
                   </span>
                   <div>
                     <button
@@ -543,7 +584,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                       >
                         {block.done && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
                       </span>
-                      <span>{block.done ? '已完成' : '未完成'}</span>
+                      <span>{block.done ? t('已完成', 'Done') : t('未完成', 'Not done')}</span>
                     </button>
                   </div>
                 </div>
@@ -552,7 +593,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                 <div className="grid grid-cols-[106px_minmax(0,1fr)] items-start gap-2 rounded-[7px] px-1.5 py-1.5 transition-[background-color] duration-150 hover:bg-[var(--surface-subtle)]/70">
                   <span className="flex h-7 items-center gap-2 text-[12.5px] text-[var(--ink-muted)]">
                     <Calendar className="h-3.5 w-3.5 shrink-0" />
-                    排期日期
+                    {t('排期日期', 'Scheduled date')}
                   </span>
                   <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -563,7 +604,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                         className="h-7 cursor-pointer rounded-[6px] border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 tabular-nums text-[12px] text-[var(--ink-primary)] outline-none transition-[border-color] duration-150 focus:border-[var(--border-strong)]"
                       />
                       <span className="text-[11.5px] text-[var(--ink-muted)]">
-                        {formatDateShort(day.date)} · {day.weekday}
+                        {formatDateShort(day.date, lang)} · {weekdayOfIso(day.date, isEn)}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-1">
@@ -573,7 +614,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                           onClick={() => handleMove(today)}
                           className="pressable cursor-pointer rounded-[5px] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--ink-secondary)] transition-[background-color,color] duration-150 hover:text-[var(--ink-primary)]"
                         >
-                          移至今天
+                          {t('移至今天', 'Move to Today')}
                         </button>
                       )}
                       {day.date !== tomorrow && (
@@ -582,7 +623,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                           onClick={() => handleMove(tomorrow)}
                           className="pressable cursor-pointer rounded-[5px] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--ink-secondary)] transition-[background-color,color] duration-150 hover:text-[var(--ink-primary)]"
                         >
-                          移至明天
+                          {t('移至明天', 'Move to Tomorrow')}
                         </button>
                       )}
                       <button
@@ -590,7 +631,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                         onClick={() => handleMove(addDaysToIso(day.date, 1))}
                         className="pressable cursor-pointer rounded-[5px] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--ink-secondary)] transition-[background-color,color] duration-150 hover:text-[var(--ink-primary)]"
                       >
-                        顺延 +1 天
+                        {t('顺延 +1 天', 'Postpone +1 day')}
                       </button>
                     </div>
                   </div>
@@ -600,19 +641,24 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                 <div className="grid grid-cols-[106px_minmax(0,1fr)] items-start gap-2 rounded-[7px] px-1.5 py-1.5 transition-[background-color] duration-150 hover:bg-[var(--surface-subtle)]/70">
                   <span className="flex h-7 items-center gap-2 text-[12.5px] text-[var(--ink-muted)]">
                     <Tag className="h-3.5 w-3.5 shrink-0" />
-                    任务类型
+                    {t('任务类型', 'Task type')}
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    {BLOCK_TYPES.map((t) => {
-                      const active = block.type === t;
-                      const style = TASK_TYPE_STYLE[t];
+                    {BLOCK_TYPES.map((bt) => {
+                      const active = block.type === bt;
+                      const style = TASK_TYPE_STYLE[bt];
                       return (
                         <button
-                          key={t}
+                          key={bt}
                           type="button"
                           onClick={() => {
-                            if (t !== block.type) {
-                              void onUpdateBlock(day.date, block.id, { type: t }, '已更改任务类型');
+                            if (bt !== block.type) {
+                              void onUpdateBlock(
+                                day.date,
+                                block.id,
+                                { type: bt },
+                                t('已更改任务类型', 'Task type changed'),
+                              );
                               flashSaved();
                             }
                           }}
@@ -628,7 +674,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                             className="h-1.5 w-1.5 rounded-full"
                             style={{ backgroundColor: style.dot }}
                           />
-                          <span>{sceneMeta.blockLabels[t].label}</span>
+                          <span>{sceneMeta.blockLabels[bt].label}</span>
                         </button>
                       );
                     })}
@@ -639,7 +685,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                 <div className="grid grid-cols-[106px_minmax(0,1fr)] items-start gap-2 rounded-[7px] px-1.5 py-1.5 transition-[background-color] duration-150 hover:bg-[var(--surface-subtle)]/70">
                   <span className="flex h-7 items-center gap-2 text-[12.5px] text-[var(--ink-muted)]">
                     <Clock className="h-3.5 w-3.5 shrink-0" />
-                    预计时长
+                    {t('预计时长', 'Duration')}
                   </span>
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-1.5">
@@ -647,7 +693,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                         type="button"
                         onClick={() => commitMinutes(Math.max(5, block.estimatedMin - 5))}
                         className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] border border-[var(--border-subtle)] bg-[var(--surface-base)] text-[13px] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)]"
-                        aria-label="减少 5 分钟"
+                        aria-label={t('减少 5 分钟', 'Decrease by 5 minutes')}
                       >
                         −
                       </button>
@@ -671,13 +717,13 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                           }}
                           className="w-12 bg-transparent text-center tabular-nums text-[12.5px] font-medium text-[var(--ink-primary)] outline-none"
                         />
-                        <span className="text-[11px] text-[var(--ink-muted)]">分钟</span>
+                        <span className="text-[11px] text-[var(--ink-muted)]">{t('分钟', 'min')}</span>
                       </div>
                       <button
                         type="button"
                         onClick={() => commitMinutes(Math.min(600, block.estimatedMin + 5))}
                         className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] border border-[var(--border-subtle)] bg-[var(--surface-base)] text-[13px] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)]"
-                        aria-label="增加 5 分钟"
+                        aria-label={t('增加 5 分钟', 'Increase by 5 minutes')}
                       >
                         +
                       </button>
@@ -708,7 +754,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                 <div className="grid grid-cols-[106px_minmax(0,1fr)] items-start gap-2 rounded-[7px] px-1.5 py-1.5 transition-[background-color] duration-150 hover:bg-[var(--surface-subtle)]/70">
                   <span className="flex h-7 items-center gap-2 text-[12.5px] text-[var(--ink-muted)]">
                     <Link2 className="h-3.5 w-3.5 shrink-0" />
-                    课程链接
+                    {t('课程链接', 'Course link')}
                   </span>
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-1.5">
@@ -726,7 +772,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                             e.currentTarget.blur();
                           }
                         }}
-                        placeholder="粘贴 B 站或任意课程网页 URL…"
+                        placeholder={t('粘贴 B 站或任意课程网页 URL…', 'Paste a Bilibili or any course webpage URL…')}
                         className="selectable h-7 min-w-0 flex-1 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 text-[12px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]/60 focus:border-[var(--border-strong)]"
                       />
                       {urlDraft.trim() && (
@@ -750,14 +796,14 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                                   color: 'var(--ink-primary)',
                                 }
                           }
-                          title="在放映室中打开该链接"
+                          title={t('在放映室中打开该链接', 'Open this link in Cinema')}
                         >
                           {isBili ? (
                             <Tv className="h-3 w-3" />
                           ) : (
                             <ExternalLink className="h-3 w-3" />
                           )}
-                          <span>直达播放</span>
+                          <span>{t('直达播放', 'Play now')}</span>
                         </button>
                       )}
                     </div>
@@ -769,7 +815,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                   <div className="grid grid-cols-[106px_minmax(0,1fr)] items-center gap-2 rounded-[7px] px-1.5 py-1.5">
                     <span className="flex items-center gap-2 text-[12.5px] text-[var(--ink-muted)]">
                       <Layers className="h-3.5 w-3.5 shrink-0" />
-                      所属阶段
+                      {t('所属阶段', 'Stage')}
                     </span>
                     <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--ink-secondary)]">
                       {stageMeta && <span>{stageMeta.label}</span>}
@@ -790,9 +836,9 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
               <section className="space-y-2">
                 <div className="flex items-center justify-between">
                   <h3 className="text-[12px] font-medium text-[var(--ink-muted)]">
-                    任务说明 / 副标题
+                    {t('任务说明 / 副标题', 'Task notes / subtitle')}
                   </h3>
-                  <span className="text-[11px] text-[var(--ink-muted)]/75">失焦自动保存</span>
+                  <span className="text-[11px] text-[var(--ink-muted)]/75">{t('失焦自动保存', 'Auto-saved on blur')}</span>
                 </div>
                 <textarea
                   ref={subtitleRef}
@@ -805,7 +851,10 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                       e.currentTarget.blur();
                     }
                   }}
-                  placeholder="补充章节范围、关键例题、课后复盘提醒或待办要点…"
+                  placeholder={t(
+                    '补充章节范围、关键例题、课后复盘提醒或待办要点…',
+                    'Add chapter scope, key examples, review reminders, or action points…',
+                  )}
                   className="selectable min-h-[88px] w-full resize-none rounded-[8px] border border-transparent bg-[var(--surface-subtle)]/55 px-3 py-2.5 text-[13px] leading-relaxed text-[var(--ink-primary)] outline-none transition-[border-color,background-color] duration-150 placeholder:text-[var(--ink-muted)]/60 focus:border-[var(--border-strong)] focus:bg-[var(--surface-base)]"
                 />
               </section>
@@ -816,7 +865,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                   <div className="flex items-center justify-between">
                     <h3 className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--ink-muted)]">
                       <Video className="h-3.5 w-3.5" />
-                      关联本地视频 ({videos.length})
+                      {t(`关联本地视频 (${videos.length})`, `Linked local videos (${videos.length})`)}
                     </h3>
                   </div>
                   <div className="space-y-1.5">
@@ -848,7 +897,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                             </p>
                             <div className="flex items-center gap-2">
                               <span className="tabular-nums text-[11px] text-[var(--ink-muted)]">
-                                {v.durationSec > 0 ? formatDurationLabel(v.durationSec) : '本地视频'}
+                                {v.durationSec > 0 ? formatDurationLabel(v.durationSec) : t('本地视频', 'Local video')}
                               </span>
                               {pct > 0 && (
                                 <div className="flex items-center gap-1.5">
@@ -869,7 +918,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                                       color: doneVid ? 'var(--tone-sage)' : 'var(--ink-muted)',
                                     }}
                                   >
-                                    {doneVid ? '已看完' : `${pct}%`}
+                                    {doneVid ? t('已看完', 'Watched') : `${pct}%`}
                                   </span>
                                 </div>
                               )}
@@ -890,7 +939,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                 <section className="space-y-2">
                   <h3 className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--ink-muted)]">
                     <FileText className="h-3.5 w-3.5" />
-                    配套 PDF 资料 ({books.length})
+                    {t(`配套 PDF 资料 (${books.length})`, `Companion PDFs (${books.length})`)}
                   </h3>
                   <div className="space-y-1.5">
                     {books.map(({ book, role }) => {
@@ -918,12 +967,14 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                             </p>
                             <p className="mt-0.5 tabular-nums text-[11px] text-[var(--ink-muted)]">
                               {role}
-                              {savedPage && savedPage > 1 ? ` · 上次读至第 ${savedPage} 页` : ''}
+                              {savedPage && savedPage > 1
+                                ? t(` · 上次读至第 ${savedPage} 页`, ` · Last read: page ${savedPage}`)
+                                : ''}
                             </p>
                           </div>
                           <span className="inline-flex h-7 shrink-0 items-center gap-1 rounded-[7px] bg-[var(--surface-subtle)] px-2.5 text-[11.5px] font-medium text-[var(--ink-primary)] transition-[background-color,color] duration-150 group-hover:bg-[var(--cta-bg)] group-hover:text-[var(--cta-fg)]">
                             <BookOpen className="h-3 w-3" />
-                            <span>阅读</span>
+                            <span>{t('阅读', 'Read')}</span>
                           </span>
                         </button>
                       );
@@ -943,19 +994,19 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                     className="pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3 text-[12px] font-medium text-[var(--ink-primary)] transition-[border-color,background-color] duration-150 hover:border-[var(--border-strong)]"
                   >
                     <NotebookPen className="h-3.5 w-3.5" />
-                    <span>专属笔记</span>
+                    <span>{t('专属笔记', 'Task Note')}</span>
                   </button>
                 )}
                 {onAskAi && (
                   <button
                     type="button"
                     onClick={() =>
-                      onAskAi(buildAskPrompt(day, block, sceneMeta.blockLabels[block.type].label))
+                      onAskAi(buildAskPrompt(day, block, sceneMeta.blockLabels[block.type].label, lang))
                     }
                     className="pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3 text-[12px] font-medium text-[var(--ink-primary)] transition-[border-color,background-color] duration-150 hover:border-[var(--border-strong)]"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
-                    <span>发给 AI 助手</span>
+                    <span>{t('发给 AI 助手', 'Send to AI')}</span>
                   </button>
                 )}
               </div>
@@ -966,7 +1017,7 @@ export const TaskSidePeek: React.FC<TaskSidePeekProps> = ({
                 className="pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] bg-[var(--cta-bg)] px-3.5 text-[12px] font-medium text-[var(--cta-fg)] transition-[opacity] duration-150 hover:opacity-92"
               >
                 <Play className="h-3 w-3" />
-                <span>立即学习</span>
+                <span>{t('立即学习', 'Start Studying')}</span>
               </button>
             </footer>
           </motion.aside>

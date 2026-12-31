@@ -45,6 +45,7 @@ import type {
   AccentPresetId,
   AiMode,
   AiProviderPreset,
+  AppLanguage,
   AppearanceConfig,
   CatalogData,
   CinemaGlowStrength,
@@ -73,9 +74,10 @@ import {
   buildAiCustomizeWindowPrompt,
 } from '../lib/aiProviders';
 import { formatNotionAiError } from '../lib/notionAi';
-import { SCENE_LIST } from '../lib/scenes';
+import { getSceneList } from '../lib/scenes';
 import { daysBetween, formatDateShort } from '../lib/format';
 import { POPOVER_ENTER } from '../lib/motion';
+import { useI18n } from '../lib/i18n';
 
 export type SettingsSectionId = 'appearance' | 'schedule' | 'library' | 'ai';
 
@@ -104,42 +106,135 @@ export interface SettingsModalProps {
 
 const SECTION_NAV: Array<{
   id: SettingsSectionId;
-  label: string;
-  subtitle: string;
+  label: [zh: string, en: string];
+  subtitle: [zh: string, en: string];
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   {
     id: 'appearance',
-    label: '外观与色彩',
-    subtitle: '页面底色、强调色、玻璃材质、字号与放映室光晕实时生效',
+    label: ['外观与色彩', 'Appearance'],
+    subtitle: [
+      '页面底色、强调色、玻璃材质、字号与放映室光晕实时生效',
+      'Page canvas, accent color, glass surface, font scale, and cinema glow apply live',
+    ],
     icon: Palette,
   },
   {
     id: 'schedule',
-    label: '排期与目标',
-    subtitle: '自定义空间名称、目标日期、每日时长与学习占比',
+    label: ['排期与目标', 'Schedule'],
+    subtitle: [
+      '自定义空间名称、目标日期、每日时长与学习占比',
+      'Customize workspace name, goal date, daily hours, and study mix',
+    ],
     icon: CalendarClock,
   },
   {
     id: 'library',
-    label: '本地资料库',
-    subtitle: '添加或移除本地视频/PDF 课程文件夹，管理数据目录',
+    label: ['本地资料库', 'Library & Backup'],
+    subtitle: [
+      '添加或移除本地视频/PDF 课程文件夹，管理数据目录',
+      'Add or remove local video/PDF course folders and manage the data directory',
+    ],
     icon: HardDrive,
   },
   {
     id: 'ai',
-    label: 'AI 助手接入',
-    subtitle: '自由切换 OpenAI 兼容 API、网页 AI 内嵌或外部 Agent 文件协议',
+    label: ['AI 助手接入', 'AI Assistant'],
+    subtitle: [
+      '自由切换 OpenAI 兼容 API、网页 AI 内嵌或外部 Agent 文件协议',
+      'Switch freely between OpenAI-compatible APIs, embedded web AI, or external Agent file protocols',
+    ],
     icon: Bot,
   },
 ];
 
-const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const WEEKDAYS_ZH = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const WEEKDAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const SPEED_OPTIONS = [1.0, 1.25, 1.5, 1.75, 2.0];
 const FONT_SCALES = [0.92, 1, 1.08, 1.15];
 
 const QUICK_CUSTOM_LIGHT = ['#F4F3FA', '#EFF6FB', '#EFF7F3', '#FAF4EB', '#FAF1F4', '#F1F2F4'];
 const QUICK_CUSTOM_DARK = ['#09111E', '#100C18', '#081414', '#160D10', '#0E130D', '#101318'];
+const CJK_PATTERN = /[\u3400-\u9fff]/;
+
+/** 英文模式下为外观预设、AI 预设提供的地道英文名（helper 表本身仅含中文） */
+const PALETTE_META_EN: Record<string, { name: string; desc: string }> = {
+  porcelain: { name: 'Porcelain White', desc: 'Default cool cloud-gray frame × snow-white canvas' },
+  'warm-paper': { name: 'Warm Paper', desc: 'Soft ivory paper tone, easy on the eyes' },
+  celadon: { name: 'Celadon Mist', desc: 'Pale lake-blue tint for calm focus' },
+  matcha: { name: 'Sage Mist', desc: 'Gentle green tint that eases fatigue' },
+  'rose-mist': { name: 'Rose Fog', desc: 'Subtle rosy-gray haze, soft and restrained' },
+  obsidian: { name: 'Obsidian', desc: 'Default charcoal frame × cool moonlight' },
+  midnight: { name: 'Midnight Indigo', desc: 'Deep ocean blue with airy depth' },
+  forest: { name: 'Pine Ink', desc: 'Deep pine green, soothing at night' },
+  espresso: { name: 'Warm Espresso', desc: 'Warm charcoal-brown, gentler on the eyes at night' },
+  oled: { name: 'True Black OLED', desc: 'Pure zero-leak black, maximum contrast' },
+};
+
+const ACCENT_NAME_EN: Record<string, string> = {
+  cobalt: 'Glacier Cobalt',
+  monochrome: 'Ink & Silver',
+  emerald: 'Pine Emerald',
+  amber: 'Warm Amber',
+  crimson: 'Vermilion Crimson',
+  violet: 'Dusk Violet',
+};
+
+const AI_PROVIDER_NAME_EN: Record<string, string> = {
+  deepseek: 'DeepSeek',
+  doubao: 'Doubao · Volcengine Ark',
+  qwen: 'Qwen · DashScope',
+  kimi: 'Kimi · Moonshot',
+  zhipu: 'Zhipu GLM',
+  siliconflow: 'SiliconFlow',
+  ollama: 'Ollama (local, offline)',
+  openai: 'OpenAI',
+  openrouter: 'OpenRouter',
+  custom: 'Custom compatible endpoint',
+};
+
+const WEBVIEW_PRESET_META_EN: Record<string, { name: string; desc: string }> = {
+  'https://www.doubao.com/chat/': {
+    name: 'Doubao Web',
+    desc: 'Official ByteDance Doubao web app — free, no API key, supports files and images',
+  },
+  'https://chat.deepseek.com': {
+    name: 'DeepSeek Web',
+    desc: 'DeepSeek official free web chat',
+  },
+  'https://kimi.moonshot.cn': {
+    name: 'Kimi',
+    desc: 'Great for uploading long PDFs, outlines, and reading lists to plan study',
+  },
+  'https://tongyi.aliyun.com/qianwen/': {
+    name: 'Qwen (Tongyi)',
+    desc: 'Alibaba Tongyi official web app',
+  },
+  'https://yuanbao.tencent.com/': {
+    name: 'Tencent Yuanbao',
+    desc: 'Hunyuan + DeepSeek dual-engine web app',
+  },
+  'https://chatglm.cn/': {
+    name: 'Zhipu Qingyan',
+    desc: 'Zhipu official web assistant',
+  },
+  'https://chatgpt.com': {
+    name: 'ChatGPT',
+    desc: 'OpenAI web app',
+  },
+  'https://claude.ai': {
+    name: 'Claude',
+    desc: 'Anthropic web app',
+  },
+  'http://127.0.0.1:3000': {
+    name: 'Local Open WebUI',
+    desc: 'Self-hosted private frontend',
+  },
+  'http://127.0.0.1:51788': {
+    name: 'Local Agent Web',
+    desc: 'DeepSeek Harness / local agent port',
+  },
+};
 
 function ToggleSwitch({
   checked,
@@ -250,6 +345,13 @@ export function SettingsModal({
   onOpenDataFolder,
   onBackupRestored,
 }: SettingsModalProps) {
+  const { lang, isEn, t } = useI18n();
+  const sectionNav = SECTION_NAV.map((item) => ({
+    ...item,
+    label: t(item.label[0], item.label[1]),
+    subtitle: t(item.subtitle[0], item.subtitle[1]),
+  }));
+  const weekdays = isEn ? WEEKDAYS_EN : WEEKDAYS_ZH;
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(initialSection);
   const [peeking, setPeeking] = useState(false);
 
@@ -333,11 +435,17 @@ export function SettingsModal({
     const cleanKey = apiKey.trim();
     const cleanModel = model.trim() || 'deepseek-chat';
     if (providerPreset !== 'ollama' && !cleanKey) {
-      setAiTestResult({ ok: false, text: '请先填写 API Key 再测试连接。' });
+      setAiTestResult({
+        ok: false,
+        text: t('请先填写 API Key 再测试连接。', 'Enter an API key before testing the connection.'),
+      });
       return;
     }
     if (!cleanBase) {
-      setAiTestResult({ ok: false, text: '请先填写 API Base URL。' });
+      setAiTestResult({
+        ok: false,
+        text: t('请先填写 API Base URL。', 'Enter an API Base URL first.'),
+      });
       return;
     }
     setTestingAi(true);
@@ -367,18 +475,27 @@ export function SettingsModal({
         const bodyText = await res.text().catch(() => '');
         throw new Error(`HTTP ${res.status}${bodyText ? ` ${bodyText.slice(0, 120)}` : ''}`);
       }
-      setAiTestResult({ ok: true, text: `连接成功 · ${cleanModel}（${elapsed} ms）` });
+      setAiTestResult({
+        ok: true,
+        text: t(
+          `连接成功 · ${cleanModel}（${elapsed} ms）`,
+          `Connected · ${cleanModel} (${elapsed} ms)`,
+        ),
+      });
     } catch (err) {
       const msg =
         err instanceof DOMException && err.name === 'AbortError'
-          ? '连接超时（12 秒无响应），请检查网络或接口地址。'
+          ? t(
+              '连接超时（12 秒无响应），请检查网络或接口地址。',
+              'Connection timed out (no response in 12 seconds). Check your network or API base URL.',
+            )
           : formatNotionAiError(err, {
               ...config.ai,
               providerPreset,
               apiBaseUrl: cleanBase,
               model: cleanModel,
               apiKey: cleanKey,
-            });
+            }, lang);
       setAiTestResult({ ok: false, text: msg });
     } finally {
       window.clearTimeout(timer);
@@ -388,6 +505,13 @@ export function SettingsModal({
 
   const updateAppearance = (patch: Partial<AppearanceConfig>) => {
     void onUpdateConfig({ appearance: patch }, false);
+  };
+
+  const handleSwitchLanguage = (nextLang: AppLanguage) => {
+    if (nextLang === lang) return;
+    setAiTestResult(null);
+    void onUpdateConfig({ language: nextLang }, false);
+    toast.success(nextLang === 'en' ? 'Switched to English' : '已切换为简体中文');
   };
 
   const handleLiveBg = (raw: string) => {
@@ -425,7 +549,7 @@ export function SettingsModal({
       await onUpdateConfig(
         {
           workspaceName: workspaceName.trim() || 'Study Studio',
-          goalTitle: goalTitle.trim() || '目标节点',
+          goalTitle: goalTitle.trim() || t('目标节点', 'Milestone'),
           startDate,
           targetDate,
           dailyMinutes,
@@ -443,11 +567,17 @@ export function SettingsModal({
   };
 
   const handleSaveAi = async () => {
+    const trimmedAssistantName = assistantName.trim();
+    // Never persist the legacy Chinese default when the UI is running in English
+    const nextAssistantName =
+      isEn && CJK_PATTERN.test(trimmedAssistantName)
+        ? 'AI Tutor'
+        : trimmedAssistantName || t('AI 导师', 'AI Tutor');
     await onUpdateConfig(
       {
         ai: {
           mode: aiMode,
-          assistantName: assistantName.trim() || 'AI 导师',
+          assistantName: nextAssistantName,
           providerPreset,
           apiBaseUrl: apiBaseUrl.trim(),
           apiKey: apiKey.trim(),
@@ -464,7 +594,9 @@ export function SettingsModal({
   };
 
   const isDark = resolvedTheme === 'ink';
-  const activeMeta = SECTION_NAV.find((s) => s.id === activeSection) ?? SECTION_NAV[0];
+  const activeMeta = sectionNav.find((s) => s.id === activeSection) ?? sectionNav[0];
+  const assistantNameValue =
+    isEn && CJK_PATTERN.test(assistantName) ? 'AI Tutor' : assistantName;
   const activeCustomSelected = isDark
     ? appearance.darkPalette === 'custom'
     : appearance.lightPalette === 'custom';
@@ -493,7 +625,7 @@ export function SettingsModal({
       <motion.div
         role="dialog"
         aria-modal="true"
-        aria-label="偏好设置"
+        aria-label={t('偏好设置', 'Preferences')}
         initial={{ opacity: 0, scale: 0.97, y: 10 }}
         animate={{ opacity: peeking ? 0.1 : 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.97, y: 8 }}
@@ -510,9 +642,9 @@ export function SettingsModal({
         >
           <div className="flex flex-col gap-1">
             <div className="mb-2 px-2.5 pt-1 text-[13px] font-semibold text-[var(--ink-primary)]">
-              偏好设置
+              {t('偏好设置', 'Preferences')}
             </div>
-            {SECTION_NAV.map((item) => {
+            {sectionNav.map((item) => {
               const Icon = item.icon;
               const active = activeSection === item.id;
               return (
@@ -569,7 +701,7 @@ export function SettingsModal({
                   className="pressable soft-pill-inset inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                 >
                   <Eye className="h-3.5 w-3.5" />
-                  <span>按住预览</span>
+                  <span>{t('按住预览', 'Hold to preview')}</span>
                 </button>
               )}
               <button
@@ -578,6 +710,7 @@ export function SettingsModal({
                 className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
               >
                 <X className="h-4 w-4" />
+                <span className="sr-only">{t('关闭', 'Close')}</span>
               </button>
             </div>
           </header>
@@ -586,24 +719,88 @@ export function SettingsModal({
             {/* ==================== TAB 1: 外观与色彩 ==================== */}
             {activeSection === 'appearance' && (
               <div className="space-y-5 pb-3">
+                {/* Language Switcher — pinned to the top so it is immediately visible */}
+                <section
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border px-3.5 py-3"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--surface-subtle)',
+                  }}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--surface-solid)] text-[var(--ink-secondary)]">
+                      <Globe className="h-3.5 w-3.5" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-[12.5px] font-semibold text-[var(--ink-primary)]">
+                        {t('界面语言', 'Language')}
+                      </p>
+                      <p className="mt-0.5 text-[11.5px] text-[var(--ink-muted)]">
+                        {t(
+                          '即时切换整个应用的界面语言',
+                          'Instantly switch the language of the whole app',
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  <div
+                    role="group"
+                    aria-label={t('界面语言', 'Language')}
+                    className="soft-pill-inset inline-flex shrink-0 items-center gap-1 rounded-full p-1"
+                  >
+                    {(
+                      [
+                        {
+                          id: 'zh-CN' as AppLanguage,
+                          label: t('简体中文', 'Chinese (Simplified)'),
+                        },
+                        { id: 'en' as AppLanguage, label: 'English' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = lang === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => handleSwitchLanguage(opt.id)}
+                          className={`pressable h-7 cursor-pointer rounded-full px-3 text-[11.5px] ${
+                            active ? 'soft-pill-raised font-semibold' : 'font-medium'
+                          }`}
+                          style={{
+                            color: active ? 'var(--ink-primary)' : 'var(--ink-muted)',
+                            boxShadow: active
+                              ? '0 0 0 1.5px var(--accent-primary), var(--shadow-card)'
+                              : undefined,
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
                 <section className="space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-[12.5px] font-semibold text-[var(--ink-primary)]">明暗模式</span>
+                    <span className="text-[12.5px] font-semibold text-[var(--ink-primary)]">
+                      {t('明暗模式', 'Theme mode')}
+                    </span>
                     <button
                       type="button"
                       onClick={() => updateAppearance(DEFAULT_APPEARANCE)}
                       className="pressable inline-flex cursor-pointer items-center gap-1 text-[11.5px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                     >
                       <RotateCcw className="h-3 w-3" />
-                      <span>恢复默认外观</span>
+                      <span>{t('恢复默认外观', 'Reset appearance')}</span>
                     </button>
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     {(
                       [
-                        { id: 'paper' as ThemeMode, label: '浅色模式', icon: Sun },
-                        { id: 'ink' as ThemeMode, label: '深色模式', icon: Moon },
-                        { id: 'auto' as ThemeMode, label: '日夜自动', icon: Laptop },
+                        { id: 'paper' as ThemeMode, label: t('浅色模式', 'Light'), icon: Sun },
+                        { id: 'ink' as ThemeMode, label: t('深色模式', 'Dark'), icon: Moon },
+                        { id: 'auto' as ThemeMode, label: t('日夜自动', 'Auto'), icon: Laptop },
                       ] as const
                     ).map((opt) => {
                       const Icon = opt.icon;
@@ -634,7 +831,10 @@ export function SettingsModal({
                 <section className="space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[12.5px] font-semibold text-[var(--ink-primary)]">
-                      页面颜色预设（{isDark ? '深色画布' : '浅色画布'}）
+                      {t(
+                        `页面颜色预设（${isDark ? '深色画布' : '浅色画布'}）`,
+                        `Page palette (${isDark ? 'dark canvas' : 'light canvas'})`,
+                      )}
                     </span>
                     <button
                       type="button"
@@ -642,7 +842,12 @@ export function SettingsModal({
                       className="pressable soft-pill-inset inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[11.5px]"
                     >
                       {isDark ? <Sun className="h-3 w-3" /> : <Moon className="h-3 w-3" />}
-                      <span>切去配{isDark ? '浅色' : '深色'}页色</span>
+                      <span>
+                        {t(
+                          `切去配${isDark ? '浅色' : '深色'}页色`,
+                          isDark ? 'Switch to light palette' : 'Switch to dark palette',
+                        )}
+                      </span>
                     </button>
                   </div>
 
@@ -651,6 +856,9 @@ export function SettingsModal({
                       const selected = isDark
                         ? appearance.darkPalette === preset.id
                         : appearance.lightPalette === preset.id;
+                      const enMeta = PALETTE_META_EN[preset.id];
+                      const paletteName = isEn ? (enMeta?.name ?? preset.id) : preset.name;
+                      const paletteDesc = isEn ? (enMeta?.desc ?? '') : preset.desc;
                       return (
                         <button
                           key={preset.id}
@@ -679,9 +887,9 @@ export function SettingsModal({
                           <div className="flex items-center justify-between gap-1 px-0.5">
                             <div className="min-w-0">
                               <p className="truncate text-[12.5px] font-medium text-[var(--ink-primary)]">
-                                {preset.name}
+                                {paletteName}
                               </p>
-                              <p className="truncate text-[10.5px] text-[var(--ink-muted)]">{preset.desc}</p>
+                              <p className="truncate text-[10.5px] text-[var(--ink-muted)]">{paletteDesc}</p>
                             </div>
                             {selected && (
                               <span
@@ -720,7 +928,9 @@ export function SettingsModal({
                       </div>
                       <div className="flex items-center justify-between px-0.5">
                         <div className="min-w-0">
-                          <p className="truncate text-[12.5px] font-medium text-[var(--ink-primary)]">自定义页面色</p>
+                          <p className="truncate text-[12.5px] font-medium text-[var(--ink-primary)]">
+                            {t('自定义页面色', 'Custom page color')}
+                          </p>
                           <p className="truncate font-mono text-[10.5px] text-[var(--ink-muted)]">
                             {draftCustomBg.toUpperCase()}
                           </p>
@@ -774,11 +984,16 @@ export function SettingsModal({
                 </section>
 
                 <section className="space-y-2.5">
-                  <span className="text-[12.5px] font-semibold text-[var(--ink-primary)]">强调色</span>
+                  <span className="text-[12.5px] font-semibold text-[var(--ink-primary)]">
+                    {t('强调色', 'Accent color')}
+                  </span>
                   <div className="flex flex-wrap items-center gap-2">
                     {ACCENT_PRESETS.map((item) => {
                       const active = appearance.accentPreset === item.id;
                       const dot = isDark ? item.darkHex : item.lightHex;
+                      const accentName = isEn
+                        ? (ACCENT_NAME_EN[item.id] ?? item.id)
+                        : item.name;
                       return (
                         <button
                           key={item.id}
@@ -792,7 +1007,7 @@ export function SettingsModal({
                           }}
                         >
                           <span className="h-3 w-3 rounded-full" style={{ backgroundColor: dot }} />
-                          <span>{item.name}</span>
+                          <span>{accentName}</span>
                         </button>
                       );
                     })}
@@ -822,14 +1037,16 @@ export function SettingsModal({
                           className="absolute -inset-2 h-8 w-8 cursor-pointer opacity-0"
                         />
                       </span>
-                      <span>自定义</span>
+                      <span>{t('自定义', 'Custom')}</span>
                     </label>
                   </div>
                 </section>
 
                 <section className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3.5">
-                    <p className="mb-2 text-[12px] font-semibold text-[var(--ink-primary)]">卡片玻璃质感</p>
+                    <p className="mb-2 text-[12px] font-semibold text-[var(--ink-primary)]">
+                      {t('卡片玻璃质感', 'Card surface glass')}
+                    </p>
                     <div className="grid grid-cols-3 gap-1.5">
                       {(['translucent', 'balanced', 'solid'] as SurfaceStyleId[]).map((id) => (
                         <button
@@ -842,14 +1059,20 @@ export function SettingsModal({
                             color: appearance.surfaceStyle === id ? 'var(--ink-primary)' : 'var(--ink-muted)',
                           }}
                         >
-                          {id === 'translucent' ? '通透玻璃' : id === 'balanced' ? '均衡柔砂' : '纯净实底'}
+                          {id === 'translucent'
+                            ? t('通透玻璃', 'Translucent')
+                            : id === 'balanced'
+                              ? t('均衡柔砂', 'Balanced')
+                              : t('纯净实底', 'Solid')}
                         </button>
                       ))}
                     </div>
                   </div>
 
                   <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3.5">
-                    <p className="mb-2 text-[12px] font-semibold text-[var(--ink-primary)]">卡片圆角风格</p>
+                    <p className="mb-2 text-[12px] font-semibold text-[var(--ink-primary)]">
+                      {t('卡片圆角风格', 'Card corner style')}
+                    </p>
                     <div className="grid grid-cols-3 gap-1.5">
                       {(['sharp', 'balanced', 'rounded'] as CornerStyleId[]).map((id) => (
                         <button
@@ -862,14 +1085,20 @@ export function SettingsModal({
                             color: appearance.cornerStyle === id ? 'var(--ink-primary)' : 'var(--ink-muted)',
                           }}
                         >
-                          {id === 'sharp' ? '利落 12px' : id === 'balanced' ? '柔和 18px' : '圆润 24px'}
+                          {id === 'sharp'
+                            ? t('利落 12px', 'Sharp 12px')
+                            : id === 'balanced'
+                              ? t('柔和 18px', 'Soft 18px')
+                              : t('圆润 24px', 'Round 24px')}
                         </button>
                       ))}
                     </div>
                   </div>
 
                   <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3.5">
-                    <p className="mb-2 text-[12px] font-semibold text-[var(--ink-primary)]">全局字号缩放</p>
+                    <p className="mb-2 text-[12px] font-semibold text-[var(--ink-primary)]">
+                      {t('全局字号缩放', 'Global font scale')}
+                    </p>
                     <div className="grid grid-cols-4 gap-1">
                       {FONT_SCALES.map((sc) => (
                         <button
@@ -891,7 +1120,9 @@ export function SettingsModal({
                   </div>
 
                   <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3.5">
-                    <p className="mb-2 text-[12px] font-semibold text-[var(--ink-primary)]">排版密度</p>
+                    <p className="mb-2 text-[12px] font-semibold text-[var(--ink-primary)]">
+                      {t('排版密度', 'Layout density')}
+                    </p>
                     <div className="grid grid-cols-2 gap-1.5">
                       {(['comfortable', 'compact'] as UiDensityId[]).map((id) => (
                         <button
@@ -904,7 +1135,9 @@ export function SettingsModal({
                             color: appearance.density === id ? 'var(--ink-primary)' : 'var(--ink-muted)',
                           }}
                         >
-                          {id === 'comfortable' ? '舒适留白' : '紧凑高效'}
+                          {id === 'comfortable'
+                            ? t('舒适留白', 'Comfortable')
+                            : t('紧凑高效', 'Compact')}
                         </button>
                       ))}
                     </div>
@@ -915,21 +1148,27 @@ export function SettingsModal({
                   <ToggleSwitch
                     checked={appearance.workspaceGlow}
                     onChange={(v) => updateAppearance({ workspaceGlow: v })}
-                    label="工作区环境微光"
-                    desc="在主画布顶部渲染极柔和的自然天光 / 冷月漫射"
+                    label={t('工作区环境微光', 'Workspace ambient glow')}
+                    desc={t(
+                      '在主画布顶部渲染极柔和的自然天光 / 冷月漫射',
+                      'Renders a soft daylight or cool moonlight wash at the top of the main canvas',
+                    )}
                   />
                   <div className="py-2">
                     <ToggleSwitch
                       checked={appearance.cinemaAmbient}
                       onChange={(v) => updateAppearance({ cinemaAmbient: v })}
-                      label="放映室实时边缘光晕"
-                      desc="随视频画面实时向四周磨砂玻璃漫射氛围光"
+                      label={t('放映室实时边缘光晕', 'Cinema live edge glow')}
+                      desc={t(
+                        '随视频画面实时向四周磨砂玻璃漫射氛围光',
+                        'Diffuses ambient light from the video into the frosted glass around the edges in real time',
+                      )}
                     />
                     {appearance.cinemaAmbient && (
                       <div className="mt-2 flex items-center justify-between rounded-[10px] bg-[var(--surface-solid)]/60 px-3 py-2">
                         <span className="flex items-center gap-1.5 text-[12px] text-[var(--ink-secondary)]">
                           <Sparkles className="h-3.5 w-3.5" />
-                          <span>晕染浓度</span>
+                          <span>{t('晕染浓度', 'Glow intensity')}</span>
                         </span>
                         <div className="flex items-center gap-1">
                           {(['soft', 'standard', 'vivid'] as CinemaGlowStrength[]).map((st) => (
@@ -945,7 +1184,11 @@ export function SettingsModal({
                                   appearance.cinemaAmbientStrength === st ? '#FFFFFF' : 'var(--ink-muted)',
                               }}
                             >
-                              {st === 'soft' ? '柔和' : st === 'standard' ? '标准' : '浓郁'}
+                              {st === 'soft'
+                                ? t('柔和', 'Soft')
+                                : st === 'standard'
+                                  ? t('标准', 'Standard')
+                                  : t('浓郁', 'Vivid')}
                             </button>
                           ))}
                         </div>
@@ -955,8 +1198,11 @@ export function SettingsModal({
                   <ToggleSwitch
                     checked={appearance.reducedEffects}
                     onChange={(v) => updateAppearance({ reducedEffects: v })}
-                    label="轻省低耗渲染"
-                    desc="关闭高斯模糊与过渡动效，笔记本续航更久"
+                    label={t('轻省低耗渲染', 'Low-power rendering')}
+                    desc={t(
+                      '关闭高斯模糊与过渡动效，笔记本续航更久',
+                      'Disables Gaussian blur and transition animations for longer battery life',
+                    )}
                   />
                 </section>
               </div>
@@ -970,10 +1216,13 @@ export function SettingsModal({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="text-[12.5px] font-semibold text-[var(--ink-primary)]">
-                        通用学习场景预设
+                        {t('通用学习场景预设', 'Universal learning scene presets')}
                       </p>
                       <p className="text-[11.5px] text-[var(--ink-muted)]">
-                        切换后自动调整侧栏名称、任务标签与示例日程；插件、自定义栏目与可选扩展都在「工作台工坊」集中管理
+                        {t(
+                          '切换后自动调整侧栏名称、任务标签与示例日程；插件、自定义栏目与可选扩展都在「工作台工坊」集中管理',
+                          'Switching updates sidebar labels, task tags, and sample schedules automatically. Plugins, custom tabs, and optional extensions are all managed in Workshop.',
+                        )}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -984,10 +1233,13 @@ export function SettingsModal({
                           onOpenWorkshop();
                         }}
                         className="pressable soft-pill-inset inline-flex h-7.5 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11px]"
-                        title="打开工作台工坊：管理插件 / 自定义栏目 / 可选扩展"
+                        title={t(
+                          '打开工作台工坊：管理插件 / 自定义栏目 / 可选扩展',
+                          'Open Workshop: manage plugins / custom tabs / optional extensions',
+                        )}
                       >
                         <Blocks className="h-3 w-3" />
-                        <span>打开工作台工坊</span>
+                        <span>{t('打开工作台工坊', 'Open Workshop')}</span>
                       </button>
                       <button
                         type="button"
@@ -998,12 +1250,12 @@ export function SettingsModal({
                         className="pressable soft-pill-inset inline-flex h-7.5 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11px]"
                       >
                         <Compass className="h-3 w-3" />
-                        <span>重新查看新手引导</span>
+                        <span>{t('重新查看新手引导', 'Replay onboarding')}</span>
                       </button>
                     </div>
                   </div>
                   <div className="mt-3 flex flex-wrap gap-1.5">
-                    {SCENE_LIST.map((sc) => {
+                    {getSceneList(lang).map((sc) => {
                       const active = (config.scene ?? 'general') === sc.id;
                       return (
                         <button
@@ -1029,19 +1281,34 @@ export function SettingsModal({
 
                 <div className="soft-pill-inset flex flex-wrap items-center justify-between gap-2 rounded-[14px] px-4 py-3 text-[12.5px] tabular-nums">
                   <span>
-                    预计收官：
+                    {t('预计收官：', 'Estimated finish: ')}
                     <strong className="font-semibold text-[var(--ink-primary)]">
-                      {schedule.summary.estimatedFinishDate}（{formatDateShort(schedule.summary.estimatedFinishDate)}）
+                      {isEn
+                        ? `${schedule.summary.estimatedFinishDate} (${formatDateShort(
+                            schedule.summary.estimatedFinishDate,
+                            lang,
+                          )})`
+                        : `${schedule.summary.estimatedFinishDate}（${formatDateShort(
+                            schedule.summary.estimatedFinishDate,
+                            lang,
+                          )}）`}
                     </strong>
                   </span>
                   <span style={{ color: daysLeft >= 0 ? 'var(--tone-sage)' : 'var(--tone-terracotta)' }}>
-                    {daysLeft >= 0 ? `余量 ${daysLeft} 天` : `超期 ${Math.abs(daysLeft)} 天`}
+                    {daysLeft >= 0
+                      ? t(`余量 ${daysLeft} 天`, `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`)
+                      : t(
+                          `超期 ${Math.abs(daysLeft)} 天`,
+                          `${Math.abs(daysLeft)} ${Math.abs(daysLeft) === 1 ? 'day' : 'days'} over`,
+                        )}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-[var(--ink-primary)]">工作空间名称</span>
+                    <span className="text-xs font-medium text-[var(--ink-primary)]">
+                      {t('工作空间名称', 'Workspace name')}
+                    </span>
                     <input
                       value={workspaceName}
                       onChange={(e) => setWorkspaceName(e.target.value)}
@@ -1050,16 +1317,23 @@ export function SettingsModal({
                     />
                   </label>
                   <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-[var(--ink-primary)]">目标节点名称</span>
+                    <span className="text-xs font-medium text-[var(--ink-primary)]">
+                      {t('目标节点名称', 'Goal title')}
+                    </span>
                     <input
                       value={goalTitle}
                       onChange={(e) => setGoalTitle(e.target.value)}
-                      placeholder="例如：考研初试 / 期末考 / 项目上线"
+                      placeholder={t(
+                        '例如：考研初试 / 期末考 / 项目上线',
+                        'e.g. Grad entrance exam / Final exam / Product launch',
+                      )}
                       className="soft-pill-inset h-10 rounded-[12px] px-3 text-[13px] text-[var(--ink-primary)] outline-none"
                     />
                   </label>
                   <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-[var(--ink-primary)]">启动日期</span>
+                    <span className="text-xs font-medium text-[var(--ink-primary)]">
+                      {t('启动日期', 'Start date')}
+                    </span>
                     <input
                       type="date"
                       value={startDate}
@@ -1068,7 +1342,9 @@ export function SettingsModal({
                     />
                   </label>
                   <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-[var(--ink-primary)]">目标日期</span>
+                    <span className="text-xs font-medium text-[var(--ink-primary)]">
+                      {t('目标日期', 'Target date')}
+                    </span>
                     <input
                       type="date"
                       value={targetDate}
@@ -1077,13 +1353,15 @@ export function SettingsModal({
                     />
                   </label>
                   <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-[var(--ink-primary)]">每周缓冲复盘日</span>
+                    <span className="text-xs font-medium text-[var(--ink-primary)]">
+                      {t('每周缓冲复盘日', 'Weekly buffer / review day')}
+                    </span>
                     <select
                       value={bufferWeekday}
                       onChange={(e) => setBufferWeekday(Number(e.target.value))}
                       className="soft-pill-inset h-10 cursor-pointer rounded-[12px] px-3 text-[13px] text-[var(--ink-primary)] outline-none"
                     >
-                      {WEEKDAYS.map((d, idx) => (
+                      {weekdays.map((d, idx) => (
                         <option key={d} value={idx}>
                           {d}
                         </option>
@@ -1091,7 +1369,9 @@ export function SettingsModal({
                     </select>
                   </label>
                   <div className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-[var(--ink-primary)]">任务修改与推后顺延</span>
+                    <span className="text-xs font-medium text-[var(--ink-primary)]">
+                      {t('任务修改与推后顺延', 'Edit or postpone tasks')}
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
@@ -1101,16 +1381,21 @@ export function SettingsModal({
                       className="pressable soft-pill-inset flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-[12px] px-3 text-[12.5px] font-medium text-[var(--ink-primary)] hover:bg-[var(--surface-solid)]"
                     >
                       <CalendarClock className="h-3.5 w-3.5" />
-                      <span>打开任务顺延与修改面板</span>
+                      <span>{t('打开任务顺延与修改面板', 'Open reschedule panel')}</span>
                     </button>
                   </div>
                 </div>
 
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-[var(--ink-primary)]">每日目标时长</span>
+                    <span className="font-medium text-[var(--ink-primary)]">
+                      {t('每日目标时长', 'Daily target')}
+                    </span>
                     <span className="tabular-nums font-semibold text-[var(--ink-primary)]">
-                      {dailyMinutes} 分钟 · {(dailyMinutes / 60).toFixed(1)} 小时
+                      {t(
+                        `${dailyMinutes} 分钟 · ${(dailyMinutes / 60).toFixed(1)} 小时`,
+                        `${dailyMinutes} min · ${(dailyMinutes / 60).toFixed(1)} h`,
+                      )}
                     </span>
                   </div>
                   <input
@@ -1126,7 +1411,9 @@ export function SettingsModal({
                 </div>
 
                 <div className="space-y-2">
-                  <span className="text-xs font-medium text-[var(--ink-primary)]">默认放映室倍速</span>
+                  <span className="text-xs font-medium text-[var(--ink-primary)]">
+                    {t('默认放映室倍速', 'Default cinema playback speed')}
+                  </span>
                   <div className="soft-pill-inset inline-flex flex-wrap gap-1 rounded-full p-1">
                     {SPEED_OPTIONS.map((spd) => (
                       <button
@@ -1145,9 +1432,9 @@ export function SettingsModal({
 
                 <div className="grid grid-cols-3 gap-3">
                   {[
-                    { label: '主课占比 %', val: lectureRatio, set: setLectureRatio },
-                    { label: '练习占比 %', val: exerciseRatio, set: setExerciseRatio },
-                    { label: '巩固占比 %', val: drillRatio, set: setDrillRatio },
+                    { label: t('主课占比 %', 'Lecture %'), val: lectureRatio, set: setLectureRatio },
+                    { label: t('练习占比 %', 'Practice %'), val: exerciseRatio, set: setExerciseRatio },
+                    { label: t('巩固占比 %', 'Drill %'), val: drillRatio, set: setDrillRatio },
                   ].map((r) => (
                     <label key={r.label} className="flex flex-col gap-1">
                       <span className="text-[11.5px] text-[var(--ink-secondary)]">{r.label}</span>
@@ -1171,12 +1458,16 @@ export function SettingsModal({
                     className="cta-pill pressable h-10 cursor-pointer px-5 text-[13px]"
                   >
                     <Save className="h-3.5 w-3.5" />
-                    <span>{savingSchedule ? '重算中…' : '保存并重算排期'}</span>
+                    <span>
+                      {savingSchedule
+                        ? t('重算中…', 'Recalculating…')
+                        : t('保存并重算排期', 'Save & reschedule')}
+                    </span>
                   </button>
                   {savedBanner && (
                     <span className="inline-flex items-center gap-1 text-xs text-[var(--tone-sage)]">
                       <CheckCircle2 className="h-4 w-4" />
-                      已保存
+                      {t('已保存', 'Saved')}
                     </span>
                   )}
                 </div>
@@ -1188,9 +1479,14 @@ export function SettingsModal({
               <div className="space-y-4 pb-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <p className="text-[13px] font-semibold text-[var(--ink-primary)]">课程与文档目录</p>
+                    <p className="text-[13px] font-semibold text-[var(--ink-primary)]">
+                      {t('课程与文档目录', 'Courses & documents')}
+                    </p>
                     <p className="text-[11.5px] text-[var(--ink-muted)]">
-                      所有扫描与索引均在本地完成，不上传任何个人文件
+                      {t(
+                        '所有扫描与索引均在本地完成，不上传任何个人文件',
+                        'All scanning and indexing happen locally; no personal files are ever uploaded',
+                      )}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1200,7 +1496,7 @@ export function SettingsModal({
                       className="cta-pill pressable inline-flex h-8.5 cursor-pointer items-center gap-1.5 px-3.5 text-xs"
                     >
                       <FolderPlus className="h-3.5 w-3.5" />
-                      <span>添加文件夹</span>
+                      <span>{t('添加文件夹', 'Add folder')}</span>
                     </button>
                     <button
                       type="button"
@@ -1216,7 +1512,7 @@ export function SettingsModal({
                       className="soft-pill-inset pressable inline-flex h-8.5 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs disabled:opacity-45"
                     >
                       <RefreshCw className={`h-3.5 w-3.5 ${rescanning ? 'animate-spin' : ''}`} />
-                      <span>重新扫描</span>
+                      <span>{t('重新扫描', 'Rescan')}</span>
                     </button>
                   </div>
                 </div>
@@ -1224,7 +1520,10 @@ export function SettingsModal({
                 <div className="space-y-2">
                   {config.roots.length === 0 ? (
                     <div className="soft-pill-inset rounded-[14px] p-5 text-center text-xs text-[var(--ink-muted)]">
-                      尚未绑定任何本地学习文件夹（零文件纯净状态）。点击上方「添加文件夹」即可导入。
+                      {t(
+                        '尚未绑定任何本地学习文件夹（零文件纯净状态）。点击上方「添加文件夹」即可导入。',
+                        'No local study folders are linked yet (clean zero-file state). Click "Add folder" above to import.',
+                      )}
                     </div>
                   ) : (
                     config.roots.map((root) => (
@@ -1239,7 +1538,8 @@ export function SettingsModal({
                           type="button"
                           onClick={() => void onRemoveFolder(root)}
                           className="pressable flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:text-[var(--tone-terracotta)]"
-                          title="移除该目录"
+                          title={t('移除该目录', 'Remove this folder')}
+                          aria-label={t('移除该目录', 'Remove this folder')}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -1250,9 +1550,18 @@ export function SettingsModal({
 
                 <div className="grid grid-cols-3 gap-3">
                   {[
-                    { label: '已索引视频', value: `${catalog.stats.videoCount} 节` },
-                    { label: '总视频时长', value: `${catalog.stats.totalVideoHours} h` },
-                    { label: 'PDF 文档', value: `${catalog.stats.bookCount} 份` },
+                    {
+                      label: t('已索引视频', 'Indexed videos'),
+                      value: t(`${catalog.stats.videoCount} 节`, `${catalog.stats.videoCount}`),
+                    },
+                    {
+                      label: t('总视频时长', 'Total video time'),
+                      value: `${catalog.stats.totalVideoHours} h`,
+                    },
+                    {
+                      label: t('PDF 文档', 'PDF documents'),
+                      value: t(`${catalog.stats.bookCount} 份`, `${catalog.stats.bookCount}`),
+                    },
                   ].map((st) => (
                     <div key={st.label} className="soft-pill-inset rounded-[12px] px-3.5 py-3">
                       <p className="text-[11px] text-[var(--ink-muted)]">{st.label}</p>
@@ -1265,7 +1574,9 @@ export function SettingsModal({
 
                 <div className="flex items-center justify-between gap-3 rounded-[14px] border border-[var(--border-subtle)] px-4 py-3">
                   <div className="min-w-0 flex-1">
-                    <p className="text-[11.5px] text-[var(--ink-muted)]">本地数据目录（配置 / 排期 / 错题）</p>
+                    <p className="text-[11.5px] text-[var(--ink-muted)]">
+                      {t('本地数据目录（配置 / 排期 / 错题）', 'Local data directory (config / schedule / mistakes)')}
+                    </p>
                     <p className="mt-0.5 truncate font-mono text-xs text-[var(--ink-secondary)]">{dataDir}</p>
                   </div>
                   <button
@@ -1274,17 +1585,20 @@ export function SettingsModal({
                     className="soft-pill-inset pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs"
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
-                    <span>打开目录</span>
+                    <span>{t('打开目录', 'Open folder')}</span>
                   </button>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-4 py-3.5">
                   <div className="min-w-0 flex-1">
                     <p className="text-[12.5px] font-semibold text-[var(--ink-primary)]">
-                      学习档案一键备份与迁移
+                      {t('学习档案一键备份与迁移', 'One-click backup & migration')}
                     </p>
                     <p className="mt-0.5 text-[11.5px] text-[var(--ink-muted)]">
-                      打包导出计划、进度、笔记、复盘库与自定义栏目（自动剔除 API Key，换电脑一键恢复）
+                      {t(
+                        '打包导出计划、进度、笔记、复盘库与自定义栏目（自动剔除 API Key，换电脑一键恢复）',
+                        'Export your schedule, progress, notes, review bank, and custom tabs as one package (API keys are excluded automatically; restore in one click on a new computer)',
+                      )}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1293,15 +1607,18 @@ export function SettingsModal({
                       onClick={async () => {
                         try {
                           const res = await window.study.exportBackup();
-                          if (res?.savedPath) toast.success('已导出学习档案备份');
+                          if (res?.savedPath) {
+                            toast.success(t('已导出学习档案备份', 'Study backup exported'));
+                          }
                         } catch (err) {
-                          toast.error(`导出失败：${err instanceof Error ? err.message : String(err)}`);
+                          const detail = err instanceof Error ? err.message : String(err);
+                          toast.error(t(`导出失败：${detail}`, `Export failed: ${detail}`));
                         }
                       }}
                       className="cta-secondary pressable inline-flex h-8 cursor-pointer items-center gap-1.5 px-3 text-xs"
                     >
                       <Download className="h-3.5 w-3.5" />
-                      <span>导出备份</span>
+                      <span>{t('导出备份', 'Export backup')}</span>
                     </button>
                     <button
                       type="button"
@@ -1310,16 +1627,21 @@ export function SettingsModal({
                           const res = await window.study.importBackup();
                           if (res?.restored) {
                             await onBackupRestored?.();
-                            toast.success(res.summary || '已从备份恢复学习档案');
+                            toast.success(
+                              isEn
+                                ? 'Study data restored from backup'
+                                : res.summary || '已从备份恢复学习档案',
+                            );
                           }
                         } catch (err) {
-                          toast.error(`恢复失败：${err instanceof Error ? err.message : String(err)}`);
+                          const detail = err instanceof Error ? err.message : String(err);
+                          toast.error(t(`恢复失败：${detail}`, `Restore failed: ${detail}`));
                         }
                       }}
                       className="soft-pill-inset pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs"
                     >
                       <Upload className="h-3.5 w-3.5" />
-                      <span>从备份恢复</span>
+                      <span>{t('从备份恢复', 'Restore from backup')}</span>
                     </button>
                   </div>
                 </div>
@@ -1332,9 +1654,33 @@ export function SettingsModal({
                 <div className="grid grid-cols-3 gap-2.5">
                   {(
                     [
-                      { id: 'api' as AiMode, label: 'API 密钥 / 本地 AI', desc: '推荐添加 API 密钥（方便稳定零门槛），亦支持 Ollama 本地离线', icon: Bot },
-                      { id: 'webview' as AiMode, label: '网页 / 本地内嵌', desc: '免 Key 嵌入豆包 / DeepSeek / Kimi / 元宝', icon: Globe },
-                      { id: 'agent' as AiMode, label: 'WorkBuddy / Agent', desc: 'WorkBuddy / DSH / Claude Code 直改本地文件', icon: Terminal },
+                      {
+                        id: 'api' as AiMode,
+                        label: t('API 密钥 / 本地 AI', 'API key / Local AI'),
+                        desc: t(
+                          '推荐添加 API 密钥（方便稳定零门槛），亦支持 Ollama 本地离线',
+                          'Recommended: add an API key for stable, effortless setup. Ollama local offline is also supported.',
+                        ),
+                        icon: Bot,
+                      },
+                      {
+                        id: 'webview' as AiMode,
+                        label: t('网页 / 本地内嵌', 'Web / Local embed'),
+                        desc: t(
+                          '免 Key 嵌入豆包 / DeepSeek / Kimi / 元宝',
+                          'Key-free embedding for Doubao / DeepSeek / Kimi / Yuanbao',
+                        ),
+                        icon: Globe,
+                      },
+                      {
+                        id: 'agent' as AiMode,
+                        label: 'WorkBuddy / Agent',
+                        desc: t(
+                          'WorkBuddy / DSH / Claude Code 直改本地文件',
+                          'Let WorkBuddy / DSH / Claude Code edit local files directly',
+                        ),
+                        icon: Terminal,
+                      },
                     ] as const
                   ).map((m) => {
                     const Icon = m.icon;
@@ -1363,11 +1709,13 @@ export function SettingsModal({
                 </div>
 
                 <label className="flex flex-col gap-1.5">
-                  <span className="text-xs font-medium text-[var(--ink-primary)]">助手显示名称</span>
+                  <span className="text-xs font-medium text-[var(--ink-primary)]">
+                    {t('助手显示名称', 'Assistant display name')}
+                  </span>
                   <input
-                    value={assistantName}
+                    value={assistantNameValue}
                     onChange={(e) => setAssistantName(e.target.value)}
-                    placeholder="AI 导师"
+                    placeholder={t('AI 导师', 'AI Tutor')}
                     className="soft-pill-inset h-9 rounded-[10px] px-3 text-xs text-[var(--ink-primary)] outline-none"
                   />
                 </label>
@@ -1396,13 +1744,16 @@ export function SettingsModal({
                         }}
                       >
                         <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink-primary)]">
-                          <span>添加云端 API 密钥</span>
+                          <span>{t('添加云端 API 密钥', 'Add cloud API key')}</span>
                           <span className="rounded-full bg-[var(--ink-primary)] px-1.5 py-[1px] text-[9.5px] font-medium text-[var(--surface-solid)]">
-                            推荐
+                            {t('推荐', 'Recommended')}
                           </span>
                         </div>
                         <p className="text-[11px] leading-snug text-[var(--ink-muted)]">
-                          方便稳定 · 技术要求低 · 无需配置本地环境，笔记与侧栏均支持流式生成
+                          {t(
+                            '方便稳定 · 技术要求低 · 无需配置本地环境，笔记与侧栏均支持流式生成',
+                            'Stable and convenient · Low technical barrier · No local setup needed; streaming in both notes and sidebar',
+                          )}
                         </p>
                       </button>
 
@@ -1427,13 +1778,16 @@ export function SettingsModal({
                         }}
                       >
                         <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink-primary)]">
-                          <span>本地 AI（Ollama）</span>
+                          <span>{t('本地 AI（Ollama）', 'Local AI (Ollama)')}</span>
                           <span className="rounded-full border border-[var(--border-subtle)] px-1.5 py-[1px] text-[9.5px] text-[var(--ink-muted)]">
-                            可选
+                            {t('可选', 'Optional')}
                           </span>
                         </div>
                         <p className="text-[11px] leading-snug text-[var(--ink-muted)]">
-                          免 Key 纯离线运行，需提前在本机安装 Ollama 并拉取模型
+                          {t(
+                            '免 Key 纯离线运行，需提前在本机安装 Ollama 并拉取模型',
+                            'Key-free and fully offline; requires Ollama installed locally with a model pulled in advance',
+                          )}
                         </p>
                       </button>
                     </div>
@@ -1458,7 +1812,7 @@ export function SettingsModal({
                                 : 'inset 0 0 0 1px var(--border-subtle)',
                           }}
                         >
-                          {p.name}
+                          {isEn ? (AI_PROVIDER_NAME_EN[p.id] ?? p.name) : p.name}
                         </button>
                       ))}
                     </div>
@@ -1474,7 +1828,9 @@ export function SettingsModal({
                         />
                       </label>
                       <label className="flex flex-col gap-1">
-                        <span className="text-xs font-medium text-[var(--ink-primary)]">模型名称 (Model)</span>
+                        <span className="text-xs font-medium text-[var(--ink-primary)]">
+                          {t('模型名称 (Model)', 'Model name')}
+                        </span>
                         <input
                           value={model}
                           onChange={(e) => setModel(e.target.value)}
@@ -1486,7 +1842,10 @@ export function SettingsModal({
 
                     <label className="flex flex-col gap-1">
                       <span className="text-xs font-medium text-[var(--ink-primary)]">
-                        API Key（使用系统安全存储 safeStorage 加密存本地，绝不上传或写入备份）
+                        {t(
+                          'API Key（使用系统安全存储 safeStorage 加密存本地，绝不上传或写入备份）',
+                          'API Key (encrypted locally with system safeStorage; never uploaded or written to backups)',
+                        )}
                       </span>
                       <div className="flex items-center gap-2">
                         <input
@@ -1496,7 +1855,10 @@ export function SettingsModal({
                             setApiKey(e.target.value);
                             setAiTestResult(null);
                           }}
-                          placeholder="sk-...（Ollama 本地模型可留空）"
+                          placeholder={t(
+                            'sk-...（Ollama 本地模型可留空）',
+                            'sk-... (leave empty for local Ollama models)',
+                          )}
                           className="soft-pill-inset h-9 min-w-0 flex-1 rounded-[10px] px-3 font-mono text-xs text-[var(--ink-primary)] outline-none"
                         />
                         <button
@@ -1505,7 +1867,7 @@ export function SettingsModal({
                           onClick={() => void handleTestAiConnection()}
                           className="cta-secondary pressable inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-[10px] px-3 text-xs disabled:opacity-50"
                         >
-                          <span>{testingAi ? '测试中…' : '测试连接'}</span>
+                          <span>{testingAi ? t('测试中…', 'Testing…') : t('测试连接', 'Test connection')}</span>
                         </button>
                       </div>
                       {aiTestResult && (
@@ -1524,7 +1886,9 @@ export function SettingsModal({
                     </label>
 
                     <label className="flex flex-col gap-1">
-                      <span className="text-xs font-medium text-[var(--ink-primary)]">系统提示词 / 人设</span>
+                      <span className="text-xs font-medium text-[var(--ink-primary)]">
+                        {t('系统提示词 / 人设', 'System prompt / persona')}
+                      </span>
                       <textarea
                         rows={4}
                         value={systemPrompt}
@@ -1538,20 +1902,27 @@ export function SettingsModal({
                 {aiMode === 'webview' && (
                   <div className="space-y-3">
                     <div className="flex flex-wrap gap-1.5">
-                      {WEBVIEW_AI_PRESETS.map((p) => (
-                        <button
-                          key={p.url}
-                          type="button"
-                          onClick={() => setWebviewUrl(p.url)}
-                          className="pressable soft-pill-inset h-7.5 cursor-pointer rounded-full px-3 text-[11.5px]"
-                          title={p.desc}
-                        >
-                          {p.name}
-                        </button>
-                      ))}
+                      {WEBVIEW_AI_PRESETS.map((p) => {
+                        const enMeta = WEBVIEW_PRESET_META_EN[p.url];
+                        const presetName = isEn ? (enMeta?.name ?? p.name) : p.name;
+                        const presetDesc = isEn ? (enMeta?.desc ?? '') : p.desc;
+                        return (
+                          <button
+                            key={p.url}
+                            type="button"
+                            onClick={() => setWebviewUrl(p.url)}
+                            className="pressable soft-pill-inset h-7.5 cursor-pointer rounded-full px-3 text-[11.5px]"
+                            title={presetDesc}
+                          >
+                            {presetName}
+                          </button>
+                        );
+                      })}
                     </div>
                     <label className="flex flex-col gap-1">
-                      <span className="text-xs font-medium text-[var(--ink-primary)]">内嵌 AI 网址 / 本地端口</span>
+                      <span className="text-xs font-medium text-[var(--ink-primary)]">
+                        {t('内嵌 AI 网址 / 本地端口', 'Embedded AI URL / local port')}
+                      </span>
                       <input
                         type="url"
                         value={webviewUrl}
@@ -1563,8 +1934,11 @@ export function SettingsModal({
                     <ToggleSwitch
                       checked={preloadWebview}
                       onChange={setPreloadWebview}
-                      label="启动时后台预加载网页 AI 栏"
-                      desc="开启后软件启动即在后台加载网页，点击侧栏时零延迟展开"
+                      label={t('启动时后台预加载网页 AI 栏', 'Preload web AI pane in the background on launch')}
+                      desc={t(
+                        '开启后软件启动即在后台加载网页，点击侧栏时零延迟展开',
+                        'Loads the web page in the background at startup so the sidebar opens with zero delay',
+                      )}
                     />
                   </div>
                 )}
@@ -1572,13 +1946,22 @@ export function SettingsModal({
                 {aiMode === 'agent' && (
                   <div className="soft-pill-inset space-y-2.5 rounded-[14px] p-4 text-xs leading-relaxed text-[var(--ink-secondary)]">
                     <p>
-                      <strong className="font-semibold text-[var(--ink-primary)]">WorkBuddy（腾讯版小龙虾）& 本地 Agent 接入方式：</strong>
-                      导入项目内置技能文件{' '}
+                      <strong className="font-semibold text-[var(--ink-primary)]">
+                        {t(
+                          'WorkBuddy（腾讯版小龙虾）& 本地 Agent 接入方式：',
+                          'WorkBuddy (Tencent) & local Agent setup:',
+                        )}
+                      </strong>
+                      {t('导入项目内置技能文件 ', 'Import the built-in skill file ')}
                       <code className="font-mono text-[var(--ink-primary)]">skills/study-studio-assistant/SKILL.md</code>
-                      ，或直接让 WorkBuddy / DeepSeek Harness / Claude Code / Codex / Cursor 读写{' '}
-                      <code className="font-mono text-[var(--ink-primary)]">data/schedule.json</code> 与{' '}
+                      {t(
+                        '，或直接让 WorkBuddy / DeepSeek Harness / Claude Code / Codex / Cursor 读写 ',
+                        ', or let WorkBuddy / DeepSeek Harness / Claude Code / Codex / Cursor read and write ',
+                      )}
+                      <code className="font-mono text-[var(--ink-primary)]">data/schedule.json</code>
+                      {t(' 与 ', ' and ')}
                       <code className="font-mono text-[var(--ink-primary)]">data/custom-tabs.json</code>
-                      ，界面自动热刷新。
+                      {t('，界面自动热刷新。', ' directly — the UI hot-reloads automatically.')}
                     </p>
                     <button
                       type="button"
@@ -1590,7 +1973,12 @@ export function SettingsModal({
                       className="pressable soft-pill-raised inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium text-[var(--ink-primary)]"
                     >
                       <Terminal className="h-3.5 w-3.5" />
-                      <span>复制「让 AI 自主开发专属新窗口」指令</span>
+                      <span>
+                        {t(
+                          '复制「让 AI 自主开发专属新窗口」指令',
+                          'Copy the "let AI build a custom window" prompt',
+                        )}
+                      </span>
                     </button>
                   </div>
                 )}
@@ -1602,12 +1990,12 @@ export function SettingsModal({
                     className="cta-pill pressable h-9 cursor-pointer px-5 text-xs"
                   >
                     <Save className="h-3.5 w-3.5" />
-                    <span>保存 AI 配置</span>
+                    <span>{t('保存 AI 配置', 'Save AI settings')}</span>
                   </button>
                   {aiSavedBanner && (
                     <span className="inline-flex items-center gap-1 text-xs text-[var(--tone-sage)]">
                       <CheckCircle2 className="h-4 w-4" />
-                      已保存并生效
+                      {t('已保存并生效', 'Saved & applied')}
                     </span>
                   )}
                 </div>

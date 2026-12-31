@@ -34,16 +34,17 @@ import {
 import type { AiConfig, AiProviderPreset, NoteBlock } from '../../types/studio';
 import { AI_PROVIDER_PRESETS } from '../../lib/aiProviders';
 import {
-  NOTION_AI_PRESETS,
   buildSidebarFallbackPrompt,
   canUseInlineApi,
   formatNotionAiError,
+  getNotionAiPresets,
   markdownToNoteBlocks,
   streamNotionInlineAi,
   summarizeGeneratedBlocks,
   type NotionAiActionId,
   type NotionAiPreset,
 } from '../../lib/notionAi';
+import { useI18n } from '../../lib/i18n';
 import { POPOVER_ENTER, POPOVER_EXIT } from '../../lib/motion';
 
 export type NotionInlineAiMode = 'empty' | 'selection' | 'page';
@@ -75,11 +76,43 @@ const MODE_PRESET_IDS: Record<NotionInlineAiMode, NotionAiActionId[]> = {
   page: ['summarize', 'flashcards', 'todos', 'academic', 'continue'],
 };
 
-const QUICK_REFINES: Array<{ label: string; instruction: string }> = [
-  { label: '更精简', instruction: '请进一步精简压缩，去除冗余表述，只保留最核心信息。' },
-  { label: '更详细', instruction: '请展开补充关键细节、推理步骤或直观示例，使内容更丰满。' },
-  { label: '更专业', instruction: '请改写为更严谨、专业、结构清晰的书面学术风格。' },
+const QUICK_REFINES: Array<{
+  label: string;
+  labelEn: string;
+  instruction: string;
+  instructionEn: string;
+}> = [
+  {
+    label: '更精简',
+    labelEn: 'Shorter',
+    instruction: '请进一步精简压缩，去除冗余表述，只保留最核心信息。',
+    instructionEn: 'Make it more concise: cut filler and keep only the core points.',
+  },
+  {
+    label: '更详细',
+    labelEn: 'More detailed',
+    instruction: '请展开补充关键细节、推理步骤或直观示例，使内容更丰满。',
+    instructionEn: 'Expand with key details, reasoning steps, or intuitive examples.',
+  },
+  {
+    label: '更专业',
+    labelEn: 'More professional',
+    instruction: '请改写为更严谨、专业、结构清晰的书面学术风格。',
+    instructionEn: 'Rewrite in a more rigorous, professional, clearly structured academic style.',
+  },
 ];
+
+/** English display names for cloud provider presets whose catalog names are localized. */
+const PROVIDER_DISPLAY_NAMES_EN: Partial<Record<AiProviderPreset, string>> = {
+  deepseek: 'DeepSeek',
+  doubao: 'Doubao · Volcano Ark',
+  qwen: 'Qwen · Bailian',
+  kimi: 'Kimi · Moonshot',
+  zhipu: 'Zhipu GLM',
+  siliconflow: 'SiliconFlow',
+  openai: 'OpenAI',
+  openrouter: 'OpenRouter',
+};
 
 const PREVIEW_CALLOUT_STYLES: Record<string, { bg: string; border: string }> = {
   neutral: {
@@ -113,6 +146,7 @@ const BlockPreviewList: React.FC<{
   rawText: string;
   isStreaming: boolean;
 }> = ({ blocks, rawText, isStreaming }) => {
+  const { t } = useI18n();
   const [expandedToggleIds, setExpandedToggleIds] = useState<Record<string, boolean>>({});
 
   // Compute numbered indices per indent level
@@ -138,7 +172,7 @@ const BlockPreviewList: React.FC<{
   if (blocks.length === 0) {
     return (
       <div className="whitespace-pre-wrap text-[13.5px] leading-[1.7] text-[var(--ink-secondary)]">
-        {rawText || (isStreaming ? '正在构思结构化内容…' : '')}
+        {rawText || (isStreaming ? t('正在构思结构化内容…', 'Structuring content...') : '')}
       </div>
     );
   }
@@ -265,7 +299,7 @@ const BlockPreviewList: React.FC<{
                 />
                 <span className="min-w-0 flex-1">{block.content}</span>
                 <span className="shrink-0 rounded bg-[var(--surface-solid)] px-1.5 py-0.5 text-[10px] font-normal text-[var(--ink-muted)]">
-                  折叠卡
+                  {t('折叠卡', 'Flashcard')}
                 </span>
               </button>
               {(isOpen || isStreaming) && block.childrenText && (
@@ -367,8 +401,9 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
   onQuickSaveAiConfig,
   onSendToSidebar,
 }) => {
+  const { lang, t } = useI18n();
   const prefersReducedMotion = useReducedMotion();
-  const apiStatus = useMemo(() => canUseInlineApi(aiConfig), [aiConfig]);
+  const apiStatus = useMemo(() => canUseInlineApi(aiConfig, lang), [aiConfig, lang]);
 
   const [phase, setPhase] = useState<BarPhase>('idle');
   const [promptInput, setPromptInput] = useState(initialCustomPrompt ?? '');
@@ -418,17 +453,34 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
 
   const visiblePresets = useMemo<NotionAiPreset[]>(() => {
     const ids = MODE_PRESET_IDS[mode];
-    const presetMap = new Map(NOTION_AI_PRESETS.map((p) => [p.id, p]));
+    const presetMap = new Map(getNotionAiPresets(lang).map((p) => [p.id, p]));
     return ids
       .map((id) => presetMap.get(id))
       .filter((p): p is NotionAiPreset => Boolean(p));
-  }, [mode]);
+  }, [lang, mode]);
 
   const parsedBlocks = useMemo(() => markdownToNoteBlocks(output), [output]);
-  const summaryText = useMemo(
-    () => summarizeGeneratedBlocks(parsedBlocks),
-    [parsedBlocks],
-  );
+  const summaryText = useMemo(() => {
+    if (lang !== 'en') return summarizeGeneratedBlocks(parsedBlocks);
+    if (parsedBlocks.length === 0) return 'Nothing to insert yet';
+    const flashcardCount = parsedBlocks.filter((b) => b.type === 'toggle').length;
+    const todoCount = parsedBlocks.filter((b) => b.type === 'todo').length;
+    const codeCount = parsedBlocks.filter((b) => b.type === 'code').length;
+    const calloutCount = parsedBlocks.filter((b) => b.type === 'callout').length;
+    const highlights: string[] = [];
+    if (flashcardCount > 0) {
+      highlights.push(`${flashcardCount} flashcard${flashcardCount === 1 ? '' : 's'}`);
+    }
+    if (todoCount > 0) highlights.push(`${todoCount} to-do${todoCount === 1 ? '' : 's'}`);
+    if (calloutCount > 0) {
+      highlights.push(`${calloutCount} callout${calloutCount === 1 ? '' : 's'}`);
+    }
+    if (codeCount > 0) {
+      highlights.push(`${codeCount} code block${codeCount === 1 ? '' : 's'}`);
+    }
+    const base = `Generated ${parsedBlocks.length} block${parsedBlocks.length === 1 ? '' : 's'}`;
+    return highlights.length > 0 ? `${base} (${highlights.join(', ')})` : base;
+  }, [lang, parsedBlocks]);
 
   // Abort any in-flight stream on unmount
   useEffect(() => {
@@ -473,7 +525,11 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
         setActiveAction(params.action);
         if (params.customPrompt) setLastCustomPrompt(params.customPrompt);
         setErrorMsg(
-          apiStatus.reason || '原地流式写作需配置 API Key 或启用本地 Ollama',
+          apiStatus.reason ||
+            t(
+              '原地流式写作需配置 API Key 或启用本地 Ollama',
+              'Inline streaming needs an API key or local Ollama enabled',
+            ),
         );
         return;
       }
@@ -517,7 +573,12 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
           setPhase('done');
           setRefineInput('');
         } else {
-          setErrorMsg('模型返回内容为空，请重试或换一种表达');
+          setErrorMsg(
+            t(
+              '模型返回内容为空，请重试或换一种表达',
+              'The model returned an empty response. Try again or rephrase.',
+            ),
+          );
           setPhase('idle');
         }
       } catch (err) {
@@ -537,7 +598,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
           return;
         }
 
-        const message = formatNotionAiError(err, aiConfig);
+        const message = formatNotionAiError(err, aiConfig, lang);
         setErrorMsg(message);
         setPhase(accumulated.trim() ? 'done' : 'idle');
       } finally {
@@ -552,8 +613,10 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
       apiStatus.reason,
       contextBefore,
       fullPageMarkdown,
+      lang,
       pageTitle,
       selectedText,
+      t,
     ],
   );
 
@@ -627,6 +690,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
       selectedText,
       contextBefore,
       fullPageMarkdown,
+      lang,
     });
     onSendToSidebar(prompt);
     onClose();
@@ -634,6 +698,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
     activeAction,
     contextBefore,
     fullPageMarkdown,
+    lang,
     lastCustomPrompt,
     onClose,
     onSendToSidebar,
@@ -653,18 +718,28 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
       if (setupTab === 'apikey') {
         const key = quickApiKey.trim();
         if (!key) {
-          setErrorMsg('请先粘贴你的 API 密钥，保存后即可原地流式生成');
+          setErrorMsg(
+            t(
+              '请先粘贴你的 API 密钥，保存后即可原地流式生成',
+              'Paste your API key first — once saved, you can generate inline.',
+            ),
+          );
           return;
         }
         const preset =
           cloudPresets.find((p) => p.id === quickProvider) ?? cloudPresets[0];
+        const presetDisplayName =
+          lang === 'en'
+            ? PROVIDER_DISPLAY_NAMES_EN[preset.id] ?? preset.name
+            : preset.name;
         await onQuickSaveAiConfig({
           mode: 'api',
           providerPreset: preset.id,
           apiBaseUrl: preset.apiBaseUrl,
           model: preset.defaultModel,
           apiKey: key,
-          assistantName: preset.name.split('·')[0].trim() || 'AI 导师',
+          assistantName:
+            presetDisplayName.split('·')[0].trim() || t('AI 导师', 'AI Tutor'),
         });
       } else {
         await onQuickSaveAiConfig({
@@ -673,7 +748,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
           apiBaseUrl: quickLocalUrl.trim() || 'http://127.0.0.1:11434/v1',
           model: quickLocalModel.trim() || 'qwen2.5:7b',
           apiKey: '',
-          assistantName: 'Ollama 本地 AI',
+          assistantName: t('Ollama 本地 AI', 'Ollama Local AI'),
         });
       }
       setSetupExpanded(false);
@@ -682,6 +757,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
     }
   }, [
     cloudPresets,
+    lang,
     onOpenAiSettings,
     onQuickSaveAiConfig,
     quickApiKey,
@@ -689,6 +765,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
     quickLocalUrl,
     quickProvider,
     setupTab,
+    t,
   ]);
 
   const handleBarKeyDown = useCallback(
@@ -710,17 +787,26 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
 
   const inputPlaceholder =
     mode === 'selection'
-      ? '告诉 AI 如何改写选中内容，例如：精简成 3 条要点、译为英文…'
+      ? t(
+          '告诉 AI 如何改写选中内容，例如：精简成 3 条要点、译为英文…',
+          'Tell AI how to rewrite the selection, e.g. condense into 3 key points, translate to English...',
+        )
       : mode === 'page'
-        ? '告诉 AI 基于整页做什么，例如：整理成康奈尔笔记、出 5 道思考题…'
-        : '告诉 AI 要写什么，例如：整理成康奈尔笔记、出 5 道思考题…';
+        ? t(
+            '告诉 AI 基于整页做什么，例如：整理成康奈尔笔记、出 5 道思考题…',
+            'Tell AI what to do with this page, e.g. turn it into Cornell notes, create 5 review questions...',
+          )
+        : t(
+            '告诉 AI 要写什么，例如：整理成康奈尔笔记、出 5 道思考题…',
+            'Tell AI what to write, e.g. Cornell notes, 5 review questions...',
+          );
 
   const modeBadgeLabel =
     mode === 'selection'
-      ? '选区改写'
+      ? t('选区改写', 'Rewrite selection')
       : mode === 'page'
-        ? '整页生成'
-        : '原地写作';
+        ? t('整页生成', 'Page generation')
+        : t('原地写作', 'Inline writing');
 
   const motionProps = prefersReducedMotion
     ? {
@@ -783,7 +869,10 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
               }}
               disabled={!onQuickSaveAiConfig && !onOpenAiSettings}
               className="pressable hidden shrink-0 cursor-pointer items-center gap-1 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--ink-muted)] transition-[border-color,color] duration-150 hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)] disabled:cursor-default sm:inline-flex"
-              title={`当前：${apiStatus.modelLabel}（点击快速切换 API 密钥或本地 AI）`}
+              title={t(
+                `当前：${apiStatus.modelLabel}（点击快速切换 API 密钥或本地 AI）`,
+                `Current: ${apiStatus.modelLabel} (click to quickly switch API key or local AI)`,
+              )}
             >
               <span className="max-w-[118px] truncate">{apiStatus.modelLabel}</span>
             </button>
@@ -794,7 +883,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
               disabled={!promptInput.trim()}
               onClick={handleSubmitIdle}
               className="cta-pill pressable flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] p-0"
-              title="发送生成（Enter）"
+              title={t('发送生成（Enter）', 'Generate (Enter)')}
             >
               <ArrowUp className="h-3.5 w-3.5" />
             </button>
@@ -803,7 +892,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
               type="button"
               onClick={onClose}
               className="pressable flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-              title="关闭（Esc）"
+              title={t('关闭（Esc）', 'Close (Esc)')}
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -813,7 +902,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
           {mode === 'selection' && selectedText?.trim() && (
             <div className="mx-3 mb-2 flex items-center gap-2 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/65 px-2.5 py-1.5 text-[11.5px] text-[var(--ink-secondary)]">
               <span className="shrink-0 rounded bg-[var(--surface-solid)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ink-muted)]">
-                已选中
+                {t('已选中', 'Selected')}
               </span>
               <span className="min-w-0 flex-1 truncate">{selectedText.trim()}</span>
             </div>
@@ -835,7 +924,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                       className="cta-pill pressable inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-[7px] px-2 text-[11px]"
                     >
                       <Settings2 className="h-3 w-3" />
-                      <span>去配置模型</span>
+                      <span>{t('去配置模型', 'Configure model')}</span>
                     </button>
                   )}
                   {onSendToSidebar && (
@@ -845,7 +934,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                       className="cta-secondary pressable inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-[7px] px-2 text-[11px]"
                     >
                       <PanelRightOpen className="h-3 w-3" />
-                      <span>发到右侧 AI</span>
+                      <span>{t('发到右侧 AI', 'Send to AI sidebar')}</span>
                     </button>
                   )}
                 </div>
@@ -856,8 +945,11 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
           {/* Quick Action Chips */}
           <div className="border-t border-[var(--border-subtle)] px-3 py-2">
             <div className="mb-1.5 flex items-center justify-between text-[10.5px] text-[var(--ink-muted)]">
-              <span className="font-medium">快捷动作 · {modeBadgeLabel}</span>
-              <span>Enter 生成 · Esc 关闭</span>
+              <span className="font-medium">
+                {t('快捷动作 · ', 'Quick actions · ')}
+                {modeBadgeLabel}
+              </span>
+              <span>{t('Enter 生成 · Esc 关闭', 'Enter to generate · Esc to close')}</span>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {visiblePresets.map((preset) => (
@@ -912,14 +1004,17 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <span className="text-[12px] font-semibold text-[var(--ink-primary)]">
-                        添加 API 密钥
+                        {t('添加 API 密钥', 'Add API Key')}
                       </span>
                       <span className="rounded-full bg-[var(--ink-primary)] px-1.5 py-[1px] text-[9.5px] font-medium text-[var(--surface-solid)]">
-                        推荐
+                        {t('推荐', 'Recommended')}
                       </span>
                     </div>
                     <p className="mt-0.5 text-[10.5px] leading-snug text-[var(--ink-muted)]">
-                      方便稳定 · 零环境部署 · 贴入即用
+                      {t(
+                        '方便稳定 · 零环境部署 · 贴入即用',
+                        'Reliable · Zero setup · Paste and go',
+                      )}
                     </p>
                   </div>
                 </button>
@@ -944,14 +1039,17 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <span className="text-[12px] font-semibold text-[var(--ink-primary)]">
-                        本地 AI（Ollama）
+                        {t('本地 AI（Ollama）', 'Local AI (Ollama)')}
                       </span>
                       <span className="rounded-full border border-[var(--border-subtle)] px-1.5 py-[1px] text-[9.5px] text-[var(--ink-muted)]">
-                        可选
+                        {t('可选', 'Optional')}
                       </span>
                     </div>
                     <p className="mt-0.5 text-[10.5px] leading-snug text-[var(--ink-muted)]">
-                      需先在本机安装并运行 Ollama · 纯离线
+                      {t(
+                        '需先在本机安装并运行 Ollama · 纯离线',
+                        'Requires Ollama installed and running locally · Fully offline',
+                      )}
                     </p>
                   </div>
                 </button>
@@ -974,7 +1072,9 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                               : 'border-[var(--border-subtle)] bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)]'
                           }`}
                         >
-                          {p.name}
+                          {lang === 'en'
+                            ? PROVIDER_DISPLAY_NAMES_EN[p.id] ?? p.name
+                            : p.name}
                         </button>
                       );
                     })}
@@ -991,7 +1091,10 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                           void handleSaveQuickSetup();
                         }
                       }}
-                      placeholder="粘贴 API Key（sk-...，使用系统密钥链加密保存在本机）"
+                      placeholder={t(
+                        '粘贴 API Key（sk-...，使用系统密钥链加密保存在本机）',
+                        'Paste API key (sk-..., stored encrypted on this device via the system keychain)',
+                      )}
                       className="selectable h-7.5 min-w-[200px] flex-1 rounded-[7px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2.5 font-mono text-[11.5px] text-[var(--ink-primary)] outline-none focus:border-[var(--ink-primary)]"
                     />
                     <button
@@ -1001,7 +1104,11 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                       className="cta-pill pressable inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-[7px] px-3 text-[11.5px] disabled:opacity-45"
                     >
                       <Check className="h-3 w-3" />
-                      <span>{savingSetup ? '保存中…' : '保存并使用'}</span>
+                      <span>
+                        {savingSetup
+                          ? t('保存中…', 'Saving...')
+                          : t('保存并使用', 'Save & use')}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -1018,7 +1125,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                     type="text"
                     value={quickLocalModel}
                     onChange={(e) => setQuickLocalModel(e.target.value)}
-                    placeholder="模型名，如 qwen2.5:7b"
+                    placeholder={t('模型名，如 qwen2.5:7b', 'Model name, e.g. qwen2.5:7b')}
                     className="selectable h-7.5 w-[135px] rounded-[7px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2.5 font-mono text-[11.5px] text-[var(--ink-primary)] outline-none focus:border-[var(--ink-primary)]"
                   />
                   <button
@@ -1028,14 +1135,23 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                     className="cta-pill pressable inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-[7px] px-3 text-[11.5px]"
                   >
                     <Check className="h-3 w-3" />
-                    <span>{savingSetup ? '保存中…' : '启用本地 AI'}</span>
+                    <span>
+                      {savingSetup
+                        ? t('保存中…', 'Saving...')
+                        : t('启用本地 AI', 'Enable local AI')}
+                    </span>
                   </button>
                 </div>
               )}
 
               {/* Secondary links: Full Settings & Right Sidebar Fallback */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-[var(--ink-muted)]">
-                <span>密钥仅保存在本机安全存储，不上传也不写入备份</span>
+                <span>
+                  {t(
+                    '密钥仅保存在本机安全存储，不上传也不写入备份',
+                    'Keys are stored only in local secure storage — never uploaded or written to backups',
+                  )}
+                </span>
                 <div className="flex items-center gap-1.5">
                   {onOpenAiSettings && (
                     <button
@@ -1044,7 +1160,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                       className="pressable inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[11px] text-[var(--ink-secondary)] hover:bg-[var(--surface-solid)] hover:text-[var(--ink-primary)]"
                     >
                       <Settings2 className="h-3 w-3" />
-                      <span>完整 AI 设置</span>
+                      <span>{t('完整 AI 设置', 'Full AI settings')}</span>
                     </button>
                   )}
                   {onSendToSidebar && (
@@ -1054,7 +1170,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                       className="cta-secondary pressable inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[11px]"
                     >
                       <PanelRightOpen className="h-3 w-3" />
-                      <span>发到右侧 AI 侧栏</span>
+                      <span>{t('发到右侧 AI 侧栏', 'Send to AI sidebar')}</span>
                     </button>
                   )}
                 </div>
@@ -1086,7 +1202,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                 }
               />
               <span className="text-[12.5px] font-medium text-[var(--ink-primary)]">
-                AI 正在生成…
+                {t('AI 正在生成…', 'AI is writing...')}
               </span>
               <span className="hidden rounded-[5px] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ink-muted)] sm:inline">
                 {apiStatus.modelLabel}
@@ -1099,7 +1215,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
               className="cta-secondary pressable inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 text-[11.5px]"
             >
               <Square className="h-2.5 w-2.5 fill-current" />
-              <span>停止</span>
+              <span>{t('停止', 'Stop')}</span>
             </button>
           </div>
 
@@ -1169,7 +1285,10 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                   handleSubmitRefine();
                 }
               }}
-              placeholder="继续输入微调要求，例如：补充一个生活案例、再加 2 张折叠卡…"
+              placeholder={t(
+                '继续输入微调要求，例如：补充一个生活案例、再加 2 张折叠卡…',
+                'Enter follow-up edits, e.g. add a real-life example, add 2 more flashcards...',
+              )}
               className="selectable min-w-0 flex-1 border-0 bg-transparent text-[12px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]/75"
             />
             {refineInput.trim() && (
@@ -1179,7 +1298,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                 className="pressable inline-flex h-6 cursor-pointer items-center gap-1 rounded-[6px] bg-[var(--surface-solid)] px-2 text-[11px] font-medium text-[var(--ink-primary)] shadow-[0_0_0_1px_var(--border-subtle)] hover:bg-[var(--surface-subtle)]"
               >
                 <CornerDownLeft className="h-3 w-3" />
-                <span>追改</span>
+                <span>{t('追改', 'Refine')}</span>
               </button>
             )}
           </div>
@@ -1196,7 +1315,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                     className="cta-pill pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-[8px] px-3 text-[12px]"
                   >
                     <Check className="h-3.5 w-3.5" />
-                    <span>替换原文</span>
+                    <span>{t('替换原文', 'Replace selection')}</span>
                   </button>
                   <button
                     type="button"
@@ -1204,7 +1323,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                     className="cta-secondary pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-[8px] px-2.5 text-[12px]"
                   >
                     <ArrowDownToLine className="h-3.5 w-3.5" />
-                    <span>插入下方</span>
+                    <span>{t('插入下方', 'Insert below')}</span>
                   </button>
                 </>
               ) : (
@@ -1214,7 +1333,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                   className="cta-pill pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-[8px] px-3 text-[12px]"
                 >
                   <Check className="h-3.5 w-3.5" />
-                  <span>插入笔记</span>
+                  <span>{t('插入笔记', 'Insert into note')}</span>
                 </button>
               )}
 
@@ -1225,10 +1344,10 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                 type="button"
                 onClick={handleRetry}
                 className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-[7px] px-2 text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                title="重新生成一版"
+                title={t('重新生成一版', 'Regenerate a new version')}
               >
                 <RotateCcw className="h-3 w-3" />
-                <span>再试一次</span>
+                <span>{t('再试一次', 'Try again')}</span>
               </button>
               {QUICK_REFINES.map((item) => (
                 <button
@@ -1239,12 +1358,13 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                       action: activeAction,
                       customPrompt: lastCustomPrompt,
                       previousOutput: output,
-                      refineInstruction: item.instruction,
+                      refineInstruction:
+                        lang === 'en' ? item.instructionEn : item.instruction,
                     })
                   }
                   className="pressable inline-flex h-7 cursor-pointer items-center rounded-[7px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2 text-[11.5px] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
                 >
-                  {item.label}
+                  {t(item.label, item.labelEn)}
                 </button>
               ))}
             </div>
@@ -1254,10 +1374,10 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
               type="button"
               onClick={onClose}
               className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-[7px] px-2 text-[11.5px] text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-              title="丢弃结果（Esc）"
+              title={t('丢弃结果（Esc）', 'Discard result (Esc)')}
             >
               <X className="h-3.5 w-3.5" />
-              <span>丢弃</span>
+              <span>{t('丢弃', 'Discard')}</span>
             </button>
           </div>
         </div>

@@ -59,11 +59,12 @@ import type {
 } from '../types/studio';
 import type { ElectronWebviewElement } from '../types/webview';
 import {
-  STAGE_META,
   formatDurationLabel,
   formatTimecode,
+  getStageMeta,
   mediaFileUrl,
 } from '../lib/format';
+import { useI18n } from '../lib/i18n';
 import { PAGE_COURSE_EXTRACT_SCRIPT, buildBiliAmbientScript } from '../lib/bilibiliAmbient';
 import { studyEventBus } from '../core/eventBus';
 import { useStudyContext } from '../core/studyContext';
@@ -229,6 +230,7 @@ export function VideoCinemaView({
   extraToolbarActions,
 }: VideoCinemaViewProps) {
   const { setActiveLesson } = useStudyContext();
+  const { lang, t } = useI18n();
 
   const videoMap = useMemo(() => {
     const map = new Map<string, VideoItem>();
@@ -268,18 +270,18 @@ export function VideoCinemaView({
     const entries: Array<{ video: VideoItem; badge: string; toneBg: string; toneFg: string }> = [];
     for (const id of activeUnit.lectureVideoIds) {
       const v = videoMap.get(id);
-      if (v) entries.push({ video: v, badge: '主课', toneBg: 'var(--m3-blue-soft)', toneFg: 'var(--m3-blue)' });
+      if (v) entries.push({ video: v, badge: t('主课', 'Lecture'), toneBg: 'var(--m3-blue-soft)', toneFg: 'var(--m3-blue)' });
     }
     for (const id of activeUnit.exerciseVideoIds) {
       const v = videoMap.get(id);
-      if (v) entries.push({ video: v, badge: '练习', toneBg: 'var(--m3-amber-soft)', toneFg: 'var(--m3-amber)' });
+      if (v) entries.push({ video: v, badge: t('练习', 'Practice'), toneBg: 'var(--m3-amber-soft)', toneFg: 'var(--m3-amber)' });
     }
     for (const id of activeUnit.drillVideoIds) {
       const v = videoMap.get(id);
-      if (v) entries.push({ video: v, badge: '巩固', toneBg: 'var(--m3-danger-soft)', toneFg: 'var(--m3-danger)' });
+      if (v) entries.push({ video: v, badge: t('巩固', 'Drill'), toneBg: 'var(--m3-danger-soft)', toneFg: 'var(--m3-danger)' });
     }
     return entries;
-  }, [activeUnit, videoMap]);
+  }, [activeUnit, videoMap, t]);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const ambientBgCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -540,7 +542,7 @@ export function VideoCinemaView({
       setNoteTarget({
         source: 'bilibili',
         videoId: id || 'web',
-        lessonTitle: probe.title || id || '网页课程',
+        lessonTitle: probe.title || id || t('网页课程', 'Web course'),
         webUrl: curUrl,
         timestampSec: probe.sec,
       });
@@ -557,7 +559,7 @@ export function VideoCinemaView({
       lessonTitle: activeVideo.title,
       timestampSec: Math.max(0, Math.floor(v?.currentTime ?? 0)),
     });
-  }, [isWebMode, webActiveUrl, probeWebVideo, activeVideo]);
+  }, [isWebMode, webActiveUrl, probeWebVideo, activeVideo, t]);
 
   /** 顶部「笔记（N）」按钮与快捷键 N：展开侧栏、切到笔记页并抓取时间码 */
   const openNotesPanel = useCallback(() => {
@@ -739,13 +741,13 @@ export function VideoCinemaView({
       setActiveLesson({
         source: 'bilibili',
         id,
-        title: probe.title || `B 站 · ${id}`,
+        title: probe.title || t(`B 站 · ${id}`, `Bilibili · ${id}`),
         url: curUrl,
         currentSec: probe.sec,
         durationSec: probe.dur,
       });
     },
-    [isWebMode, probeWebVideo, setActiveLesson],
+    [isWebMode, probeWebVideo, setActiveLesson, t],
   );
 
   // Direct episode jump when clicking a Bilibili/web-linked task from TodayView or Plan!
@@ -1028,7 +1030,10 @@ export function VideoCinemaView({
     }
     const timeLabel = formatTimecode(video.currentTime || currentSec);
     onAskAi({
-      contextText: `请帮我讲解这一帧的知识点：\n课程：${activeUnit?.title ?? activeVideo.category}\n视频：${activeVideo.title}（${timeLabel}）\n我的疑问：`,
+      contextText: t(
+        `请帮我讲解这一帧的知识点：\n课程：${activeUnit?.title ?? activeVideo.category}\n视频：${activeVideo.title}（${timeLabel}）\n我的疑问：`,
+        `Please explain the key concept in this frame:\nCourse: ${activeUnit?.title ?? activeVideo.category}\nVideo: ${activeVideo.title} (${timeLabel})\nMy question: `,
+      ),
       imageDataUrl,
     });
   };
@@ -1036,11 +1041,19 @@ export function VideoCinemaView({
   const handleCaptureWebFrame = () => {
     const rect = webStageRef.current?.getBoundingClientRect();
     if (!rect || rect.width < 20 || rect.height < 20) {
-      onAskAi({ contextText: `请帮我讲解当前网页视频（${webActiveUrl}）中的这段内容：` });
+      onAskAi({
+        contextText: t(
+          `请帮我讲解当前网页视频（${webActiveUrl}）中的这段内容：`,
+          `Please explain this part of the web video (${webActiveUrl}): `,
+        ),
+      });
       return;
     }
     onAskAi({
-      contextText: `请帮我讲解当前网页课程画面里的知识点：\n网页：${webActiveUrl}\n我的疑问：`,
+      contextText: t(
+        `请帮我讲解当前网页课程画面里的知识点：\n网页：${webActiveUrl}\n我的疑问：`,
+        `Please explain the key concept shown in this web course frame:\nPage: ${webActiveUrl}\nMy question: `,
+      ),
       captureRect: {
         x: Math.round(rect.x),
         y: Math.round(rect.y),
@@ -1244,7 +1257,7 @@ export function VideoCinemaView({
                 }`}
               >
                 <ListVideo className="h-3 w-3" />
-                <span>选集</span>
+                <span>{t('选集', 'Playlist')}</span>
               </button>
             )}
             <button
@@ -1261,7 +1274,9 @@ export function VideoCinemaView({
               }`}
             >
               <NotebookPen className="h-3 w-3" />
-              <span>笔记 {lessonNotes.length}</span>
+              <span>
+                {t('笔记', 'Notes')} {lessonNotes.length}
+              </span>
             </button>
           </div>
           <button
@@ -1271,8 +1286,8 @@ export function VideoCinemaView({
               else setShowSidePanel(false);
             }}
             className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-            title="收起侧栏"
-            aria-label="收起侧栏"
+            title={t('收起侧栏', 'Collapse sidebar')}
+            aria-label={t('收起侧栏', 'Collapse sidebar')}
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -1281,8 +1296,13 @@ export function VideoCinemaView({
         {effectiveTab === 'queue' && withQueue ? (
           <>
             <div className="flex items-center justify-between px-4 pb-1 pt-3 text-[11px] text-[var(--ink-muted)]">
-              <span>本单元视频队列</span>
-              <span className="tabular-nums">{queueItems.length} 节</span>
+              <span>{t('本单元视频队列', 'Videos in this unit')}</span>
+              <span className="tabular-nums">
+                {t(
+                  `${queueItems.length} 节`,
+                  `${queueItems.length} ${queueItems.length === 1 ? 'video' : 'videos'}`,
+                )}
+              </span>
             </div>
             <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
               {queueItems.map(({ video, badge, toneBg, toneFg }) => {
@@ -1342,15 +1362,21 @@ export function VideoCinemaView({
             {/* Timestamp composer */}
             <div className="shrink-0 space-y-2 border-b border-[var(--border-subtle)] p-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-[var(--ink-muted)]">抓取此刻时间码</span>
+                <span className="text-[11px] text-[var(--ink-muted)]">
+                  {t('抓取此刻时间码', 'Capture current timestamp')}
+                </span>
                 <button
                   type="button"
                   onClick={() => void refreshNoteTarget()}
                   className="pressable inline-flex cursor-pointer items-center gap-1 rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--ink-primary)] hover:bg-[var(--sidebar-active)]"
-                  title="重新抓取当前播放时间"
+                  title={t('重新抓取当前播放时间', 'Recapture current playback time')}
                 >
                   <Clock3 className="h-3 w-3" />
-                  <span>{noteTarget ? formatTimecode(noteTarget.timestampSec) : '抓取时间'}</span>
+                  <span>
+                    {noteTarget
+                      ? formatTimecode(noteTarget.timestampSec)
+                      : t('抓取时间', 'Capture')}
+                  </span>
                 </button>
               </div>
               <textarea
@@ -1366,29 +1392,43 @@ export function VideoCinemaView({
                 rows={2}
                 placeholder={
                   noteTarget
-                    ? `在 ${formatTimecode(noteTarget.timestampSec)} 记下重点…（Enter 保存，Shift+Enter 换行）`
-                    : '点击右上角时间码，抓取当前播放位置…'
+                    ? t(
+                        `在 ${formatTimecode(noteTarget.timestampSec)} 记下重点…（Enter 保存，Shift+Enter 换行）`,
+                        `Jot down key points at ${formatTimecode(noteTarget.timestampSec)}… (Enter to save, Shift+Enter for a new line)`,
+                      )
+                    : t(
+                        '点击右上角时间码，抓取当前播放位置…',
+                        'Click the timestamp at the top right to capture the current playback position…',
+                      )
                 }
                 className="soft-pill-inset w-full resize-none px-3 py-2 text-[12.5px] leading-relaxed text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]"
                 style={{ borderRadius: 12 }}
-                aria-label="时间戳笔记内容"
+                aria-label={t('时间戳笔记内容', 'Timestamp note text')}
               />
               <div className="flex items-center justify-between gap-2">
                 <span
                   className="min-w-0 flex-1 truncate text-[11px] text-[var(--ink-muted)]"
                   title={noteTarget?.lessonTitle}
                 >
-                  {noteTarget ? noteTarget.lessonTitle : '等待视频就绪…'}
+                  {noteTarget
+                    ? noteTarget.lessonTitle
+                    : t('等待视频就绪…', 'Waiting for the video to be ready…')}
                 </span>
                 <button
                   type="button"
                   onClick={() => void handleSaveNote()}
                   disabled={!noteDraft.trim() || !noteTarget || noteSaving || !onAddVideoNote}
                   className="cta-pill pressable inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 px-3 text-[11.5px] disabled:cursor-not-allowed disabled:opacity-40"
-                  title={onAddVideoNote ? '保存笔记（Enter）' : '笔记保存回调尚未接入'}
+                  title={
+                    onAddVideoNote
+                      ? t('保存笔记（Enter）', 'Save Note (Enter)')
+                      : t('笔记保存回调尚未接入', 'Note saving is not connected yet')
+                  }
                 >
                   <Check className="h-3.5 w-3.5" />
-                  <span>{noteSaving ? '保存中…' : '保存笔记'}</span>
+                  <span>
+                    {noteSaving ? t('保存中…', 'Saving…') : t('保存笔记', 'Save Note')}
+                  </span>
                 </button>
               </div>
             </div>
@@ -1399,9 +1439,12 @@ export function VideoCinemaView({
                 <div className="flex h-full min-h-[140px] flex-col items-center justify-center gap-2 px-4 text-center">
                   <NotebookPen className="h-5 w-5 text-[var(--ink-muted)]" />
                   <p className="text-[12px] leading-relaxed text-[var(--ink-muted)]">
-                    这一节还没有笔记。
+                    {t('这一节还没有笔记。', 'No notes for this lesson yet.')}
                     <br />
-                    按 N 或点上方时间码，把重点钉在这一秒。
+                    {t(
+                      '按 N 或点上方时间码，把重点钉在这一秒。',
+                      'Press N or click the timestamp above to pin a key point to this second.',
+                    )}
                   </p>
                 </div>
               ) : (
@@ -1416,14 +1459,18 @@ export function VideoCinemaView({
                         type="button"
                         onClick={() => seekToNote(note)}
                         className="pressable soft-pill-raised inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 px-2 text-[10.5px] font-semibold tabular-nums"
-                        title="跳回这一秒并播放"
+                        title={t('跳回这一秒并播放', 'Jump back to this second and play')}
                       >
                         <Play className="h-2.5 w-2.5 translate-x-[0.5px]" />
                         {formatTimecode(note.timestampSec)}
                       </button>
                       <p
                         className="min-w-0 flex-1 whitespace-pre-wrap break-words pt-0.5 text-[12px] leading-relaxed text-[var(--ink-primary)]"
-                        title={note.createdAt ? new Date(note.createdAt).toLocaleString() : undefined}
+                        title={
+                          note.createdAt
+                            ? new Date(note.createdAt).toLocaleString(lang === 'en' ? 'en-US' : 'zh-CN')
+                            : undefined
+                        }
                       >
                         {note.text}
                       </p>
@@ -1432,8 +1479,8 @@ export function VideoCinemaView({
                           type="button"
                           onClick={() => void handleDeleteNote(note.id)}
                           className="pressable mt-0.5 flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] opacity-0 transition-opacity hover:bg-[var(--surface-subtle)] hover:text-[var(--tone-terracotta)] focus:opacity-100 group-hover:opacity-100"
-                          title="删除笔记"
-                          aria-label="删除笔记"
+                          title={t('删除笔记', 'Delete note')}
+                          aria-label={t('删除笔记', 'Delete note')}
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>
@@ -1445,8 +1492,10 @@ export function VideoCinemaView({
             </div>
 
             <div className="shrink-0 border-t border-[var(--border-subtle)] px-3 py-2 text-[10.5px] text-[var(--ink-muted)]">
-              仅显示本节（{isWebMode ? 'B 站 / 网页' : '本地视频'}）的时间戳笔记 · 共{' '}
-              {lessonNotes.length} 条
+              {t(
+                `仅显示本节（${isWebMode ? 'B 站 / 网页' : '本地视频'}）的时间戳笔记 · 共 ${lessonNotes.length} 条`,
+                `Showing timestamp notes for this lesson only (${isWebMode ? 'Bilibili / Web' : 'Local video'}) · ${lessonNotes.length} total`,
+              )}
             </div>
           </div>
         )}
@@ -1485,7 +1534,9 @@ export function VideoCinemaView({
                   : 'var(--accent-primary)',
               }}
             />
-            <span className="shrink-0 text-[11px] text-[var(--ink-muted)]">当前任务</span>
+            <span className="shrink-0 text-[11px] text-[var(--ink-muted)]">
+              {t('当前任务', 'Current task')}
+            </span>
             <span
               className={`truncate font-medium ${
                 activeTaskContext.block.done
@@ -1512,7 +1563,11 @@ export function VideoCinemaView({
               }`}
             >
               <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
-              <span>{activeTaskContext.block.done ? '已完成（点击撤销）' : '看完打卡'}</span>
+              <span>
+                {activeTaskContext.block.done
+                  ? t('已完成（点击撤销）', 'Done (click to undo)')
+                  : t('看完打卡', 'Mark Watched')}
+              </span>
             </button>
 
             {nextTaskTarget && (
@@ -1525,9 +1580,12 @@ export function VideoCinemaView({
                   onChangeTarget(nextTaskTarget);
                 }}
                 className="cta-secondary pressable inline-flex h-7 cursor-pointer items-center gap-1 px-3 text-[11.5px]"
-                title="标记本项完成并立即跳到下一节计划视频"
+                title={t(
+                  '标记本项完成并立即跳到下一节计划视频',
+                  'Mark this task done and jump to the next scheduled video',
+                )}
               >
-                <span>完成并看下一项</span>
+                <span>{t('完成并看下一项', 'Complete & Next')}</span>
                 <SkipForward className="h-3.5 w-3.5" />
               </button>
             )}
@@ -1564,16 +1622,18 @@ export function VideoCinemaView({
                 }}
                 className="soft-pill-inset max-w-[340px] cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-semibold outline-none"
                 style={{ borderColor: 'var(--border-subtle)', color: 'var(--ink-primary)' }}
-                title="切换当前单元"
+                title={t('切换当前单元', 'Switch current unit')}
               >
                 {catalog.units.map((u) => (
                   <option key={u.id} value={u.id}>
-                    [{STAGE_META[u.stage].shortLabel}·{u.category}] {u.title}
+                    [{getStageMeta(u.stage, lang).shortLabel}·{u.category}] {u.title}
                   </option>
                 ))}
               </select>
             ) : (
-              <span className="text-xs font-semibold text-[var(--ink-primary)]">本地放映室</span>
+              <span className="text-xs font-semibold text-[var(--ink-primary)]">
+                {t('本地放映室', 'Local Cinema')}
+              </span>
             )}
           </div>
 
@@ -1596,12 +1656,15 @@ export function VideoCinemaView({
                   className="cta-secondary pressable inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 px-3 text-xs"
                   title={
                     companionBookTitle
-                      ? `一键打开配套讲义：${companionBookTitle}`
-                      : '一键打开配套讲义'
+                      ? t(
+                          `一键打开配套讲义：${companionBookTitle}`,
+                          `Open companion handout: ${companionBookTitle}`,
+                        )
+                      : t('一键打开配套讲义', 'Open companion handout')
                   }
                 >
                   <BookOpen className="h-3.5 w-3.5" />
-                  <span>配套讲义</span>
+                  <span>{t('配套讲义', 'Handout')}</span>
                   <ArrowRight className="h-3 w-3" />
                 </button>
                 {activeUnit?.textbookId && activeUnit?.workbookId && (
@@ -1611,9 +1674,9 @@ export function VideoCinemaView({
                       onJumpToStudy(activeUnit.id, 'workbook', activeUnit.workbookId)
                     }
                     className="pressable inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-                    title="打开本单元配套练习册"
+                    title={t('打开本单元配套练习册', "Open this unit's workbook")}
                   >
-                    <span>练习册</span>
+                    <span>{t('练习册', 'Workbook')}</span>
                   </button>
                 )}
               </>
@@ -1623,7 +1686,7 @@ export function VideoCinemaView({
                 onClick={() => onJumpToStudy(activeUnit?.id, 'textbook')}
                 className="pressable inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
               >
-                <span>去配套资料</span>
+                <span>{t('去配套资料', 'Course Materials')}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             )}
@@ -1632,11 +1695,19 @@ export function VideoCinemaView({
               type="button"
               onClick={openNotesPanel}
               className="pressable soft-pill-inset inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium text-[var(--ink-primary)]"
-              title="打开本节时间戳笔记（快捷键 N）"
-              aria-label={`打开时间戳笔记，当前 ${lessonNotes.length} 条`}
+              title={t(
+                '打开本节时间戳笔记（快捷键 N）',
+                'Open timestamp notes for this lesson (shortcut N)',
+              )}
+              aria-label={t(
+                `打开时间戳笔记，当前 ${lessonNotes.length} 条`,
+                `Open timestamp notes, ${lessonNotes.length} total`,
+              )}
             >
               <NotebookPen className="h-3.5 w-3.5" />
-              <span className="tabular-nums">笔记（{lessonNotes.length}）</span>
+              <span className="tabular-nums">
+                {t(`笔记（${lessonNotes.length}）`, `Notes (${lessonNotes.length})`)}
+              </span>
             </button>
 
             <span className="h-3.5 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
@@ -1653,17 +1724,25 @@ export function VideoCinemaView({
                 color: ambientEnabled ? 'var(--ink-primary)' : 'var(--ink-muted)',
                 backgroundColor: ambientEnabled ? 'var(--surface-subtle)' : 'transparent',
               }}
-              title={ambientEnabled ? '关闭边缘环境光晕染' : '开启边缘环境光晕染'}
+              title={
+                ambientEnabled
+                  ? t('关闭边缘环境光晕染', 'Turn off ambient edge glow')
+                  : t('开启边缘环境光晕染', 'Turn on ambient edge glow')
+              }
             >
               <Sparkles className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">氛围光</span>
+              <span className="hidden sm:inline">{t('氛围光', 'Ambient Glow')}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setShowSidePanel((v) => !v)}
               className="pressable btn-ghost flex h-8 w-8 cursor-pointer items-center justify-center rounded-full"
-              title={showSidePanel ? '收起侧栏（选集 / 笔记）' : '展开侧栏（选集 / 笔记）'}
+              title={
+                showSidePanel
+                  ? t('收起侧栏（选集 / 笔记）', 'Collapse sidebar (playlist / notes)')
+                  : t('展开侧栏（选集 / 笔记）', 'Expand sidebar (playlist / notes)')
+              }
               aria-pressed={showSidePanel}
             >
               {showSidePanel ? (
@@ -1689,7 +1768,7 @@ export function VideoCinemaView({
               type="button"
               onClick={() => webviewRef.current?.goBack()}
               className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-              title="后退"
+              title={t('后退', 'Back')}
             >
               <ArrowLeft className="h-3.5 w-3.5" />
             </button>
@@ -1697,7 +1776,7 @@ export function VideoCinemaView({
               type="button"
               onClick={() => webviewRef.current?.goForward()}
               className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-              title="前进"
+              title={t('前进', 'Forward')}
             >
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
@@ -1705,7 +1784,7 @@ export function VideoCinemaView({
               type="button"
               onClick={() => webviewRef.current?.reload()}
               className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-              title="刷新"
+              title={t('刷新', 'Reload')}
             >
               <RefreshCw className="h-3.5 w-3.5" />
             </button>
@@ -1722,7 +1801,10 @@ export function VideoCinemaView({
               <input
                 value={webUrlDraft}
                 onChange={(e) => setWebUrlDraft(e.target.value)}
-                placeholder="输入 bilibili 或课程网页链接按 Enter 访问…"
+                placeholder={t(
+                  '输入 bilibili 或课程网页链接按 Enter 访问…',
+                  'Enter a Bilibili or course URL and press Enter…',
+                )}
                 className="soft-pill-inset h-7.5 w-full rounded-full px-3.5 font-mono text-[11.5px] text-[var(--ink-primary)] outline-none"
               />
             </form>
@@ -1731,10 +1813,13 @@ export function VideoCinemaView({
                 type="button"
                 onClick={() => void handleExtractCurrentWebPage()}
                 className="cta-secondary pressable inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 px-2.5 text-[11.5px]"
-                title="提取当前 B 站或网页课程并自动排进计划"
+                title={t(
+                  '提取当前 B 站或网页课程并自动排进计划',
+                  'Extract this Bilibili or web course and schedule it automatically',
+                )}
               >
                 <CalendarPlus className="h-3.5 w-3.5 text-[#FB7299]" />
-                <span>提取本页排期</span>
+                <span>{t('提取本页排期', 'Extract to Plan')}</span>
               </button>
             )}
             {/bilibili\.com/i.test(webActiveUrl) && (
@@ -1747,10 +1832,14 @@ export function VideoCinemaView({
                     color: biliAmbientOn ? 'var(--ink-primary)' : 'var(--ink-muted)',
                     boxShadow: biliAmbientOn ? '0 0 0 1px var(--accent-primary)' : undefined,
                   }}
-                  title={biliAmbientOn ? '关闭多层动态环境光' : '开启多层动态环境光（B 站）'}
+                  title={
+                    biliAmbientOn
+                      ? t('关闭多层动态环境光', 'Turn off multi-layer ambient light')
+                      : t('开启多层动态环境光（B 站）', 'Turn on multi-layer ambient light (Bilibili)')
+                  }
                 >
                   <Sparkles className="h-3 w-3" />
-                  <span>环境光</span>
+                  <span>{t('环境光', 'Ambient')}</span>
                 </button>
                 <button
                   type="button"
@@ -1760,10 +1849,20 @@ export function VideoCinemaView({
                     color: biliFocusOn ? 'var(--ink-primary)' : 'var(--ink-muted)',
                     boxShadow: biliFocusOn ? '0 0 0 1px var(--tone-sage)' : undefined,
                   }}
-                  title={biliFocusOn ? '已隐藏右侧推荐与评论区（点击恢复完整页面）' : '开启专注净化：隐藏推荐、广告与评论'}
+                  title={
+                    biliFocusOn
+                      ? t(
+                          '已隐藏右侧推荐与评论区（点击恢复完整页面）',
+                          'Recommendations and comments are hidden (click to restore the full page)',
+                        )
+                      : t(
+                          '开启专注净化：隐藏推荐、广告与评论',
+                          'Enable focus mode: hide recommendations, ads, and comments',
+                        )
+                  }
                 >
                   <EyeOff className="h-3 w-3" />
-                  <span>专注净化</span>
+                  <span>{t('专注净化', 'Focus Mode')}</span>
                 </button>
               </>
             )}
@@ -1771,11 +1870,19 @@ export function VideoCinemaView({
               type="button"
               onClick={openNotesPanel}
               className="pressable soft-pill-inset inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] text-[var(--ink-primary)]"
-              title="记录当前 B 站 / 网页播放时间戳笔记（快捷键 N）"
-              aria-label={`打开时间戳笔记，当前 ${lessonNotes.length} 条`}
+              title={t(
+                '记录当前 B 站 / 网页播放时间戳笔记（快捷键 N）',
+                'Take a timestamp note for the current Bilibili / web video (shortcut N)',
+              )}
+              aria-label={t(
+                `打开时间戳笔记，当前 ${lessonNotes.length} 条`,
+                `Open timestamp notes, ${lessonNotes.length} total`,
+              )}
             >
               <NotebookPen className="h-3 w-3" />
-              <span className="tabular-nums">笔记（{lessonNotes.length}）</span>
+              <span className="tabular-nums">
+                {t(`笔记（${lessonNotes.length}）`, `Notes (${lessonNotes.length})`)}
+              </span>
             </button>
             {extraToolbarActions && (
               <span className="inline-flex shrink-0 items-center gap-1.5">{extraToolbarActions}</span>
@@ -1786,13 +1893,13 @@ export function VideoCinemaView({
               className="cta-pill pressable inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1.5 px-3 text-xs"
             >
               <Camera className="h-3.5 w-3.5" />
-              <span>截当前帧问 AI</span>
+              <span>{t('截当前帧问 AI', 'Capture Frame to AI')}</span>
             </button>
             <button
               type="button"
               onClick={() => void window.study.openExternalFile(webActiveUrl)}
               className="pressable flex h-7.5 w-7.5 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-              title="在系统浏览器打开"
+              title={t('在系统浏览器打开', 'Open in system browser')}
             >
               <ExternalLink className="h-3.5 w-3.5" />
             </button>
@@ -1819,9 +1926,14 @@ export function VideoCinemaView({
         <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center p-8 text-center">
           <div className="glass-panel flex max-w-lg flex-col items-center p-8">
             <Film className="mb-3 h-8 w-8 text-[var(--ink-muted)]" />
-            <h2 className="text-[17px] font-semibold text-[var(--ink-primary)]">本地放映室还没有视频</h2>
+            <h2 className="text-[17px] font-semibold text-[var(--ink-primary)]">
+              {t('本地放映室还没有视频', 'No videos in Local Cinema yet')}
+            </h2>
             <p className="mt-1.5 text-[13px] text-[var(--ink-secondary)]">
-              你可以直接点最顶栏的「bilibili」看网页课程（常驻不重载），也可以载入自带演示视频的 7 天示例，或导入本地视频文件夹。
+              {t(
+                '你可以直接点最顶栏的「bilibili」看网页课程（常驻不重载），也可以载入自带演示视频的 7 天示例，或导入本地视频文件夹。',
+                'Switch to Bilibili in the top bar to watch web courses (kept alive without reloading), load the 7-day sample with demo videos, or import a local video folder.',
+              )}
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <button
@@ -1830,7 +1942,7 @@ export function VideoCinemaView({
                 className="cta-pill pressable inline-flex h-10 cursor-pointer items-center gap-2 px-5 text-[13px]"
               >
                 <Globe className="h-4 w-4" />
-                <span>直接看 bilibili 课程</span>
+                <span>{t('直接看 bilibili 课程', 'Watch Bilibili Courses')}</span>
               </button>
               {onLoadSampleSchedule && (
                 <button
@@ -1839,7 +1951,7 @@ export function VideoCinemaView({
                   className="cta-secondary pressable inline-flex h-10 cursor-pointer items-center gap-2 px-4.5 text-[13px]"
                 >
                   <Play className="h-3.5 w-3.5" />
-                  <span>载入 7 天示例视频</span>
+                  <span>{t('载入 7 天示例视频', 'Load 7-Day Sample Videos')}</span>
                 </button>
               )}
               <button
@@ -1848,7 +1960,7 @@ export function VideoCinemaView({
                 className="cta-secondary pressable inline-flex h-10 cursor-pointer items-center gap-2 px-4.5 text-[13px]"
               >
                 <FolderPlus className="h-4 w-4" />
-                <span>选择本地文件夹</span>
+                <span>{t('选择本地文件夹', 'Choose Local Folder')}</span>
               </button>
             </div>
           </div>
@@ -1893,7 +2005,14 @@ export function VideoCinemaView({
                 onPause={(e) => handleLocalPause(e.currentTarget)}
                 onTimeUpdate={(e) => handleLocalTimeUpdate(e.currentTarget)}
                 onEnded={(e) => handleLocalEnded(e.currentTarget)}
-                onError={() => setVideoError('无法播放该本地视频文件，请确认路径有效且编码受支持。')}
+                onError={() =>
+                  setVideoError(
+                    t(
+                      '无法播放该本地视频文件，请确认路径有效且编码受支持。',
+                      'Cannot play this local video file. Check that the path is valid and the codec is supported.',
+                    ),
+                  )
+                }
               />
 
               <div className="pointer-events-none absolute top-3 left-3 rounded-full bg-black/60 px-3 py-1 text-[11.5px] font-medium text-white/90 backdrop-blur-md">
@@ -1906,7 +2025,9 @@ export function VideoCinemaView({
                   role="status"
                   className="cinema-glass absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 flex-wrap items-center justify-center gap-x-2 gap-y-1.5 rounded-full px-3.5 py-2 text-[12px]"
                 >
-                  <span className="font-semibold text-[var(--ink-primary)]">本节即将看完</span>
+                  <span className="font-semibold text-[var(--ink-primary)]">
+                    {t('本节即将看完', 'Almost done with this lesson')}
+                  </span>
                   <span className="text-[var(--ink-muted)]" aria-hidden="true">
                     ·
                   </span>
@@ -1916,21 +2037,31 @@ export function VideoCinemaView({
                     className="cta-pill pressable inline-flex h-7.5 cursor-pointer items-center gap-1.5 px-3.5 text-[11.5px]"
                     title={
                       nextTaskTarget
-                        ? '勾选当前任务完成，并直接播放下一项计划视频'
-                        : '勾选当前任务完成'
+                        ? t(
+                            '勾选当前任务完成，并直接播放下一项计划视频',
+                            'Mark the current task done and play the next scheduled video',
+                          )
+                        : t('勾选当前任务完成', 'Mark the current task done')
                     }
                   >
                     <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
-                    <span>{nextTaskTarget ? '勾选任务并播下一集' : '勾选任务完成'}</span>
+                    <span>
+                      {nextTaskTarget
+                        ? t('勾选任务并播下一集', 'Check Off & Play Next')
+                        : t('勾选任务完成', 'Mark Task Done')}
+                    </span>
                     {nextTaskTarget && <SkipForward className="h-3 w-3" />}
                   </button>
                   <button
                     type="button"
                     onClick={() => setCompletionDismissed(true)}
                     className="pressable inline-flex h-7.5 cursor-pointer items-center rounded-full px-2.5 text-[11.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-                    title="先不打卡，继续按自己的节奏学习"
+                    title={t(
+                      '先不打卡，继续按自己的节奏学习',
+                      'Not yet — keep studying at your own pace',
+                    )}
                   >
-                    稍后
+                    {t('稍后', 'Later')}
                   </button>
                 </div>
               )}
@@ -1961,7 +2092,7 @@ export function VideoCinemaView({
                     if (videoRef.current) videoRef.current.currentTime = next;
                   }}
                   className="h-1.5 w-full cursor-pointer accent-white"
-                  aria-label="播放进度"
+                  aria-label={t('播放进度', 'Playback progress')}
                   style={{
                     background: `linear-gradient(to right, #FFFFFF ${pct}%, rgba(255,255,255,0.22) ${pct}%)`,
                   }}
@@ -1973,7 +2104,7 @@ export function VideoCinemaView({
                       type="button"
                       onClick={handleTogglePlay}
                       className="pressable flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white text-black"
-                      title="播放/暂停 (Space)"
+                      title={t('播放/暂停 (Space)', 'Play / Pause (Space)')}
                     >
                       {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 translate-x-[0.5px]" />}
                     </button>
@@ -1986,7 +2117,7 @@ export function VideoCinemaView({
                         if (videoRef.current) videoRef.current.muted = next;
                       }}
                       className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-white/80 hover:bg-white/10"
-                      title={isMuted ? '取消静音' : '静音'}
+                      title={isMuted ? t('取消静音', 'Unmute') : t('静音', 'Mute')}
                     >
                       {isMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
                     </button>
@@ -2021,10 +2152,13 @@ export function VideoCinemaView({
                       type="button"
                       onClick={handleCaptureFrameToAi}
                       className="pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-white px-3 text-xs font-medium text-black"
-                      title="截取当前视频画面发给 AI 助手讲解"
+                      title={t(
+                        '截取当前视频画面发给 AI 助手讲解',
+                        'Capture the current video frame and send it to the AI assistant for an explanation',
+                      )}
                     >
                       <Camera className="h-3.5 w-3.5" />
-                      <span>截当前帧问 AI</span>
+                      <span>{t('截当前帧问 AI', 'Capture Frame to AI')}</span>
                     </button>
                   </div>
                 </div>

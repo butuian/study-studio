@@ -51,7 +51,13 @@ import type {
   VideoNote,
 } from '../types/studio';
 import { POPOVER_ENTER } from '../lib/motion';
-import { BUILTIN_PLUGIN_MANIFESTS, registerBuiltinPlugins } from '../plugins/builtinPlugins';
+import { useI18n } from '../lib/i18n';
+import { getWebToolPresets, type WebToolPreset } from '../lib/scenes';
+import {
+  BUILTIN_PLUGIN_MANIFESTS,
+  getLocalizedPluginManifest,
+  registerBuiltinPlugins,
+} from '../plugins/builtinPlugins';
 
 export type WorkshopTabId = 'plugins' | 'custom-tabs' | 'dsh';
 type VisibleWorkshopTabId = 'plugins' | 'custom-tabs';
@@ -96,12 +102,12 @@ export interface WorkshopModalProps {
   onPluginScaffolded?: (record: UserPluginRecord) => void | Promise<void>;
 }
 
-const CATEGORY_LABELS: Record<PluginCategory, string> = {
-  'core-extension': '核心扩展',
-  'learning-tool': '学习工具',
-  'ai-bridge': 'AI 扩展',
-  importer: '导入器',
-  user: '用户插件',
+const CATEGORY_LABELS: Record<PluginCategory, { zh: string; en: string }> = {
+  'core-extension': { zh: '核心扩展', en: 'Core Extension' },
+  'learning-tool': { zh: '学习工具', en: 'Learning Tool' },
+  'ai-bridge': { zh: 'AI 扩展', en: 'AI Extension' },
+  importer: { zh: '导入器', en: 'Importer' },
+  user: { zh: '用户插件', en: 'User Plugin' },
 };
 
 /** 官方内置插件 id -> 图标（优先于 manifest.icon） */
@@ -172,6 +178,15 @@ function errorText(error: unknown): string {
   }
 }
 
+const CJK_PATTERN = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/;
+
+/** 英文模式下若底层异常仍为中文，则回退为可读英文提示 */
+function localizedErrorText(error: unknown, isEn: boolean, fallbackEn: string): string {
+  const raw = errorText(error);
+  if (isEn && CJK_PATTERN.test(raw)) return fallbackEn;
+  return raw;
+}
+
 /** 极简高定单色开关（role=switch） */
 const Switch: React.FC<{
   checked: boolean;
@@ -217,10 +232,13 @@ const UserPluginRow: React.FC<{
   onToggle: (next: boolean) => void;
   onDelete: () => Promise<void> | void;
 }> = ({ record, enabled, busy, onToggle, onDelete }) => {
+  const { isEn, t } = useI18n();
   const [armed, setArmed] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const { manifest, valid, dirPath, error } = record;
   const Icon = resolvePluginIcon(manifest);
+  const rawError = error?.trim() ?? '';
+  const displayError = rawError && !(isEn && CJK_PATTERN.test(rawError)) ? rawError : '';
 
   useEffect(() => {
     if (!armed) return;
@@ -281,12 +299,12 @@ const UserPluginRow: React.FC<{
               style={{ backgroundColor: valid ? 'var(--tone-sage)' : 'var(--m3-danger)' }}
               aria-hidden="true"
             />
-            {valid ? '有效' : '配置异常'}
+            {valid ? t('有效', 'Valid') : t('配置异常', 'Invalid Config')}
           </span>
         </div>
 
         <p className="mt-1 text-[11px] leading-relaxed text-[var(--ink-muted)]">
-          {manifest.description?.trim() || '用户自定义插件'}
+          {manifest.description?.trim() || t('用户自定义插件', 'User-defined plugin')}
         </p>
 
         {!valid && (
@@ -294,7 +312,11 @@ const UserPluginRow: React.FC<{
             className="selectable mt-1.5 rounded-[8px] px-2 py-1.5 font-mono text-[10.5px] leading-relaxed break-words text-[var(--m3-danger)]"
             style={{ backgroundColor: 'var(--m3-danger-soft)' }}
           >
-            {error?.trim() || '插件清单校验失败：请检查 manifest.json 与入口文件。'}
+            {displayError ||
+              t(
+                '插件清单校验失败：请检查 manifest.json 与入口文件。',
+                'Plugin manifest validation failed. Check manifest.json and the entry file.',
+              )}
           </p>
         )}
 
@@ -311,13 +333,17 @@ const UserPluginRow: React.FC<{
           checked={enabled}
           onChange={onToggle}
           disabled={busy || deleting}
-          label={`启用 ${manifest.name || manifest.id}`}
+          label={t(`启用 ${manifest.name || manifest.id}`, `Enable ${manifest.name || manifest.id}`)}
         />
         <button
           type="button"
           onClick={() => void handleDeleteClick()}
           disabled={busy || deleting}
-          title={armed ? '再次点击确认删除该插件目录' : '删除插件目录（需二次确认）'}
+          title={
+            armed
+              ? t('再次点击确认删除该插件目录', 'Click again to delete this plugin folder')
+              : t('删除插件目录（需二次确认）', 'Delete plugin folder (requires confirmation)')
+          }
           className="pressable inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-[10.5px] font-medium transition-colors disabled:cursor-wait disabled:opacity-50"
           style={
             armed
@@ -330,47 +356,18 @@ const UserPluginRow: React.FC<{
           ) : (
             <Trash2 className="h-3 w-3" aria-hidden="true" />
           )}
-          <span>{deleting ? '删除中' : armed ? '确认删除？' : '删除'}</span>
+          <span>
+            {deleting
+              ? t('删除中', 'Deleting')
+              : armed
+                ? t('确认删除？', 'Confirm delete?')
+                : t('删除', 'Delete')}
+          </span>
         </button>
       </div>
     </div>
   );
 };
-
-/* ==========================================================================
- * 4 个常用学习网页快捷填充
- * ========================================================================== */
-const WEB_SHORTCUTS: Array<{
-  title: string;
-  url: string;
-  icon: CustomTabIconId;
-  description: string;
-}> = [
-  {
-    title: '剑桥词典',
-    url: 'https://dictionary.cambridge.org/zhs/',
-    icon: 'languages',
-    description: '英英 / 双语释义与例句',
-  },
-  {
-    title: 'DeepL 翻译',
-    url: 'https://www.deepl.com/translator',
-    icon: 'languages',
-    description: '整句与文档翻译',
-  },
-  {
-    title: 'AnkiWeb',
-    url: 'https://ankiweb.net/',
-    icon: 'layers',
-    description: '在线间隔重复记忆卡',
-  },
-  {
-    title: 'GitHub',
-    url: 'https://github.com/',
-    icon: 'code',
-    description: '开源代码与学习仓库',
-  },
-];
 
 export const WorkshopModal: React.FC<WorkshopModalProps> = ({
   config,
@@ -383,6 +380,8 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
   onCreateTab,
   onPluginScaffolded,
 }) => {
+  const { isEn, lang, t } = useI18n();
+  const webShortcuts = getWebToolPresets(lang);
   const [tab, setTab] = useState<VisibleWorkshopTabId>(() => normalizeTab(initialTab));
   useEffect(() => {
     setTab(normalizeTab(initialTab));
@@ -466,7 +465,12 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
       await persistPluginEnabled(pluginId, enabled);
     } catch (error) {
       setEnabledMap(previousMap);
-      toast.error(`切换插件状态失败：${errorText(error)}`);
+      toast.error(
+        t(
+          `切换插件状态失败：${errorText(error)}`,
+          `Failed to toggle plugin: ${localizedErrorText(error, isEn, 'Unknown error')}`,
+        ),
+      );
     }
   };
 
@@ -479,8 +483,11 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
       const id = `my-widget-${Date.now().toString(36).slice(-5)}`;
       const record = await window.study.scaffoldUserPlugin({
         id,
-        name: '我的 HTML 小工具',
-        description: '空白 HTML 插件脚手架：编辑 index.html，保存即热加载',
+        name: t('我的 HTML 小工具', 'My HTML Widget'),
+        description: t(
+          '空白 HTML 插件脚手架：编辑 index.html，保存即热加载',
+          'Blank HTML plugin scaffold: edit index.html and save to hot-reload',
+        ),
         entryType: 'html-widget',
       });
       const pluginId = record.manifest.id;
@@ -496,9 +503,19 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
       } catch (error) {
         console.warn('[WorkshopModal] 通知宿主空白插件失败：', error);
       }
-      toast.success(`已创建空白插件 ${pluginId}，编辑 index.html 保存即热加载`);
+      toast.success(
+        t(
+          `已创建空白插件 ${pluginId}，编辑 index.html 保存即热加载`,
+          `Created blank plugin ${pluginId}. Edit index.html and save to hot-reload.`,
+        ),
+      );
     } catch (error) {
-      toast.error(`创建空白插件失败：${errorText(error)}`);
+      toast.error(
+        t(
+          `创建空白插件失败：${errorText(error)}`,
+          `Failed to create blank plugin: ${localizedErrorText(error, isEn, 'Unknown error')}`,
+        ),
+      );
     } finally {
       setCreatingBlank(false);
     }
@@ -511,9 +528,14 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
       else await window.study.deleteUserPlugin(pluginId);
       setLivePlugins((prev) => prev.filter((item) => item.manifest.id !== pluginId));
       await reloadPlugins();
-      toast.success('已删除自定义插件');
+      toast.success(t('已删除自定义插件', 'Custom plugin deleted'));
     } catch (error) {
-      toast.error(`删除插件失败：${errorText(error)}`);
+      toast.error(
+        t(
+          `删除插件失败：${errorText(error)}`,
+          `Failed to delete plugin: ${localizedErrorText(error, isEn, 'Unknown error')}`,
+        ),
+      );
     }
   };
 
@@ -521,7 +543,12 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
     try {
       await window.study.openPluginsFolder();
     } catch (error) {
-      toast.error(`无法打开插件目录：${errorText(error)}`);
+      toast.error(
+        t(
+          `无法打开插件目录：${errorText(error)}`,
+          `Could not open the plugins folder: ${localizedErrorText(error, isEn, 'Unknown error')}`,
+        ),
+      );
     }
   };
 
@@ -538,12 +565,12 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
     setTabIcon(next === 'web' ? 'globe' : 'notebook');
   };
 
-  const applyShortcut = (shortcut: (typeof WEB_SHORTCUTS)[number]) => {
+  const applyShortcut = (shortcut: WebToolPreset) => {
     setKind('web');
     setTabTitle(shortcut.title);
     setTabUrl(shortcut.url);
     setTabIcon(shortcut.icon);
-    setTabDescription(shortcut.description);
+    setTabDescription(shortcut.desc);
   };
 
   const handleCreateTabSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -551,14 +578,19 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
     if (creatingTab) return;
     const title = tabTitle.trim();
     if (!title) {
-      toast.error('先给这个栏目起个名字');
+      toast.error(t('先给这个栏目起个名字', 'Give this tab a name first'));
       return;
     }
     let cleanUrl: string | undefined;
     if (kind === 'web') {
       const raw = tabUrl.trim();
       if (!raw) {
-        toast.error('请填写要常驻的网页地址，或点一个常用网页快捷填入');
+        toast.error(
+          t(
+            '请填写要常驻的网页地址，或点一个常用网页快捷填入',
+            'Enter the web address to pin, or pick a shortcut above',
+          ),
+        );
         return;
       }
       cleanUrl = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
@@ -566,7 +598,7 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
         const parsed = new URL(cleanUrl);
         if (!parsed.hostname) throw new Error('empty hostname');
       } catch {
-        toast.error('网页地址格式不正确，请检查后重试');
+        toast.error(t('网页地址格式不正确，请检查后重试', 'Invalid web address. Please check it and try again.'));
         return;
       }
     }
@@ -579,7 +611,7 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
         url: cleanUrl,
         description: tabDescription.trim() || undefined,
       });
-      toast.success(`已将「${title}」添加到侧边栏`);
+      toast.success(t(`已将「${title}」添加到侧边栏`, `Added “${title}” to the sidebar`));
       setTabTitle('');
       setTabDescription('');
       if (kind === 'web') {
@@ -587,7 +619,12 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
         setTabIcon('globe');
       }
     } catch (error) {
-      toast.error(`添加栏目失败：${errorText(error)}`);
+      toast.error(
+        t(
+          `添加栏目失败：${errorText(error)}`,
+          `Failed to add tab: ${localizedErrorText(error, isEn, 'Unknown error')}`,
+        ),
+      );
     } finally {
       setCreatingTab(false);
     }
@@ -607,8 +644,8 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
   );
 
   const tabs: Array<{ id: VisibleWorkshopTabId; label: string; icon: LucideIcon }> = [
-    { id: 'plugins', label: '扩展与插件', icon: Puzzle },
-    { id: 'custom-tabs', label: '添加侧栏小工具', icon: Plus },
+    { id: 'plugins', label: t('扩展与插件', 'Extensions & Plugins'), icon: Puzzle },
+    { id: 'custom-tabs', label: t('添加侧栏小工具', 'Add Sidebar Tool'), icon: Plus },
   ];
 
   return (
@@ -630,7 +667,7 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
       <motion.div
         role="dialog"
         aria-modal="true"
-        aria-label="工作台工坊"
+        aria-label={t('工作台工坊', 'Workbench Workshop')}
         initial={{ opacity: 0, scale: 0.97, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.97, y: 8 }}
@@ -648,18 +685,21 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
                 <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
               </span>
               <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--ink-primary)]">
-                工作台工坊
+                {t('工作台工坊', 'Workbench Workshop')}
               </h2>
             </div>
             <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--ink-muted)]">
-              按需启停扩展插件，或将笔记板与常用学习网页固定到侧边栏。所有更改即时生效。
+              {t(
+                '按需启停扩展插件，或将笔记板与常用学习网页固定到侧边栏。所有更改即时生效。',
+                'Toggle extensions as needed, or pin note boards and study web tools to the sidebar. All changes take effect immediately.',
+              )}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭工坊"
-            title="关闭工坊 (Esc)"
+            aria-label={t('关闭工坊', 'Close workshop')}
+            title={t('关闭工坊 (Esc)', 'Close workshop (Esc)')}
             className="pressable flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
           >
             <X className="h-4 w-4" aria-hidden="true" />
@@ -671,7 +711,7 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
           className="mt-3 flex shrink-0 items-center gap-5 border-b px-5 sm:px-6"
           style={{ borderColor: 'var(--border-subtle)' }}
           role="tablist"
-          aria-label="工坊分类"
+          aria-label={t('工坊分类', 'Workshop sections')}
         >
           {tabs.map((item) => {
             const active = tab === item.id;
@@ -710,18 +750,19 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
           {tab === 'plugins' && (
             <div className="flex flex-col gap-6">
               {/* 官方内置插件 */}
-              <section aria-label="官方扩展与插件">
+              <section aria-label={t('官方扩展与插件', 'Official extensions and plugins')}>
                 <div className="flex items-baseline justify-between gap-2">
                   <h3 className="text-[13px] font-semibold tracking-[-0.01em] text-[var(--ink-primary)]">
-                    内置扩展
+                    {t('内置扩展', 'Built-in Extensions')}
                   </h3>
                   <span className="text-[11px] text-[var(--ink-muted)]">
-                    {visibleBuiltinPlugins.length} 项 · 即开即用
+                    {t(`${visibleBuiltinPlugins.length} 项 · 即开即用`, `${visibleBuiltinPlugins.length} items · Ready to use`)}
                   </span>
                 </div>
 
                 <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
                   {visibleBuiltinPlugins.map((manifest) => {
+                    const localizedManifest = getLocalizedPluginManifest(manifest, lang);
                     const Icon = resolvePluginIcon(manifest);
                     const checked = isPluginEnabled(manifest, enabledMap);
 
@@ -747,17 +788,19 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
                               <h4 className="text-[13px] font-semibold tracking-[-0.01em] text-[var(--ink-primary)]">
-                                {manifest.name}
+                                {localizedManifest.name}
                               </h4>
                               <span
                                 className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ink-muted)]"
                                 style={{ boxShadow: CARD_RING }}
                               >
-                                {CATEGORY_LABELS[manifest.category] ?? manifest.category}
+                                {CATEGORY_LABELS[manifest.category]
+                                  ? t(CATEGORY_LABELS[manifest.category].zh, CATEGORY_LABELS[manifest.category].en)
+                                  : manifest.category}
                               </span>
                             </div>
                             <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--ink-muted)]">
-                              {manifest.description}
+                              {localizedManifest.description}
                             </p>
                           </div>
 
@@ -765,7 +808,7 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
                             <Switch
                               checked={checked}
                               onChange={(next) => void handleSetPluginEnabled(manifest.id, next)}
-                              label={`启用 ${manifest.name}`}
+                              label={t(`启用 ${localizedManifest.name}`, `Enable ${localizedManifest.name}`)}
                             />
                           </div>
                         </div>
@@ -776,22 +819,25 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
               </section>
 
               {/* 我的自定义插件 */}
-              <section aria-label="我的自定义插件">
+              <section aria-label={t('我的自定义插件', 'My Custom Plugins')}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
                     <h3 className="flex flex-wrap items-baseline gap-x-2 text-[13px] font-semibold tracking-[-0.01em] text-[var(--ink-primary)]">
-                      <span>我的自定义插件</span>
+                      <span>{t('我的自定义插件', 'My Custom Plugins')}</span>
                       <span className="font-mono text-[10.5px] font-normal text-[var(--ink-muted)]">
                         data/plugins/
                       </span>
                       {livePlugins.length > 0 && (
                         <span className="text-[10.5px] font-normal text-[var(--ink-muted)]">
-                          {livePlugins.length} 个
+                          {t(`${livePlugins.length} 个`, `${livePlugins.length} plugins`)}
                         </span>
                       )}
                     </h3>
                     <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--ink-muted)]">
-                      每个子目录放 manifest.json 与 index.html，保存即热加载。
+                      {t(
+                        '每个子目录放 manifest.json 与 index.html，保存即热加载。',
+                        'Each subfolder holds manifest.json and index.html; save to hot-reload.',
+                      )}
                     </p>
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -806,7 +852,7 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
                       ) : (
                         <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                       )}
-                      <span>新建空白 HTML 插件</span>
+                      <span>{t('新建空白 HTML 插件', 'New Blank HTML Plugin')}</span>
                     </button>
                     <button
                       type="button"
@@ -814,7 +860,7 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
                       className="pressable soft-pill-inset inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[11.5px] hover:text-[var(--ink-primary)]"
                     >
                       <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>打开插件目录</span>
+                      <span>{t('打开插件目录', 'Open Plugins Folder')}</span>
                     </button>
                   </div>
                 </div>
@@ -829,10 +875,13 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
                         <Puzzle className="h-4 w-4" aria-hidden="true" />
                       </span>
                       <p className="text-[12px] font-medium text-[var(--ink-secondary)]">
-                        还没有自定义插件
+                        {t('还没有自定义插件', 'No custom plugins yet')}
                       </p>
                       <p className="max-w-[440px] text-[11px] leading-relaxed text-[var(--ink-muted)]">
-                        点右上角「新建空白 HTML 插件」获取模板，或在 data/plugins/ 下放入 manifest.json 与 index.html，保存即热加载。
+                        {t(
+                          '点右上角「新建空白 HTML 插件」获取模板，或在 data/plugins/ 下放入 manifest.json 与 index.html，保存即热加载。',
+                          'Click "New Blank HTML Plugin" above for a template, or drop manifest.json and index.html into data/plugins/ — changes hot-reload on save.',
+                        )}
                       </p>
                     </div>
                   ) : (
@@ -857,19 +906,26 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
             <form
               onSubmit={(event) => void handleCreateTabSubmit(event)}
               className="mx-auto flex w-full max-w-[580px] flex-col gap-4"
-              aria-label="添加自定义侧栏栏目"
+              aria-label={t('添加自定义侧栏栏目', 'Add a custom sidebar tab')}
             >
               <div>
                 <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--ink-primary)]">
-                  添加一个侧栏小工具
+                  {t('添加一个侧栏小工具', 'Add a Sidebar Tool')}
                 </h3>
                 <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--ink-secondary)]">
-                  随手记的笔记清单板，或后台常驻的学习网页。添加后立即出现在左侧栏。
+                  {t(
+                    '随手记的笔记清单板，或后台常驻的学习网页。添加后立即出现在左侧栏。',
+                    'A quick-capture note board or a keep-alive study web page. It appears in the left sidebar right away.',
+                  )}
                 </p>
               </div>
 
               {/* 类型选择 */}
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2" role="group" aria-label="栏目类型">
+              <div
+                className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+                role="group"
+                aria-label={t('栏目类型', 'Tab type')}
+              >
                 <button
                   type="button"
                   aria-pressed={kind === 'board'}
@@ -891,13 +947,16 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
                   </span>
                   <span className="min-w-0">
                     <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--ink-primary)]">
-                      自由笔记清单板
+                      {t('自由笔记清单板', 'Free-form Note Board')}
                       {kind === 'board' && (
                         <Check className="h-3.5 w-3.5 text-[var(--ink-primary)]" aria-hidden="true" />
                       )}
                     </span>
                     <span className="mt-0.5 block text-[11px] leading-relaxed text-[var(--ink-muted)]">
-                      单词卡片、口语打卡、踩坑笔记、论文灵感，随手记随手勾
+                      {t(
+                        '单词卡片、口语打卡、踩坑笔记、论文灵感，随手记随手勾',
+                        'Vocab cards, speaking streaks, pitfalls, paper ideas — jot down and check off anytime',
+                      )}
                     </span>
                   </span>
                 </button>
@@ -923,13 +982,16 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
                   </span>
                   <span className="min-w-0">
                     <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--ink-primary)]">
-                      常驻学习网页
+                      {t('常驻学习网页', 'Pinned Study Web Page')}
                       {kind === 'web' && (
                         <Check className="h-3.5 w-3.5 text-[var(--ink-primary)]" aria-hidden="true" />
                       )}
                     </span>
                     <span className="mt-0.5 block text-[11px] leading-relaxed text-[var(--ink-muted)]">
-                      词典、翻译、AnkiWeb、GitHub，切换页面时后台常驻不重载
+                      {t(
+                        '词典、翻译、AnkiWeb、GitHub，切换页面时后台常驻不重载',
+                        'Dictionaries, translation, AnkiWeb, GitHub — stays alive in the background when you switch tabs',
+                      )}
                     </span>
                   </span>
                 </button>
@@ -939,10 +1001,10 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
               {kind === 'web' && (
                 <div className="flex flex-col gap-2">
                   <span className="text-[11px] font-medium text-[var(--ink-secondary)]">
-                    常用学习网页 · 点一下自动填好
+                    {t('常用学习网页 · 点一下自动填好', 'Popular study sites · click to autofill')}
                   </span>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {WEB_SHORTCUTS.map((shortcut) => {
+                    {webShortcuts.map((shortcut) => {
                       const Icon = resolvePluginIcon({ id: shortcut.title, icon: shortcut.icon });
                       const selected = tabTitle === shortcut.title && tabUrl === shortcut.url;
                       return (
@@ -950,7 +1012,7 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
                           key={shortcut.title}
                           type="button"
                           onClick={() => applyShortcut(shortcut)}
-                          title={shortcut.description}
+                          title={shortcut.desc}
                           className="pressable flex cursor-pointer flex-col items-start gap-1.5 rounded-[12px] p-2.5 text-left transition-colors"
                           style={{
                             backgroundColor: selected
@@ -971,7 +1033,7 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
                             {shortcut.title}
                           </span>
                           <span className="line-clamp-1 text-[10px] text-[var(--ink-muted)]">
-                            {shortcut.description}
+                            {shortcut.desc}
                           </span>
                         </button>
                       );
@@ -984,13 +1046,17 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
               <div className="flex flex-col gap-3">
                 <label className="flex flex-col gap-1">
                   <span className="text-[11.5px] font-medium text-[var(--ink-secondary)]">
-                    栏目名称
+                    {t('栏目名称', 'Tab Name')}
                   </span>
                   <input
                     type="text"
                     value={tabTitle}
                     onChange={(event) => setTabTitle(event.target.value)}
-                    placeholder={kind === 'web' ? '例如：剑桥词典' : '例如：词句速记板 / 项目看板'}
+                    placeholder={
+                      kind === 'web'
+                        ? t('例如：剑桥词典', 'e.g. Cambridge Dictionary')
+                        : t('例如：词句速记板 / 项目看板', 'e.g. Phrase Notes / Project Board')
+                    }
                     className="soft-pill-inset h-10 rounded-[11px] px-3 text-xs text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)] focus:shadow-[inset_0_0_0_1.5px_var(--ink-primary)]"
                   />
                 </label>
@@ -998,13 +1064,13 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
                 {kind === 'web' ? (
                   <label className="flex flex-col gap-1">
                     <span className="text-[11.5px] font-medium text-[var(--ink-secondary)]">
-                      网页地址（URL）
+                      {t('网页地址（URL）', 'Web Address (URL)')}
                     </span>
                     <input
                       type="text"
                       value={tabUrl}
                       onChange={(event) => setTabUrl(event.target.value)}
-                      placeholder="https://dictionary.cambridge.org/zhs/"
+                      placeholder={webShortcuts[0]?.url || 'https://dictionary.cambridge.org/'}
                       spellCheck={false}
                       autoComplete="off"
                       className="soft-pill-inset h-10 rounded-[11px] px-3 font-mono text-xs text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)] focus:shadow-[inset_0_0_0_1.5px_var(--ink-primary)]"
@@ -1013,13 +1079,16 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
                 ) : (
                   <label className="flex flex-col gap-1">
                     <span className="text-[11.5px] font-medium text-[var(--ink-secondary)]">
-                      简介（可选）
+                      {t('简介（可选）', 'Description (optional)')}
                     </span>
                     <input
                       type="text"
                       value={tabDescription}
                       onChange={(event) => setTabDescription(event.target.value)}
-                      placeholder="例如：记录高频英语地道表达与例句"
+                      placeholder={t(
+                        '例如：记录高频英语地道表达与例句',
+                        'e.g. Collect high-frequency expressions and example sentences',
+                      )}
                       className="soft-pill-inset h-10 rounded-[11px] px-3 text-xs text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)] focus:shadow-[inset_0_0_0_1.5px_var(--ink-primary)]"
                     />
                   </label>
@@ -1029,8 +1098,14 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <span className="text-[10.5px] leading-relaxed text-[var(--ink-muted)]">
                   {kind === 'web'
-                    ? '添加后会常驻左侧栏（Keep-Alive），切去看资料再切回来也不会刷新中断。'
-                    : '添加后可直接在左侧栏的笔记板里新建卡片、勾选完成，数据只保存在本机。'}
+                    ? t(
+                        '添加后会常驻左侧栏（Keep-Alive），切去看资料再切回来也不会刷新中断。',
+                        'Once added, it stays pinned in the left sidebar (Keep-Alive) and will not reload when you switch away and back.',
+                      )
+                    : t(
+                        '添加后可直接在左侧栏的笔记板里新建卡片、勾选完成，数据只保存在本机。',
+                        'Once added, create cards and check them off right from the sidebar board. All data stays on this device.',
+                      )}
                 </span>
                 <button
                   type="submit"
@@ -1042,7 +1117,9 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
                   ) : (
                     <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
-                  <span>{creatingTab ? '正在添加…' : '添加到侧边栏'}</span>
+                  <span>
+                    {creatingTab ? t('正在添加…', 'Adding…') : t('添加到侧边栏', 'Add to Sidebar')}
+                  </span>
                 </button>
               </div>
             </form>

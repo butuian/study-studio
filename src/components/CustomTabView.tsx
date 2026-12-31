@@ -31,6 +31,7 @@ import {
 import type { CustomBoardCard, CustomTabItem } from '../types/studio';
 import type { ElectronWebviewElement } from '../types/webview';
 import { buildBiliAmbientScript } from '../lib/bilibiliAmbient';
+import { useI18n } from '../lib/i18n';
 import { SPRING_PILL } from '../lib/motion';
 
 export interface CustomTabViewProps {
@@ -50,6 +51,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
   onAskAi,
   onRemoveTab,
 }) => {
+  const { t } = useI18n();
   const webviewRef = useRef<ElectronWebviewElement | null>(null);
   const initialSrcRef = useRef<string>(tab.url || 'https://excalidraw.com');
   const [urlDraft, setUrlDraft] = useState(tab.url || 'https://excalidraw.com');
@@ -128,14 +130,16 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
     setSearch('');
   }, [tab.id]);
 
+  const defaultTag = t('记录', 'Notes');
+
   const allTags = useMemo(() => {
     const counts = new Map<string, number>();
     for (const c of cards) {
-      const t = (c.tag || '记录').trim();
-      counts.set(t, (counts.get(t) ?? 0) + 1);
+      const tagName = (c.tag || defaultTag).trim();
+      counts.set(tagName, (counts.get(tagName) ?? 0) + 1);
     }
     return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
-  }, [cards]);
+  }, [cards, defaultTag]);
 
   const statusCounts = useMemo(() => {
     let done = 0;
@@ -154,7 +158,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
     return cards.filter((c) => {
       if (statusFilter === 'active' && c.done) return false;
       if (statusFilter === 'done' && !c.done) return false;
-      if (selectedTag !== 'all' && (c.tag || '记录').trim() !== selectedTag) {
+      if (selectedTag !== 'all' && (c.tag || defaultTag).trim() !== selectedTag) {
         return false;
       }
       if (!q) return true;
@@ -164,7 +168,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
         c.tag.toLowerCase().includes(q)
       );
     });
-  }, [cards, search, selectedTag, statusFilter]);
+  }, [cards, defaultTag, search, selectedTag, statusFilter]);
 
   if (tab.kind === 'web') {
     const handleNavigate = (e: React.FormEvent) => {
@@ -189,7 +193,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
               type="button"
               onClick={() => webviewRef.current?.goBack()}
               className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-              title="后退"
+              title={t('后退', 'Back')}
             >
               <ArrowLeft className="h-3.5 w-3.5" />
             </button>
@@ -197,7 +201,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
               type="button"
               onClick={() => webviewRef.current?.goForward()}
               className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-              title="前进"
+              title={t('前进', 'Forward')}
             >
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
@@ -205,7 +209,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
               type="button"
               onClick={() => webviewRef.current?.reload()}
               className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-              title="刷新"
+              title={t('刷新', 'Reload')}
             >
               <RefreshCw className="h-3.5 w-3.5" />
             </button>
@@ -224,7 +228,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
               type="button"
               onClick={() => void window.study.openExternalFile(activeUrl)}
               className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-              title="在系统浏览器打开"
+              title={t('在系统浏览器打开', 'Open in system browser')}
             >
               <ExternalLink className="h-3.5 w-3.5" />
             </button>
@@ -232,7 +236,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
               type="button"
               onClick={onRemoveTab}
               className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--tone-terracotta)]"
-              title="移除此自定义栏目"
+              title={t('移除此自定义栏目', 'Remove this custom tab')}
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>
@@ -260,7 +264,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
       id: `card_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       title: titleInput.trim(),
       content: contentInput.trim(),
-      tag: tagInput.trim() || (selectedTag !== 'all' ? selectedTag : '记录'),
+      tag: tagInput.trim() || (selectedTag !== 'all' ? selectedTag : defaultTag),
       done: false,
       createdAt: new Date().toISOString(),
     };
@@ -290,7 +294,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
           ? {
               ...c,
               title: trimmedTitle,
-              tag: editTag.trim() || '记录',
+              tag: editTag.trim() || defaultTag,
               content: editContent.trim(),
             }
           : c,
@@ -300,9 +304,9 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
   };
 
   const statusTabs: Array<{ id: BoardStatusFilter; label: string; count: number }> = [
-    { id: 'all', label: '全部', count: statusCounts.all },
-    { id: 'active', label: '进行中', count: statusCounts.active },
-    { id: 'done', label: '已完成', count: statusCounts.done },
+    { id: 'all', label: t('全部', 'All'), count: statusCounts.all },
+    { id: 'active', label: t('进行中', 'In Progress'), count: statusCounts.active },
+    { id: 'done', label: t('已完成', 'Done'), count: statusCounts.done },
   ];
 
   return (
@@ -315,7 +319,10 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
           </h1>
           <p className="mt-1 text-[12.5px] text-[var(--ink-secondary)]">
             {tab.description ||
-              'Notion 风格自由卡片与快编清单板 · 本地持久化，支持随时展开编辑与一键问 AI'}
+              t(
+                'Notion 风格自由卡片与快编清单板 · 本地持久化，支持随时展开编辑与一键问 AI',
+                'Notion-style free-form cards and quick lists · Stored locally, expand to edit anytime, and ask AI in one click',
+              )}
           </p>
         </div>
 
@@ -325,7 +332,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜索卡片或标签…"
+              placeholder={t('搜索卡片或标签…', 'Search cards or tags…')}
               className="selectable w-full min-w-0 bg-transparent text-[12px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]/75"
             />
             {search && (
@@ -343,10 +350,10 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
             type="button"
             onClick={onRemoveTab}
             className="pressable inline-flex h-8.5 cursor-pointer items-center gap-1.5 rounded-[9px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3 text-[12px] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--tone-terracotta)]"
-            title="删除此栏目"
+            title={t('删除此栏目', 'Delete this tab')}
           >
             <Trash2 className="h-3.5 w-3.5" />
-            <span>移除栏目</span>
+            <span>{t('移除栏目', 'Remove Tab')}</span>
           </button>
         </div>
       </header>
@@ -401,7 +408,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
                   : undefined
               }
             >
-              全部标签
+              {t('全部标签', 'All Tags')}
             </button>
             {allTags.map(([tag, count]) => {
               const active = selectedTag === tag;
@@ -445,7 +452,10 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
             <input
               value={titleInput}
               onChange={(e) => setTitleInput(e.target.value)}
-              placeholder={`快速新增一条「${tab.title}」卡片（回车立即保存）…`}
+              placeholder={t(
+                `快速新增一条「${tab.title}」卡片（回车立即保存）…`,
+                `Quickly add a card to “${tab.title}” (Enter to save)…`,
+              )}
               className="selectable h-8 w-full bg-transparent text-[13.5px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]/70"
             />
           </div>
@@ -453,7 +463,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
           <input
             value={tagInput}
             onChange={(e) => setTagInput(e.target.value)}
-            placeholder="标签"
+            placeholder={t('标签', 'Tag')}
             className="selectable h-8 w-[104px] rounded-[8px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 text-[12px] text-[var(--ink-primary)] outline-none focus:border-[var(--border-strong)]"
           />
 
@@ -466,7 +476,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
                 : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
             }`}
           >
-            <span>补充详情</span>
+            <span>{t('补充详情', 'Add Details')}</span>
             <ChevronDown
               className="h-3 w-3 transition-transform duration-150"
               style={{ transform: showAddDetail ? 'rotate(180deg)' : 'rotate(0deg)' }}
@@ -483,7 +493,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
             }}
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>新增</span>
+            <span>{t('新增', 'Add')}</span>
           </button>
         </div>
 
@@ -507,7 +517,10 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
                       handleAddCard(e as unknown as React.FormEvent);
                     }
                   }}
-                  placeholder="补充详细例句、推导步骤、链接或灵感（Ctrl+Enter 快捷提交）…"
+                  placeholder={t(
+                    '补充详细例句、推导步骤、链接或灵感（Ctrl+Enter 快捷提交）…',
+                    'Add examples, derivations, links, or ideas (Ctrl+Enter to submit)…',
+                  )}
                   className="selectable w-full resize-none rounded-[9px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/75 p-2.5 text-[12.5px] leading-relaxed text-[var(--ink-primary)] outline-none focus:border-[var(--border-strong)]"
                 />
               </div>
@@ -520,12 +533,18 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
       {filteredCards.length === 0 ? (
         <section className="notion-surface flex flex-col items-center rounded-[16px] p-10 text-center">
           <p className="text-[14.5px] font-semibold text-[var(--ink-primary)]">
-            {cards.length === 0 ? '这里还是空的' : '当前筛选下没有匹配的卡片'}
+            {cards.length === 0 ? t('这里还是空的', 'Nothing here yet') : t('当前筛选下没有匹配的卡片', 'No cards match the current filters')}
           </p>
           <p className="mt-1 text-[12.5px] text-[var(--ink-muted)]">
             {cards.length === 0
-              ? '在上方快编行输入标题按回车即可记一条，点击任意卡片可展开原位编辑。'
-              : '尝试清空搜索关键词或切换上方的状态与标签筛选。'}
+              ? t(
+                  '在上方快编行输入标题按回车即可记一条，点击任意卡片可展开原位编辑。',
+                  'Type a title in the quick-add bar above and press Enter to save one. Click any card to edit it in place.',
+                )
+              : t(
+                  '尝试清空搜索关键词或切换上方的状态与标签筛选。',
+                  'Try clearing the search or switching the status and tag filters above.',
+                )}
           </p>
         </section>
       ) : (
@@ -552,13 +571,13 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
                           setEditingCardId(null);
                         }
                       }}
-                      placeholder="卡片标题"
+                      placeholder={t('卡片标题', 'Card title')}
                       className="selectable min-w-0 flex-1 bg-transparent text-[14px] font-semibold text-[var(--ink-primary)] outline-none"
                     />
                     <input
                       value={editTag}
                       onChange={(e) => setEditTag(e.target.value)}
-                      placeholder="标签"
+                      placeholder={t('标签', 'Tag')}
                       className="selectable h-6.5 w-[88px] rounded-[6px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2 text-[11px] text-[var(--ink-primary)] outline-none"
                     />
                   </div>
@@ -575,19 +594,24 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
                         setEditingCardId(null);
                       }
                     }}
-                    placeholder="详细内容、例句、推导步骤或补充备注…"
+                    placeholder={t(
+                      '详细内容、例句、推导步骤或补充备注…',
+                      'Details, examples, derivations, or notes…',
+                    )}
                     className="selectable w-full resize-none rounded-[9px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/75 p-2.5 text-[12.5px] leading-relaxed text-[var(--ink-primary)] outline-none focus:border-[var(--border-strong)]"
                   />
 
                   <div className="flex items-center justify-between pt-1 text-[11px]">
-                    <span className="text-[var(--ink-muted)]">Ctrl+Enter 保存 · Esc 取消</span>
+                    <span className="text-[var(--ink-muted)]">
+                      {t('Ctrl+Enter 保存 · Esc 取消', 'Ctrl+Enter to save · Esc to cancel')}
+                    </span>
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => setEditingCardId(null)}
                         className="pressable h-7 cursor-pointer rounded-[7px] px-2.5 text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)]"
                       >
-                        取消
+                        {t('取消', 'Cancel')}
                       </button>
                       <button
                         type="button"
@@ -598,7 +622,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
                           color: 'var(--surface-solid)',
                         }}
                       >
-                        保存修改
+                        {t('保存修改', 'Save Changes')}
                       </button>
                     </div>
                   </div>
@@ -633,7 +657,11 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
                           : 'transparent',
                         color: card.done ? 'var(--surface-solid)' : 'transparent',
                       }}
-                      aria-label={card.done ? '标记未完成' : '标记已完成'}
+                      aria-label={
+                        card.done
+                          ? t('标记未完成', 'Mark as not done')
+                          : t('标记已完成', 'Mark as done')
+                      }
                     >
                       <Check className="h-3 w-3" strokeWidth={3} />
                     </button>
@@ -641,7 +669,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
                     <div
                       onClick={() => startEditCard(card)}
                       className="min-w-0 flex-1 cursor-text"
-                      title="点击展开原位编辑"
+                      title={t('点击展开原位编辑', 'Click to edit in place')}
                     >
                       <h3
                         className={`text-[14px] font-semibold leading-snug ${
@@ -658,7 +686,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
                         </p>
                       ) : (
                         <p className="mt-1 text-[11.5px] text-[var(--ink-muted)]/60 opacity-0 transition-opacity group-hover/card:opacity-100">
-                          点击补充详细笔记…
+                          {t('点击补充详细笔记…', 'Click to add details…')}
                         </p>
                       )}
                     </div>
@@ -669,7 +697,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
                       type="button"
                       onClick={() => startEditCard(card)}
                       className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                      title="编辑卡片"
+                      title={t('编辑卡片', 'Edit card')}
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
@@ -677,7 +705,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
                       type="button"
                       onClick={() => onSaveCards(cards.filter((c) => c.id !== card.id))}
                       className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--tone-terracotta)]"
-                      title="删除卡片"
+                      title={t('删除卡片', 'Delete card')}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -700,13 +728,16 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
                     type="button"
                     onClick={() =>
                       onAskAi(
-                        `请围绕我「${tab.title}」里的这条笔记帮我延展讲解或出练习：\n标题：${card.title}\n内容：${card.content || '无'}`,
+                        t(
+                          `请围绕我「${tab.title}」里的这条笔记帮我延展讲解或出练习：\n标题：${card.title}\n内容：${card.content || '无'}`,
+                          `Help me expand on this note in “${tab.title}” with an explanation or practice questions:\nTitle: ${card.title}\nContent: ${card.content || '(none)'}`,
+                        ),
                       )
                     }
                     className="pressable inline-flex cursor-pointer items-center gap-1 rounded-[7px] px-2 py-1 font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
                   >
                     <Sparkles className="h-3 w-3" />
-                    <span>问 AI</span>
+                    <span>{t('问 AI', 'Ask AI')}</span>
                   </button>
                 </div>
               </article>

@@ -1,3 +1,7 @@
+<p align="right">
+  <a href="./README.en.md">English</a> &nbsp;|&nbsp; <strong>简体中文</strong>
+</p>
+
 # Study Studio
 
 > **纯本地优先、开源、极简可定制的一体化桌面学习工作台。**

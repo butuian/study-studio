@@ -11,6 +11,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { BookmarkPlus, RotateCcw, Sparkles, X } from 'lucide-react';
 import type { CaptureRect } from '../types/studio';
 import { POPOVER_ENTER, POPOVER_EXIT } from '../lib/motion';
+import { useI18n } from '../lib/i18n';
 
 export interface RegionCaptureOverlayProps {
   active: boolean;
@@ -19,10 +20,11 @@ export interface RegionCaptureOverlayProps {
 }
 
 const MIN_SELECTION_PX = 16;
-const TOOLBAR_EST_WIDTH = 344;
+const TOOLBAR_EST_WIDTH = 384;
 const TOOLBAR_EST_HEIGHT = 48;
 
 export function RegionCaptureOverlay({ active, onCancel, onConfirm }: RegionCaptureOverlayProps) {
+  const { t } = useI18n();
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const startPointRef = useRef<{ x: number; y: number } | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -161,7 +163,7 @@ export function RegionCaptureOverlay({ active, onCancel, onConfirm }: RegionCapt
           style={{ cursor: hasValidRect ? 'default' : 'crosshair' }}
           role="dialog"
           aria-modal="true"
-          aria-label="框选截题"
+          aria-label={t('框选截题', 'Region snipper')}
         >
           {/* Dim mask: single light backdrop when idle, 4-panel cutout while selecting */}
           {!rect || rect.width === 0 || rect.height === 0 ? (
@@ -209,8 +211,14 @@ export function RegionCaptureOverlay({ active, onCancel, onConfirm }: RegionCapt
                 style={{ backgroundColor: 'var(--accent-primary)' }}
               />
               <span className="font-medium">
-                {hasValidRect ? '已框选题目区域，选择下一步操作' : '按住鼠标左键拖拽框选题目区域'}
+                {hasValidRect
+                  ? t('已框选题目区域，选择下一步操作', 'Area selected — choose an action below')
+                  : t(
+                      '按住鼠标左键拖拽框选题目区域',
+                      'Drag to select an area',
+                    )}
               </span>
+              {' '}
               <span
                 className="rounded px-1.5 py-0.5 text-[11px] tabular-nums"
                 style={{
@@ -218,7 +226,7 @@ export function RegionCaptureOverlay({ active, onCancel, onConfirm }: RegionCapt
                   color: 'var(--ink-muted)',
                 }}
               >
-                Esc 取消
+                {t('Esc 取消', '· Esc to cancel')}
               </span>
             </div>
           </div>
@@ -288,7 +296,7 @@ export function RegionCaptureOverlay({ active, onCancel, onConfirm }: RegionCapt
                   style={{ backgroundColor: 'var(--accent-primary)' }}
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>截此区域问 AI</span>
+                  <span>{t('截此区域问 AI', 'Snip to AI')}</span>
                 </button>
                 <button
                   type="button"
@@ -301,18 +309,18 @@ export function RegionCaptureOverlay({ active, onCancel, onConfirm }: RegionCapt
                   }}
                 >
                   <BookmarkPlus className="h-3.5 w-3.5" style={{ color: 'var(--accent-warm)' }} />
-                  <span>截此题存错题本</span>
+                  <span>{t('截此题存错题本', 'Save to Mistakes')}</span>
                 </button>
                 <div className="mx-0.5 h-5 w-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
                 <button
                   type="button"
                   onClick={resetSelection}
-                  title="重选区域"
+                  title={t('重选区域', 'Reselect area')}
                   className="pressable inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs transition-colors"
                   style={{ color: 'var(--ink-secondary)' }}
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span>重选</span>
+                  <span>{t('重选', 'Reselect')}</span>
                 </button>
                 <button
                   type="button"
@@ -320,7 +328,8 @@ export function RegionCaptureOverlay({ active, onCancel, onConfirm }: RegionCapt
                     resetSelection();
                     onCancel();
                   }}
-                  title="取消 (Esc)"
+                  title={t('取消 (Esc)', 'Cancel (Esc)')}
+                  aria-label={t('取消 (Esc)', 'Cancel (Esc)')}
                   className="pressable inline-flex items-center rounded-lg p-1.5 transition-colors"
                   style={{ color: 'var(--ink-muted)' }}
                 >

@@ -50,6 +50,7 @@ import type {
   TaskImportDraft,
 } from '../types/plugin';
 import { todayIso } from '../lib/format';
+import { useI18n } from '../lib/i18n';
 import { EASE_OUT_STRONG, POPOVER_ENTER } from '../lib/motion';
 import { studyEventBus } from '../core/eventBus';
 import {
@@ -89,32 +90,67 @@ export interface UnifiedImportModalProps {
 const EMPTY_SELECTION: ReadonlySet<number> = new Set<number>();
 const NO_DRAFT: Record<SourceTabId, TaskImportDraft | null> = { bilibili: null, local: null, text: null };
 
-const IMPORT_TABS: Array<{ id: UnifiedImportTabId; label: string; icon: LucideIcon }> = [
-  { id: 'bilibili', label: 'B 站课程', icon: Tv },
-  { id: 'local', label: '本地课程', icon: FolderOpen },
-  { id: 'text', label: '清单 / JSON', icon: ListChecks },
-  { id: 'files', label: '导入资料文件', icon: Layers },
+const IMPORT_TABS: Array<{ id: UnifiedImportTabId; labelZh: string; labelEn: string; icon: LucideIcon }> = [
+  { id: 'bilibili', labelZh: 'B 站课程', labelEn: 'Bilibili Course', icon: Tv },
+  { id: 'local', labelZh: '本地课程', labelEn: 'Local Course', icon: FolderOpen },
+  { id: 'text', labelZh: '清单 / JSON', labelEn: 'List / JSON', icon: ListChecks },
+  { id: 'files', labelZh: '导入资料文件', labelEn: 'Import Files', icon: Layers },
 ];
 
-const IMPORT_MODES: Array<{ id: ImportMode; label: string; hint: string; icon: LucideIcon }> = [
+const IMPORT_MODES: Array<{
+  id: ImportMode;
+  labelZh: string;
+  labelEn: string;
+  hintZh: string;
+  hintEn: string;
+  icon: LucideIcon;
+}> = [
   {
     id: 'append',
-    label: '追加到现有计划',
-    hint: '保留原有任务，只把本次勾选的内容排进每天剩余时间。',
+    labelZh: '追加到现有计划',
+    labelEn: 'Append to Current Plan',
+    hintZh: '保留原有任务，只把本次勾选的内容排进每天剩余时间。',
+    hintEn: 'Keep existing tasks and schedule only the selected items into each day\'s remaining time.',
     icon: PlusCircle,
   },
   {
     id: 'replace',
-    label: '替换生成新计划',
-    hint: '替换模式会以本次勾选的内容重新生成整份排期，原有计划将被覆盖。',
+    labelZh: '替换生成新计划',
+    labelEn: 'Replace with New Plan',
+    hintZh: '替换模式会以本次勾选的内容重新生成整份排期，原有计划将被覆盖。',
+    hintEn: 'Replace mode rebuilds the entire schedule from the selected items and overwrites the existing plan.',
     icon: RefreshCw,
   },
 ];
 
-const LOCAL_GUIDE_STEPS: Array<{ step: string; title: string; desc: string }> = [
-  { step: '01', title: '选择课程文件夹', desc: '支持多级目录，自动按文件夹拆成课程单元' },
-  { step: '02', title: '关联 PDF 讲义', desc: '同名教材 / 练习册会自动挂到对应单元' },
-  { step: '03', title: '勾选并排入计划', desc: '每个视频都带本地播放地址与预计时长' },
+const LOCAL_GUIDE_STEPS: Array<{
+  step: string;
+  titleZh: string;
+  titleEn: string;
+  descZh: string;
+  descEn: string;
+}> = [
+  {
+    step: '01',
+    titleZh: '选择课程文件夹',
+    titleEn: 'Choose a course folder',
+    descZh: '支持多级目录，自动按文件夹拆成课程单元',
+    descEn: 'Nested folders are supported and split into course units automatically',
+  },
+  {
+    step: '02',
+    titleZh: '关联 PDF 讲义',
+    titleEn: 'Link PDF handouts',
+    descZh: '同名教材 / 练习册会自动挂到对应单元',
+    descEn: 'Textbooks and workbooks with matching names are attached to their units',
+  },
+  {
+    step: '03',
+    titleZh: '勾选并排入计划',
+    titleEn: 'Select and add to plan',
+    descZh: '每个视频都带本地播放地址与预计时长',
+    descEn: 'Every video comes with a local playback path and estimated duration',
+  },
 ];
 
 /** 每天学习时长约束在 15–480 分钟 */
@@ -123,9 +159,15 @@ function clampDailyMinutes(value: number): number {
   return Math.min(480, Math.max(15, Math.round(numeric)));
 }
 
-/** 将分钟总数格式化为中文时长，例如「1 小时 30 分钟」 */
-function formatTotalMinutes(totalMin: number): string {
+/** 将分钟总数格式化为当前语言时长，例如「1 小时 30 分钟」/ "1 hr 30 min" */
+function formatTotalMinutes(totalMin: number, isEn: boolean): string {
   const mins = Math.max(0, Math.round(Number.isFinite(totalMin) ? totalMin : 0));
+  if (isEn) {
+    if (mins < 60) return `${mins} min`;
+    const hours = Math.floor(mins / 60);
+    const rest = mins % 60;
+    return rest > 0 ? `${hours} hr ${rest} min` : `${hours} hr`;
+  }
   if (mins < 60) return `${mins} 分钟`;
   const hours = Math.floor(mins / 60);
   const rest = mins % 60;
@@ -134,6 +176,35 @@ function formatTotalMinutes(totalMin: number): string {
 
 function errorMessageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+const CJK_PATTERN = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/;
+
+/** 英文模式下屏蔽底层仍为中文的异常文案，避免中文泄漏 */
+function localizedErrorMessage(error: unknown, isEn: boolean, fallbackEn: string): string {
+  const raw = errorMessageOf(error);
+  if (isEn && CJK_PATTERN.test(raw)) return fallbackEn;
+  return raw;
+}
+
+/** 英文化主进程返回的文件导入摘要（当摘要仍为中文时按结构化字段重建） */
+function englishFileSummary(summary: FileImportSummary): string {
+  const parts: string[] = [];
+  if (summary.importedCount > 0) {
+    parts.push(`Imported ${summary.importedCount} item${summary.importedCount === 1 ? '' : 's'}`);
+  } else {
+    parts.push(summary.kind === 'unknown' ? 'No files were selected' : 'No files were imported');
+  }
+  if ((summary.addedFolders?.length ?? 0) > 0) {
+    parts.push(`Added ${summary.addedFolders!.length} folder${summary.addedFolders!.length === 1 ? '' : 's'}`);
+  }
+  if ((summary.addedBooks?.length ?? 0) > 0) {
+    parts.push(`Linked ${summary.addedBooks!.length} PDF${summary.addedBooks!.length === 1 ? '' : 's'}`);
+  }
+  if (summary.scheduleUpdated) parts.push('Study plan updated (can be undone)');
+  if (summary.catalogUpdated) parts.push('Library refreshed');
+  if (summary.mistakeImageDataUrl) parts.push('Screenshot ready — save it to your review book or send it to AI');
+  return parts.join(' · ');
 }
 
 /** 由 initialPreview 直接生成 B 站草稿（用于首帧即进入预览勾选态，避免闪一下空态） */
@@ -237,11 +308,13 @@ const DraftConfirmPanel: React.FC<DraftConfirmPanelProps> = ({
   onSelectAll,
   onInvertSelection,
 }) => {
+  const { t } = useI18n();
   const selectedCount = useMemo(
     () => draft.items.reduce((count, _item, index) => count + (selected.has(index) ? 1 : 0), 0),
     [draft.items, selected],
   );
-  const activeModeHint = IMPORT_MODES.find((option) => option.id === mode)?.hint ?? '';
+  const activeMode = IMPORT_MODES.find((option) => option.id === mode);
+  const activeModeHint = activeMode ? t(activeMode.hintZh, activeMode.hintEn) : '';
   const isRawSchedule = useMemo(() => {
     const raw = draft.rawSchedule;
     return !!raw && typeof raw === 'object' && Array.isArray((raw as { days?: unknown }).days);
@@ -249,16 +322,21 @@ const DraftConfirmPanel: React.FC<DraftConfirmPanelProps> = ({
 
   return (
     <section
-      aria-label="排期确认"
+      aria-label={t('排期确认', 'Schedule Confirmation')}
       className="mt-4 rounded-[18px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-4"
     >
       {/* 勾选工具条 */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <CalendarPlus className="h-4 w-4 text-[var(--accent-primary)]" />
-          <h3 className="text-[13px] font-semibold text-[var(--ink-primary)]">排期确认</h3>
+          <h3 className="text-[13px] font-semibold text-[var(--ink-primary)]">
+            {t('排期确认', 'Schedule Confirmation')}
+          </h3>
           <span className="tabular-nums rounded-full bg-[var(--surface-solid)] px-2 py-0.5 text-[11px] text-[var(--ink-secondary)]">
-            已选 {selectedCount} / {draft.items.length} 项
+            {t(
+              `已选 ${selectedCount} / ${draft.items.length} 项`,
+              `Selected ${selectedCount} / ${draft.items.length}`,
+            )}
           </span>
         </div>
         <div className="flex items-center gap-1.5">
@@ -267,14 +345,14 @@ const DraftConfirmPanel: React.FC<DraftConfirmPanelProps> = ({
             onClick={onSelectAll}
             className="soft-pill-inset pressable h-7 cursor-pointer rounded-full px-2.5 text-[11px] hover:text-[var(--ink-primary)]"
           >
-            全选
+            {t('全选', 'Select All')}
           </button>
           <button
             type="button"
             onClick={onInvertSelection}
             className="soft-pill-inset pressable h-7 cursor-pointer rounded-full px-2.5 text-[11px] hover:text-[var(--ink-primary)]"
           >
-            反选
+            {t('反选', 'Invert')}
           </button>
         </div>
       </div>
@@ -318,7 +396,7 @@ const DraftConfirmPanel: React.FC<DraftConfirmPanelProps> = ({
               </span>
               <span className="inline-flex shrink-0 items-center gap-1 tabular-nums text-[11px] text-[var(--ink-muted)]">
                 <Clock className="h-3 w-3" />
-                {item.estimatedMin} 分钟
+                {t(`${item.estimatedMin} 分钟`, `${item.estimatedMin} min`)}
               </span>
             </button>
           );
@@ -328,20 +406,26 @@ const DraftConfirmPanel: React.FC<DraftConfirmPanelProps> = ({
       {/* 开始日期 / 每天时长 / 导入方式 */}
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="block space-y-1.5">
-          <span className="block text-[11.5px] font-medium text-[var(--ink-secondary)]">开始日期</span>
+          <span className="block text-[11.5px] font-medium text-[var(--ink-secondary)]">
+            {t('开始日期', 'Start Date')}
+          </span>
           <input
             type="date"
             value={startDate}
             onChange={(e) => onStartDateChange(e.target.value)}
-            aria-label="开始日期"
+            aria-label={t('开始日期', 'Start Date')}
             className="soft-pill-inset h-9 w-full rounded-[10px] px-3 font-mono text-xs text-[var(--ink-primary)] outline-none"
           />
         </label>
 
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[11.5px]">
-            <span className="font-medium text-[var(--ink-secondary)]">每天学习时长</span>
-            <span className="tabular-nums font-semibold text-[var(--ink-primary)]">{dailyMinutes} 分钟</span>
+            <span className="font-medium text-[var(--ink-secondary)]">
+              {t('每天学习时长', 'Daily Study Time')}
+            </span>
+            <span className="tabular-nums font-semibold text-[var(--ink-primary)]">
+              {t(`${dailyMinutes} 分钟`, `${dailyMinutes} min`)}
+            </span>
           </div>
           <div
             className="flex h-9 items-center gap-2.5 rounded-[10px] px-3"
@@ -354,7 +438,7 @@ const DraftConfirmPanel: React.FC<DraftConfirmPanelProps> = ({
               step={15}
               value={dailyMinutes}
               onChange={(e) => onDailyMinutesChange(Number(e.target.value))}
-              aria-label="每天学习时长（分钟）"
+              aria-label={t('每天学习时长（分钟）', 'Daily study time (minutes)')}
               className="h-1.5 w-full cursor-pointer"
               style={{ accentColor: 'var(--accent-primary)' }}
             />
@@ -362,8 +446,14 @@ const DraftConfirmPanel: React.FC<DraftConfirmPanelProps> = ({
         </div>
 
         <div className="space-y-1.5 sm:col-span-2">
-          <span className="block text-[11.5px] font-medium text-[var(--ink-secondary)]">导入方式</span>
-          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2" role="radiogroup" aria-label="导入方式">
+          <span className="block text-[11.5px] font-medium text-[var(--ink-secondary)]">
+            {t('导入方式', 'Import Mode')}
+          </span>
+          <div
+            className="grid grid-cols-1 gap-1.5 sm:grid-cols-2"
+            role="radiogroup"
+            aria-label={t('导入方式', 'Import Mode')}
+          >
             {IMPORT_MODES.map((option) => {
               const active = mode === option.id;
               const ModeIcon = option.icon;
@@ -385,7 +475,7 @@ const DraftConfirmPanel: React.FC<DraftConfirmPanelProps> = ({
                   }}
                 >
                   <ModeIcon className="h-3.5 w-3.5" />
-                  <span>{option.label}</span>
+                  <span>{t(option.labelZh, option.labelEn)}</span>
                 </button>
               );
             })}
@@ -395,7 +485,10 @@ const DraftConfirmPanel: React.FC<DraftConfirmPanelProps> = ({
           )}
           {isRawSchedule && (
             <p className="pt-0.5 text-[11px] leading-relaxed text-[var(--ink-muted)]">
-              这是一份完整计划 JSON：将按其中的日期与任务块排入，未勾选的任务块会被剔除；开始日期与每天时长仅在无法识别原始日程时兜底。
+              {t(
+                '这是一份完整计划 JSON：将按其中的日期与任务块排入，未勾选的任务块会被剔除；开始日期与每天时长仅在无法识别原始日程时兜底。',
+                'This is a full plan JSON: it will be scheduled by its own dates and task blocks, and unchecked blocks are removed. Start date and daily time only serve as fallbacks when the original schedule cannot be recognized.',
+              )}
             </p>
           )}
         </div>
@@ -420,6 +513,7 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
   onPickFolders,
   onPickFiles,
 }) => {
+  const { isEn, t } = useI18n();
   const [activeTab, setActiveTab] = useState<UnifiedImportTabId>(() =>
     initialPreview ? 'bilibili' : initialTab ?? 'bilibili',
   );
@@ -490,23 +584,34 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
       setCommitError(null);
       try {
         if (!bilibiliTaskImporter.resolve) {
-          throw new Error('B 站导入器暂不可用');
+          throw new Error(t('B 站导入器暂不可用', 'The Bilibili importer is unavailable.'));
         }
         const next = await bilibiliTaskImporter.resolve(value);
         if (seq !== resolveSeqRef.current) return;
         if (next.items.length === 0) {
-          throw new Error('没有从该链接解析到可排期的课程分集');
+          throw new Error(
+            t(
+              '没有从该链接解析到可排期的课程分集',
+              'No schedulable course episodes were found at this link.',
+            ),
+          );
         }
         setDraftForTab('bilibili', next);
       } catch (error) {
         if (seq !== resolveSeqRef.current) return;
         setDraftForTab('bilibili', null);
-        setResolveError(errorMessageOf(error));
+        setResolveError(
+          localizedErrorMessage(
+            error,
+            isEn,
+            'Could not resolve this Bilibili link. Please check the URL and try again.',
+          ),
+        );
       } finally {
         if (seq === resolveSeqRef.current) setResolving(false);
       }
     },
-    [setDraftForTab],
+    [isEn, setDraftForTab, t],
   );
 
   // 打开弹窗（或 initial* 变化）时重置为初始状态；initialPreview 直接进入预览勾选态
@@ -645,6 +750,11 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
       !!fileResult.mistakeImageDataUrl ||
       (fileResult.addedBooks?.length ?? 0) > 0);
 
+  const displayFileMessage =
+    fileResult && isEn && CJK_PATTERN.test(fileResult.message)
+      ? englishFileSummary(fileResult)
+      : fileResult?.message ?? '';
+
   /* ------------------------------ 事件处理 ------------------------------ */
 
   const handleTabChange = (tab: UnifiedImportTabId) => {
@@ -693,14 +803,19 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
       if (nextDraft.items.length === 0) {
         setDraftForTab('local', null);
         setLocalError(
-          '所选文件夹里没有找到可排期的视频课程。请确认其中包含 .mp4 / .webm / .mkv / .mov 等视频文件，或换一个文件夹再试。',
+          t(
+            '所选文件夹里没有找到可排期的视频课程。请确认其中包含 .mp4 / .webm / .mkv / .mov 等视频文件，或换一个文件夹再试。',
+            'No schedulable video courses were found in the selected folder. Make sure it contains .mp4 / .webm / .mkv / .mov files, or try another folder.',
+          ),
         );
       } else {
         setDraftForTab('local', nextDraft);
       }
       setActiveTab('local');
     } catch (error) {
-      setLocalError(errorMessageOf(error));
+      setLocalError(
+        localizedErrorMessage(error, isEn, 'Could not scan this folder. Please try again.'),
+      );
     } finally {
       setPickingKind(null);
     }
@@ -718,7 +833,9 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
         setFileError(null);
       }
     } catch (error) {
-      setFileError(errorMessageOf(error));
+      setFileError(
+        localizedErrorMessage(error, isEn, 'Could not import the selected files. Please try again.'),
+      );
     } finally {
       setPickingKind(null);
     }
@@ -737,12 +854,22 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
 
     if (paths.length === 0) {
       setFileResult(null);
-      setFileError('未能读取拖入内容的本地路径（文件夹请使用上方「导入本地课程文件夹」卡片选择）。');
+      setFileError(
+        t(
+          '未能读取拖入内容的本地路径（文件夹请使用上方「导入本地课程文件夹」卡片选择）。',
+          'Could not read local paths for the dropped items (for folders, use the "Import Local Course Folder" card above).',
+        ),
+      );
       return;
     }
     if (typeof window === 'undefined' || !window.study?.importFiles) {
       setFileResult(null);
-      setFileError('当前环境不支持直接导入拖入的文件，请使用上方快捷卡片。');
+      setFileError(
+        t(
+          '当前环境不支持直接导入拖入的文件，请使用上方快捷卡片。',
+          'This environment does not support importing dropped files directly. Please use the cards above.',
+        ),
+      );
       return;
     }
 
@@ -760,7 +887,9 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
         });
       }
     } catch (error) {
-      setFileError(errorMessageOf(error));
+      setFileError(
+        localizedErrorMessage(error, isEn, 'Could not import the selected files. Please try again.'),
+      );
     } finally {
       setPickingKind(null);
     }
@@ -834,9 +963,11 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
         onClose();
         return;
       }
-      setCommitError('未能写入学习计划，请稍后重试。');
+      setCommitError(t('未能写入学习计划，请稍后重试。', 'Could not save the study plan. Please try again later.'));
     } catch (error) {
-      setCommitError(errorMessageOf(error));
+      setCommitError(
+        localizedErrorMessage(error, isEn, 'Could not save the study plan. Please try again later.'),
+      );
     }
     setCommitting(false);
   };
@@ -860,12 +991,19 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
               <FolderOpen className="h-4 w-4" />
             )}
           </span>
-          <span className="text-[13px] font-semibold leading-snug text-[var(--ink-primary)]">导入本地课程文件夹</span>
+          <span className="text-[13px] font-semibold leading-snug text-[var(--ink-primary)]">
+            {t('导入本地课程文件夹', 'Import Local Course Folder')}
+          </span>
           <span className="text-[11px] leading-relaxed text-[var(--ink-muted)]">
-            自动扫描视频并拆成课程单元，顺带关联同名 PDF 讲义
+            {t(
+              '自动扫描视频并拆成课程单元，顺带关联同名 PDF 讲义',
+              'Scan videos, split them into course units, and link matching PDF handouts',
+            )}
           </span>
           <span className="mt-auto inline-flex items-center gap-1 pt-1 text-[11px] font-medium text-[var(--accent-primary)]">
-            <span>{pickingKind === 'folder' ? '正在扫描…' : '选择文件夹'}</span>
+            <span>
+              {pickingKind === 'folder' ? t('正在扫描…', 'Scanning…') : t('选择文件夹', 'Choose Folder')}
+            </span>
             <ArrowRight className="h-3 w-3" />
           </span>
         </button>
@@ -880,12 +1018,19 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
           <span className="flex h-9 w-9 items-center justify-center rounded-[11px] bg-[var(--surface-solid)] text-[var(--accent-primary)]">
             {pickingKind === 'pdf' ? <Loader2 className="h-4 w-4 animate-spin" /> : <BookOpen className="h-4 w-4" />}
           </span>
-          <span className="text-[13px] font-semibold leading-snug text-[var(--ink-primary)]">导入 PDF 讲义</span>
+          <span className="text-[13px] font-semibold leading-snug text-[var(--ink-primary)]">
+            {t('导入 PDF 讲义', 'Import PDF Handouts')}
+          </span>
           <span className="text-[11px] leading-relaxed text-[var(--ink-muted)]">
-            加入教材 / 讲义资料库，在阅读器中双栏精读并关联课程单元
+            {t(
+              '加入教材 / 讲义资料库，在阅读器中双栏精读并关联课程单元',
+              'Add to the textbook / handout library, read in a two-pane view, and link to course units',
+            )}
           </span>
           <span className="mt-auto inline-flex items-center gap-1 pt-1 text-[11px] font-medium text-[var(--accent-primary)]">
-            <span>{pickingKind === 'pdf' ? '正在导入…' : '选择 PDF 文件'}</span>
+            <span>
+              {pickingKind === 'pdf' ? t('正在导入…', 'Importing…') : t('选择 PDF 文件', 'Choose PDF Files')}
+            </span>
             <ArrowRight className="h-3 w-3" />
           </span>
         </button>
@@ -901,13 +1046,18 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
             {pickingKind === 'plan' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileJson className="h-4 w-4" />}
           </span>
           <span className="text-[13px] font-semibold leading-snug text-[var(--ink-primary)]">
-            导入计划文件 (.json/.md/.txt)
+            {t('导入计划文件 (.json/.md/.txt)', 'Import Plan Files (.json/.md/.txt)')}
           </span>
           <span className="text-[11px] leading-relaxed text-[var(--ink-muted)]">
-            直接读取 AI 或外部生成的计划 JSON 与 Markdown / 文本清单
+            {t(
+              '直接读取 AI 或外部生成的计划 JSON 与 Markdown / 文本清单',
+              'Read plan JSON generated by AI or other tools, plus Markdown / plain-text lists',
+            )}
           </span>
           <span className="mt-auto inline-flex items-center gap-1 pt-1 text-[11px] font-medium text-[var(--accent-primary)]">
-            <span>{pickingKind === 'plan' ? '正在读取…' : '选择计划文件'}</span>
+            <span>
+              {pickingKind === 'plan' ? t('正在读取…', 'Reading…') : t('选择计划文件', 'Choose Plan Files')}
+            </span>
             <ArrowRight className="h-3 w-3" />
           </span>
         </button>
@@ -930,7 +1080,7 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           )}
           <div className="min-w-0 flex-1">
-            <p className="font-medium">{fileResult.message}</p>
+            <p className="font-medium">{displayFileMessage}</p>
             {fileResult.addedBooks && fileResult.addedBooks.length > 0 && (
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {fileResult.addedBooks.map((book) => (
@@ -945,7 +1095,10 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
             )}
             {(fileResult.catalogUpdated || fileResult.scheduleUpdated) && (
               <p className="mt-1 text-[11px] opacity-80">
-                {[fileResult.catalogUpdated ? '资料库已刷新' : '', fileResult.scheduleUpdated ? '学习计划已更新' : '']
+                {[
+                  fileResult.catalogUpdated ? t('资料库已刷新', 'Library refreshed') : '',
+                  fileResult.scheduleUpdated ? t('学习计划已更新', 'Study plan updated') : '',
+                ]
                   .filter(Boolean)
                   .join(' · ')}
               </p>
@@ -983,10 +1136,13 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
           style={{ color: dragActive ? 'var(--accent-primary)' : 'var(--ink-muted)' }}
         />
         <p className="mt-1.5 text-[12px] font-medium text-[var(--ink-primary)]">
-          {dragActive ? '松开即可导入' : '也可以把文件拖到这里'}
+          {dragActive ? t('松开即可导入', 'Drop to import') : t('也可以把文件拖到这里', 'Or drag and drop files here')}
         </p>
         <p className="mt-1 text-[11px] leading-relaxed text-[var(--ink-muted)]">
-          视频文件夹、PDF 讲义、计划文件（.json / .md / .txt）与错题截图（.png / .jpg / .webp）
+          {t(
+            '视频文件夹、PDF 讲义、计划文件（.json / .md / .txt）与错题截图（.png / .jpg / .webp）',
+            'Video folders, PDF handouts, plan files (.json / .md / .txt), and mistake screenshots (.png / .jpg / .webp)',
+          )}
         </p>
         <button
           type="button"
@@ -999,7 +1155,11 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
           ) : (
             <FileText className="h-3 w-3" />
           )}
-          <span>{pickingKind === 'image' ? '正在读取截图…' : '或单独导入一张错题截图'}</span>
+          <span>
+            {pickingKind === 'image'
+              ? t('正在读取截图…', 'Reading screenshot…')
+              : t('或单独导入一张错题截图', 'or import a single mistake screenshot')}
+          </span>
         </button>
       </div>
     </>
@@ -1042,10 +1202,13 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
                 id="unified-import-title"
                 className="text-[15.5px] font-semibold tracking-[-0.01em] text-[var(--ink-primary)]"
               >
-                导入学习内容
+                {t('导入学习内容', 'Import Study Content')}
               </h2>
               <p className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--ink-muted)]">
-                链接、文件夹、清单或资料文件，统一解析并一键拆进每日排期
+                {t(
+                  '链接、文件夹、清单或资料文件，统一解析并一键拆进每日排期',
+                  'Links, folders, lists, or files — parsed and split into your daily schedule in one step',
+                )}
               </p>
             </div>
           </div>
@@ -1053,7 +1216,7 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
             type="button"
             onClick={handleClose}
             disabled={committing}
-            aria-label="关闭导入弹窗"
+            aria-label={t('关闭导入弹窗', 'Close import dialog')}
             className="pressable flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
           >
             <X className="h-4 w-4" />
@@ -1064,7 +1227,7 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
         <div className="shrink-0 px-6 pb-3">
           <div
             role="tablist"
-            aria-label="导入方式"
+            aria-label={t('导入方式', 'Import source')}
             className="soft-pill-inset grid grid-cols-2 gap-1 rounded-[14px] p-1 sm:grid-cols-4"
           >
             {IMPORT_TABS.map((tab) => {
@@ -1093,7 +1256,7 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
                     className="h-3.5 w-3.5 shrink-0"
                     style={active ? { color: 'var(--accent-primary)' } : undefined}
                   />
-                  <span className="truncate">{tab.label}</span>
+                  <span className="truncate">{t(tab.labelZh, tab.labelEn)}</span>
                 </button>
               );
             })}
@@ -1133,8 +1296,14 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
                           if (commitError) setCommitError(null);
                           if (drafts.bilibili) setDraftForTab('bilibili', null);
                         }}
-                        placeholder={bilibiliTaskImporter.placeholder}
-                        aria-label="B 站课程链接、BV 号或 b23.tv 短链"
+                        placeholder={t(
+                          '粘贴 B 站课程链接、BV 号或 b23.tv 短链',
+                          'Paste a Bilibili course URL, BV ID, or b23.tv short link',
+                        )}
+                        aria-label={t(
+                          'B 站课程链接、BV 号或 b23.tv 短链',
+                          'Bilibili course URL, BV ID, or b23.tv short link',
+                        )}
                         spellCheck={false}
                         autoComplete="off"
                         className="w-full min-w-0 bg-transparent font-mono text-xs text-[var(--ink-primary)] outline-none placeholder:font-sans placeholder:text-[var(--ink-muted)]"
@@ -1143,7 +1312,7 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
                         <button
                           type="button"
                           onClick={handleClearUrl}
-                          aria-label="清空链接"
+                          aria-label={t('清空链接', 'Clear link')}
                           className="pressable flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-solid)] hover:text-[var(--ink-primary)]"
                         >
                           <X className="h-3.5 w-3.5" />
@@ -1160,12 +1329,23 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
                       ) : (
                         <Sparkles className="h-3.5 w-3.5" />
                       )}
-                      <span>{resolving ? '正在识别…' : activeDraft ? '重新识别' : '识别课程目录'}</span>
+                      <span>
+                        {resolving
+                          ? t('正在识别…', 'Resolving…')
+                          : activeDraft
+                            ? t('重新识别', 'Resolve Again')
+                            : t('识别课程目录', 'Resolve Course')}
+                      </span>
                     </button>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
-                    <span>支持</span>
-                    {['bilibili.com 视频 / 多 P', 'UP 主合集', 'b23.tv 短链', 'BV 号'].map((tag) => (
+                    <span>{t('支持', 'Supports')}</span>
+                    {[
+                      t('bilibili.com 视频 / 多 P', 'bilibili.com videos / multi-part'),
+                      t('UP 主合集', 'Creator collections'),
+                      t('b23.tv 短链', 'b23.tv short links'),
+                      t('BV 号', 'BV IDs'),
+                    ].map((tag) => (
                       <span
                         key={tag}
                         className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[var(--ink-secondary)]"
@@ -1179,7 +1359,12 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
                 {resolving && !activeDraft && (
                   <div className="flex items-center justify-center gap-2 rounded-[16px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-5 py-9 text-xs text-[var(--ink-muted)]">
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>正在抓取课程目录与每集时长，多 P / 合集可能需要几秒钟…</span>
+                    <span>
+                      {t(
+                        '正在抓取课程目录与每集时长，多 P / 合集可能需要几秒钟…',
+                        'Fetching the course outline and episode durations — multi-part or collection links may take a few seconds…',
+                      )}
+                    </span>
                   </div>
                 )}
 
@@ -1192,11 +1377,16 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
                   >
                     <Tv className="mx-auto h-7 w-7 text-[var(--ink-muted)]" />
                     <p className="text-[13px] font-medium text-[var(--ink-primary)]">
-                      把 B 站好课变成每天可打卡的学习计划
+                      {t(
+                        '把 B 站好课变成每天可打卡的学习计划',
+                        'Turn great Bilibili courses into a daily check-in study plan',
+                      )}
                     </p>
                     <p className="mx-auto max-w-md text-[11.5px] leading-relaxed text-[var(--ink-muted)]">
-                      支持单视频、多 P 分集、UP 主合集与 b23.tv 短链。识别后可逐集勾选，每条任务都会直接绑定对应分 P
-                      的直达链接。
+                      {t(
+                        '支持单视频、多 P 分集、UP 主合集与 b23.tv 短链。识别后可逐集勾选，每条任务都会直接绑定对应分 P 的直达链接。',
+                        'Supports single videos, multi-part episodes, creator collections, and b23.tv short links. After resolving, pick episodes one by one — each task links directly to its part.',
+                      )}
                     </p>
                   </div>
                 )}
@@ -1204,17 +1394,24 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
                 {activeDraft && (
                   <>
                     <DraftSummaryCard
-                      badge={bilibiliTaskImporter.badge}
+                      badge={t('多 P / 合集', 'Multi-part / Collection')}
                       title={activeDraft.courseTitle}
                       origin={activeDraft.ownerOrOrigin}
-                      detail={`共识别 ${activeDraft.items.length} 集 · 原片总时长约 ${formatTotalMinutes(
-                        activeDraft.totalMinutes,
-                      )} · 请在下方勾选要排期的分集`}
+                      detail={t(
+                        `共识别 ${activeDraft.items.length} 集 · 原片总时长约 ${formatTotalMinutes(
+                          activeDraft.totalMinutes,
+                          false,
+                        )} · 请在下方勾选要排期的分集`,
+                        `Found ${activeDraft.items.length} episodes · Total runtime about ${formatTotalMinutes(
+                          activeDraft.totalMinutes,
+                          true,
+                        )} · Select the episodes to schedule below`,
+                      )}
                     />
                     {resolving && (
                       <p className="flex items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
                         <Loader2 className="h-3 w-3 animate-spin" />
-                        正在重新识别链接…
+                        {t('正在重新识别链接…', 'Re-resolving the link…')}
                       </p>
                     )}
                   </>
@@ -1232,19 +1429,31 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
                         <FolderOpen className="h-4 w-4" />
                       </span>
                       <div className="min-w-0">
-                        <h3 className="text-[13px] font-semibold text-[var(--ink-primary)]">本地视频课程文件夹</h3>
+                        <h3 className="text-[13px] font-semibold text-[var(--ink-primary)]">
+                          {t('本地视频课程文件夹', 'Local Video Course Folders')}
+                        </h3>
                         <p className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--ink-muted)]">
                           {localCatalog.videos.length > 0
-                            ? `当前资料库已扫描 ${localCatalog.units.length} 个单元 · ${localCatalog.videos.length} 个视频${
-                                localCatalog.stats?.excludedVideoCount
-                                  ? `（另有 ${localCatalog.stats.excludedVideoCount} 个已排除）`
-                                  : ''
-                              }。${
-                                localCatalog.books.length > 0
-                                  ? `已关联 ${localCatalog.books.length} 份 PDF 讲义。`
-                                  : ''
-                              }`
-                            : '还没有本地视频课程。选择一个视频文件夹后会自动扫描，并按目录拆成课程单元。'}
+                            ? t(
+                                `当前资料库已扫描 ${localCatalog.units.length} 个单元 · ${localCatalog.videos.length} 个视频${
+                                  localCatalog.stats?.excludedVideoCount
+                                    ? `（另有 ${localCatalog.stats.excludedVideoCount} 个已排除）`
+                                    : ''
+                                }。${
+                                  localCatalog.books.length > 0
+                                    ? `已关联 ${localCatalog.books.length} 份 PDF 讲义。`
+                                    : ''
+                                }`,
+                                `Library scan: ${localCatalog.units.length} units · ${localCatalog.videos.length} videos${
+                                  localCatalog.stats?.excludedVideoCount
+                                    ? ` (${localCatalog.stats.excludedVideoCount} more excluded)`
+                                    : ''
+                                }.${localCatalog.books.length > 0 ? ` ${localCatalog.books.length} PDF handouts linked.` : ''}`,
+                              )
+                            : t(
+                                '还没有本地视频课程。选择一个视频文件夹后会自动扫描，并按目录拆成课程单元。',
+                                'No local video courses yet. Choose a video folder to scan it automatically and split it into course units by folder.',
+                              )}
                         </p>
                         {localCatalog.roots.length > 0 && (
                           <p
@@ -1269,10 +1478,10 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
                       )}
                       <span>
                         {pickingKind === 'folder'
-                          ? '正在扫描…'
+                          ? t('正在扫描…', 'Scanning…')
                           : localCatalog.videos.length > 0
-                            ? '选择文件夹重新扫描'
-                            : '选择课程文件夹'}
+                            ? t('选择文件夹重新扫描', 'Choose Folder to Rescan')
+                            : t('选择课程文件夹', 'Choose Course Folder')}
                       </span>
                     </button>
                   </div>
@@ -1290,8 +1499,12 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
                         <span className="font-mono text-[10.5px] font-semibold text-[var(--accent-primary)]">
                           {step.step}
                         </span>
-                        <p className="mt-1 text-xs font-semibold text-[var(--ink-primary)]">{step.title}</p>
-                        <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--ink-muted)]">{step.desc}</p>
+                        <p className="mt-1 text-xs font-semibold text-[var(--ink-primary)]">
+                          {t(step.titleZh, step.titleEn)}
+                        </p>
+                        <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--ink-muted)]">
+                          {t(step.descZh, step.descEn)}
+                        </p>
                       </div>
                     ))}
                   </div>
@@ -1299,12 +1512,19 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
 
                 {activeDraft && (
                   <DraftSummaryCard
-                    badge={localCourseTaskImporter.badge}
+                    badge={t('视频文件夹', 'Video Folder')}
                     title={activeDraft.courseTitle}
                     origin={activeDraft.ownerOrOrigin}
-                    detail={`共 ${activeDraft.items.length} 个视频 · 预计学习 ${formatTotalMinutes(
-                      activeDraft.totalMinutes,
-                    )} · 请在下方勾选要排期的视频`}
+                    detail={t(
+                      `共 ${activeDraft.items.length} 个视频 · 预计学习 ${formatTotalMinutes(
+                        activeDraft.totalMinutes,
+                        false,
+                      )} · 请在下方勾选要排期的视频`,
+                      `${activeDraft.items.length} videos · Estimated ${formatTotalMinutes(
+                        activeDraft.totalMinutes,
+                        true,
+                      )} · Select the videos to schedule below`,
+                    )}
                   />
                 )}
               </>
@@ -1319,10 +1539,10 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
                       htmlFor="unified-import-text"
                       className="text-[12px] font-medium text-[var(--ink-secondary)]"
                     >
-                      粘贴大纲清单或学习计划 JSON
+                      {t('粘贴大纲清单或学习计划 JSON', 'Paste an outline list or study plan JSON')}
                     </label>
                     <span className="hidden text-[11px] text-[var(--ink-muted)] sm:inline">
-                      Ctrl / ⌘ + Enter 快速解析
+                      {t('Ctrl / ⌘ + Enter 快速解析', 'Ctrl / ⌘ + Enter to parse')}
                     </span>
                   </div>
                   <textarea
@@ -1342,15 +1562,18 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
                     }}
                     rows={7}
                     spellCheck={false}
-                    placeholder={
-                      '每行写一个学习任务，例如：\n- 第1讲 极限与连续 45分钟\n1. 听力精听 30min\n2. 阅读理解 2 篇\n\n也可以粘贴 AI 生成的 ```study-plan-json 代码块或完整计划 JSON。'
-                    }
+                    placeholder={t(
+                      '每行写一个学习任务，例如：\n- 第1讲 极限与连续 45分钟\n1. 听力精听 30min\n2. 阅读理解 2 篇\n\n也可以粘贴 AI 生成的 ```study-plan-json 代码块或完整计划 JSON。',
+                      'One study task per line, for example:\n- Lecture 1: Limits & Continuity 45min\n1. Intensive listening 30min\n2. Two reading comprehension passages\n\nYou can also paste an AI-generated ```study-plan-json block or a full plan JSON.',
+                    )}
                     className="soft-pill-inset w-full resize-none rounded-[14px] px-4 py-3 text-xs leading-relaxed text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]"
                   />
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="min-w-0 flex-1 text-[11px] leading-relaxed text-[var(--ink-muted)]">
-                      未标注时长默认按 35 分钟计算，支持「45分钟」「30min」「1.5h」「1小时30分」等写法；Markdown
-                      标题会作为分组备注。
+                      {t(
+                        '未标注时长默认按 35 分钟计算，支持「45分钟」「30min」「1.5h」「1小时30分」等写法；Markdown 标题会作为分组备注。',
+                        'Tasks without a duration default to 35 minutes. Accepted formats include "45min", "1.5h", "45m", and "1h 30m"; Markdown headings become group notes.',
+                      )}
                     </p>
                     <button
                       type="button"
@@ -1359,7 +1582,9 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
                       className="cta-pill pressable h-9 shrink-0 cursor-pointer px-4 text-xs disabled:cursor-not-allowed"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
-                      <span>{activeDraft ? '重新解析' : '解析为排期草稿'}</span>
+                      <span>
+                        {activeDraft ? t('重新解析', 'Parse Again') : t('解析为排期草稿', 'Parse into Draft')}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -1368,17 +1593,31 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
 
                 {activeDraft && (
                   <DraftSummaryCard
-                    badge={textPlanTaskImporter.badge}
+                    badge={t('Markdown / AI', 'Markdown / AI')}
                     title={activeDraft.courseTitle}
                     origin={activeDraft.ownerOrOrigin}
                     detail={
                       rawDayCount > 0
-                        ? `共 ${activeDraft.items.length} 条任务 · 计划 JSON 含 ${rawDayCount} 天日程 · 约 ${formatTotalMinutes(
-                            activeDraft.totalMinutes,
-                          )}`
-                        : `共 ${activeDraft.items.length} 条任务 · 约 ${formatTotalMinutes(
-                            activeDraft.totalMinutes,
-                          )} · 未写时长的条目默认 35 分钟`
+                        ? t(
+                            `共 ${activeDraft.items.length} 条任务 · 计划 JSON 含 ${rawDayCount} 天日程 · 约 ${formatTotalMinutes(
+                              activeDraft.totalMinutes,
+                              false,
+                            )}`,
+                            `${activeDraft.items.length} tasks · Plan JSON includes ${rawDayCount} days · About ${formatTotalMinutes(
+                              activeDraft.totalMinutes,
+                              true,
+                            )}`,
+                          )
+                        : t(
+                            `共 ${activeDraft.items.length} 条任务 · 约 ${formatTotalMinutes(
+                              activeDraft.totalMinutes,
+                              false,
+                            )} · 未写时长的条目默认 35 分钟`,
+                            `${activeDraft.items.length} tasks · About ${formatTotalMinutes(
+                              activeDraft.totalMinutes,
+                              true,
+                            )} · Items without a duration default to 35 minutes`,
+                          )
                     }
                   />
                 )}
@@ -1426,25 +1665,58 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
               selectedCount > 0 ? (
                 effectiveRawDayCount > 0 ? (
                   <span className="tabular-nums text-[var(--ink-secondary)]">
-                    已选 <b className="font-semibold text-[var(--ink-primary)]">{selectedCount}</b> /{' '}
-                    {activeDraft.items.length} 项 · 合计约 {formatTotalMinutes(selectedMinutes)} · 将按 JSON 日程写入{' '}
-                    <b className="font-semibold text-[var(--ink-primary)]">{effectiveRawDayCount}</b> 天
+                    {isEn ? (
+                      <>
+                        Selected{' '}
+                        <b className="font-semibold text-[var(--ink-primary)]">{selectedCount}</b> /{' '}
+                        {activeDraft.items.length} · About {formatTotalMinutes(selectedMinutes, true)} total ·
+                        Will write{' '}
+                        <b className="font-semibold text-[var(--ink-primary)]">{effectiveRawDayCount}</b> days
+                        from the JSON schedule
+                      </>
+                    ) : (
+                      <>
+                        已选 <b className="font-semibold text-[var(--ink-primary)]">{selectedCount}</b> /{' '}
+                        {activeDraft.items.length} 项 · 合计约 {formatTotalMinutes(selectedMinutes, false)} ·
+                        将按 JSON 日程写入{' '}
+                        <b className="font-semibold text-[var(--ink-primary)]">{effectiveRawDayCount}</b> 天
+                      </>
+                    )}
                   </span>
                 ) : (
                   <span className="tabular-nums text-[var(--ink-secondary)]">
-                    已选 <b className="font-semibold text-[var(--ink-primary)]">{selectedCount}</b> /{' '}
-                    {activeDraft.items.length} 项 · 合计约 {formatTotalMinutes(selectedMinutes)} · 按每天{' '}
-                    {dailyMinutes} 分钟预计{' '}
-                    <b className="font-semibold text-[var(--ink-primary)]">{estimatedDays}</b> 天
+                    {isEn ? (
+                      <>
+                        Selected{' '}
+                        <b className="font-semibold text-[var(--ink-primary)]">{selectedCount}</b> /{' '}
+                        {activeDraft.items.length} · About {formatTotalMinutes(selectedMinutes, true)} total ·
+                        Estimated{' '}
+                        <b className="font-semibold text-[var(--ink-primary)]">{estimatedDays}</b> days at{' '}
+                        {dailyMinutes} min/day
+                      </>
+                    ) : (
+                      <>
+                        已选 <b className="font-semibold text-[var(--ink-primary)]">{selectedCount}</b> /{' '}
+                        {activeDraft.items.length} 项 · 合计约 {formatTotalMinutes(selectedMinutes, false)} ·
+                        按每天 {dailyMinutes} 分钟预计{' '}
+                        <b className="font-semibold text-[var(--ink-primary)]">{estimatedDays}</b> 天
+                      </>
+                    )}
                   </span>
                 )
               ) : (
-                '请至少勾选 1 个条目后再写入计划'
+                t('请至少勾选 1 个条目后再写入计划', 'Select at least one item to add to your plan')
               )
             ) : activeTab === 'files' ? (
-              '选择文件后会自动加入资料库或更新计划，并在这里显示结果'
+              t(
+                '选择文件后会自动加入资料库或更新计划，并在这里显示结果',
+                'Selected files are added to the library or applied to the plan automatically, and results appear here',
+              )
             ) : (
-              '解析出学习内容后，在这里统一确认排期并一键写入'
+              t(
+                '解析出学习内容后，在这里统一确认排期并一键写入',
+                'Once content is parsed, confirm the schedule here and apply it in one click',
+              )
             )}
             {commitError && (
               <span role="alert" className="mt-0.5 block text-[var(--tone-terracotta)]">
@@ -1460,7 +1732,7 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
               disabled={committing}
               className="soft-pill-inset pressable h-9 cursor-pointer rounded-full px-4 text-xs disabled:cursor-default"
             >
-              取消
+              {t('取消', 'Cancel')}
             </button>
             {activeTab !== 'files' && (
               <button
@@ -1476,10 +1748,10 @@ export const UnifiedImportModal: React.FC<UnifiedImportModalProps> = ({
                 )}
                 <span>
                   {committing
-                    ? '正在写入排期…'
+                    ? t('正在写入排期…', 'Saving schedule…')
                     : mode === 'append'
-                      ? '加入学习计划'
-                      : '替换并生成新计划'}
+                      ? t('加入学习计划', 'Add to Study Plan')
+                      : t('替换并生成新计划', 'Replace & Create New Plan')}
                 </span>
               </button>
             )}

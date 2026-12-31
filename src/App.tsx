@@ -34,6 +34,7 @@ import type {
 } from './types/studio';
 import { todayIso } from './lib/format';
 import { getSceneMeta } from './lib/scenes';
+import { I18nProvider, useI18n } from './lib/i18n';
 import { VIEW_SWAP_TRANSITION } from './lib/motion';
 import { useStudioData, type StudioDataState } from './hooks/useStudioData';
 import { useGestureDrawer } from './hooks/useGestureDrawer';
@@ -69,18 +70,27 @@ import { UserPluginView } from './plugins/UserPluginView';
 registerBuiltinImporters();
 registerBuiltinPlugins();
 
-const PLAN_TABS: TopBarTabItem[] = [
+const PLAN_TABS_ZH: TopBarTabItem[] = [
   { id: 'today', label: '今日执行' },
   { id: 'overview', label: '计划总览' },
   { id: 'calendar', label: '计划月历' },
 ];
+const PLAN_TABS_EN: TopBarTabItem[] = [
+  { id: 'today', label: 'Today' },
+  { id: 'overview', label: 'All Plans' },
+  { id: 'calendar', label: 'Calendar' },
+];
 
-const VIDEO_TABS: TopBarTabItem[] = [
+const VIDEO_TABS_ZH: TopBarTabItem[] = [
   { id: 'local', label: '本地视频' },
   { id: 'bilibili', label: 'bilibili' },
 ];
+const VIDEO_TABS_EN: TopBarTabItem[] = [
+  { id: 'local', label: 'Local Video' },
+  { id: 'bilibili', label: 'Bilibili' },
+];
 
-const STUDY_TABS: TopBarTabItem[] = [
+const STUDY_TABS_ZH: TopBarTabItem[] = [
   { id: 'textbook', label: '讲义' },
   { id: 'workbook', label: '练习' },
   { id: 'drill', label: '题库' },
@@ -88,12 +98,26 @@ const STUDY_TABS: TopBarTabItem[] = [
   { id: 'reference', label: '速查' },
   { id: 'all', label: '全部' },
 ];
+const STUDY_TABS_EN: TopBarTabItem[] = [
+  { id: 'textbook', label: 'Handouts' },
+  { id: 'workbook', label: 'Exercises' },
+  { id: 'drill', label: 'Drills' },
+  { id: 'answer', label: 'Solutions' },
+  { id: 'reference', label: 'Cheat Sheets' },
+  { id: 'all', label: 'All' },
+];
 
-const MISTAKES_TABS: TopBarTabItem[] = [
+const MISTAKES_TABS_ZH: TopBarTabItem[] = [
   { id: 'all', label: '全部错题' },
   { id: 'due', label: '今日待复盘' },
   { id: 'unmastered', label: '未掌握' },
   { id: 'mastered', label: '已掌握' },
+];
+const MISTAKES_TABS_EN: TopBarTabItem[] = [
+  { id: 'all', label: 'All Items' },
+  { id: 'due', label: 'Due Today' },
+  { id: 'unmastered', label: 'In Review' },
+  { id: 'mastered', label: 'Mastered' },
 ];
 
 const EMPTY_DSH_STATUS: DshBridgeStatus = {
@@ -113,14 +137,17 @@ export const App: React.FC = () => {
     studio.config?.dshBridge?.enabled && studio.config?.dshBridge?.autoSyncContext,
   );
   return (
-    <StudyContextProvider dshAutoSync={dshAutoSync}>
-      <AppShell studio={studio} />
-    </StudyContextProvider>
+    <I18nProvider language={studio.config?.language ?? 'zh-CN'}>
+      <StudyContextProvider dshAutoSync={dshAutoSync}>
+        <AppShell studio={studio} />
+      </StudyContextProvider>
+    </I18nProvider>
   );
 };
 
 const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
   const { activeContext, setActiveNav } = useStudyContext();
+  const { lang, isEn, t } = useI18n();
 
   const [activeTab, setActiveTab] = useState<NavTab>('plan');
   const [railExpanded, setRailExpanded] = useState(true);
@@ -431,7 +458,7 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
           else toast.error(summary.message);
         })
         .catch((err) => {
-          toast.error(`导入失败：${errorText(err)}`);
+          toast.error(isEn ? `Import failed: ${errorText(err)}` : `导入失败：${errorText(err)}`);
         });
     };
     window.addEventListener('dragover', onDragOver);
@@ -440,7 +467,7 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
       window.removeEventListener('dragover', onDragOver);
       window.removeEventListener('drop', onDrop);
     };
-  }, [studio.importFiles]);
+  }, [isEn, studio.importFiles]);
 
   /* -------------------------------- Callbacks -------------------------------- */
 
@@ -458,10 +485,10 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
         if (summary.importedCount > 0) toast.success(summary.message);
         else toast.error(summary.message);
       } catch (err) {
-        toast.error(`导入 PDF 失败：${errorText(err)}`);
+        toast.error(isEn ? `PDF import failed: ${errorText(err)}` : `导入 PDF 失败：${errorText(err)}`);
       }
     })();
-  }, [studio.pickAndImportFiles]);
+  }, [isEn, studio.pickAndImportFiles]);
 
   const handleOpenFocus = useCallback((target: FocusTarget) => {
     if (target.mode === 'video') {
@@ -502,13 +529,13 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
           hasImage: res.copiedImage,
         });
         if (res.savedMistakeId) {
-          toast.success('已收入错题本');
+          toast.success(isEn ? 'Saved to Review Bank' : '已收入错题本');
         }
       } catch (err) {
-        toast.error(`唤起 AI 助手失败：${errorText(err)}`);
+        toast.error(isEn ? `Failed to open AI assistant: ${errorText(err)}` : `唤起 AI 助手失败：${errorText(err)}`);
       }
     },
-    [drawer, studio],
+    [drawer, isEn, studio],
   );
 
   /** 从任务计划一键打开或新建对应 Notion 笔记页 */
@@ -537,24 +564,27 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
   }, [studio]);
 
   const topBarConfig = useMemo(() => {
-    const sceneMeta = getSceneMeta(studio.config?.scene);
+    const sceneMeta = getSceneMeta(studio.config?.scene, lang);
     if (activeTab.startsWith('custom:')) {
       const tabId = activeTab.slice('custom:'.length);
-      const found = (studio.config?.customTabs ?? []).find((t) => t.id === tabId);
-      return { title: found?.title ?? '自定义栏目' };
+      const found = (studio.config?.customTabs ?? []).find((tItem) => tItem.id === tabId);
+      return { title: found?.title ?? (isEn ? 'Custom Tab' : '自定义栏目') };
     }
     if (activeTab.startsWith('plugin:')) {
       const pluginId = activeTab.slice('plugin:'.length);
       const record = studio.userPlugins.find((r) => r.manifest.id === pluginId);
       return {
-        title: record?.manifest.name || record?.manifest.sidebarTitle || '用户插件',
+        title:
+          record?.manifest.name ||
+          record?.manifest.sidebarTitle ||
+          (isEn ? 'User Plugin' : '用户插件'),
       };
     }
     switch (activeTab) {
       case 'plan':
         return {
           title: sceneMeta.navLabels.plan,
-          tabs: PLAN_TABS,
+          tabs: isEn ? PLAN_TABS_EN : PLAN_TABS_ZH,
           activeTabId: planSubTab,
           onSelectTabId: (id: string) => setPlanSubTab(id as PlanSubTab),
         };
@@ -565,21 +595,21 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
       case 'video':
         return {
           title: sceneMeta.navLabels.video,
-          tabs: VIDEO_TABS,
+          tabs: isEn ? VIDEO_TABS_EN : VIDEO_TABS_ZH,
           activeTabId: videoSubTab,
           onSelectTabId: (id: string) => setVideoSubTab(id as VideoSubTab),
         };
       case 'study':
         return {
           title: sceneMeta.navLabels.study,
-          tabs: STUDY_TABS,
+          tabs: isEn ? STUDY_TABS_EN : STUDY_TABS_ZH,
           activeTabId: studySubTab,
           onSelectTabId: (id: string) => setStudySubTab(id as StudySubTab),
         };
       case 'mistakes':
         return {
           title: sceneMeta.navLabels.mistakes,
-          tabs: MISTAKES_TABS,
+          tabs: isEn ? MISTAKES_TABS_EN : MISTAKES_TABS_ZH,
           activeTabId: mistakesFilter,
           onSelectTabId: (id: string) => setMistakesFilter(id as MistakesFilterTab),
         };
@@ -588,6 +618,8 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
     }
   }, [
     activeTab,
+    isEn,
+    lang,
     mistakesFilter,
     planSubTab,
     studio.config?.customTabs,
@@ -614,7 +646,7 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
         <div className="glass-panel flex flex-col items-center px-8 py-7">
           <div className="h-7 w-7 animate-spin rounded-full border-2 border-[var(--border-subtle)] border-t-[var(--ink-primary)]" />
           <p className="mt-4 text-[13px] font-medium text-[var(--ink-secondary)]">
-            正在装载 Study Studio…
+            {t('正在装载 Study Studio…', 'Loading Study Studio…')}
           </p>
         </div>
       </div>
@@ -873,10 +905,15 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
                       <div className="flex h-full w-full items-center justify-center p-8 text-center">
                         <div className="glass-panel max-w-md p-6">
                           <p className="text-[13.5px] font-semibold text-[var(--ink-primary)]">
-                            插件「{activePluginId}」当前不可用
+                            {isEn
+                              ? `Plugin "${activePluginId}" is currently unavailable`
+                              : `插件「${activePluginId}」当前不可用`}
                           </p>
                           <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--ink-muted)]">
-                            它可能已被禁用、删除，或尚未通过清单校验。可以在「工作台工坊 → 扩展与插件」中查看详情并重新启用。
+                            {t(
+                              '它可能已被禁用、删除，或尚未通过清单校验。可以在「工作台工坊 → 扩展与插件」中查看详情并重新启用。',
+                              'It may be disabled, removed, or failed manifest validation. Inspect or re-enable it under Workshop → Extensions & Plugins.',
+                            )}
                           </p>
                           <div className="mt-4 flex flex-wrap justify-center gap-2">
                             <button
@@ -884,7 +921,7 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
                               onClick={() => setActiveTab('plan')}
                               className="soft-pill-inset pressable inline-flex h-8 cursor-pointer items-center rounded-full px-3.5 text-[12px]"
                             >
-                              返回计划
+                              {t('返回计划', 'Back to Plan')}
                             </button>
                             <button
                               type="button"
@@ -894,7 +931,7 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
                               }}
                               className="cta-pill pressable inline-flex h-8 cursor-pointer items-center px-3.5 text-[12px]"
                             >
-                              打开工作台工坊
+                              {t('打开工作台工坊', 'Open Workshop')}
                             </button>
                           </div>
                         </div>
@@ -1066,6 +1103,7 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
             <OnboardingWizard
               config={studio.config}
               onSelectScene={(scene) => studio.applyScenePreset(scene, false)}
+              onChangeLanguage={(language) => studio.updateConfig({ language }, false)}
               onStartBiliImport={(url) => {
                 void (async () => {
                   try {

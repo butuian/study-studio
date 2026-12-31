@@ -106,6 +106,8 @@ export interface CatalogData {
 
 export type ThemeMode = 'auto' | 'paper' | 'ink';
 
+export type AppLanguage = 'zh-CN' | 'en';
+
 export type LightPaletteId =
   | 'porcelain'
   | 'warm-paper'
@@ -353,6 +355,8 @@ export interface StudioConfig {
   workspaceName: string; // e.g. 'Study Studio' or '考研英语 / CS61B / CFA'
   goalTitle: string; // e.g. '目标考试' / '期末冲刺' / '技能通关'
   scene: StudySceneId; // 学习场景预设（决定默认文案、示例日程与推荐栏目）
+  /** 界面语言（'zh-CN' | 'en'，默认 'zh-CN'，切换为 'en' 后全客户端纯英文渲染） */
+  language?: AppLanguage;
   onboardingCompleted: boolean; // 是否已完成首次新手引导
   customTabs: CustomTabItem[]; // 用户手动添加的自定义栏目
   /** 左侧边栏项目自定义顺序（存储 NavTab 标识与底部系统项标识，支持上下拖动持久化） */

@@ -25,9 +25,10 @@ import type {
   StudySceneId,
 } from '../types/studio';
 import type { NewMistakeInput } from '../hooks/useStudioData';
-import { STAGE_META, mistakeImageUrl, todayIso } from '../lib/format';
+import { formatDateShort, getStageMeta, mistakeImageUrl, todayIso } from '../lib/format';
 import { getSceneMeta } from '../lib/scenes';
 import { POPOVER_ENTER, VIEW_SWAP_TRANSITION } from '../lib/motion';
+import { useI18n } from '../lib/i18n';
 
 export interface MistakesViewProps {
   mediaOrigin: string;
@@ -41,6 +42,19 @@ export interface MistakesViewProps {
 }
 
 const SOURCES: MistakeSource[] = ['课后练习', '专题刷题', '真题/模拟', '讲义例题', '其他'];
+
+/** 内置错题来源的英文显示名（底层仍保存稳定的中文枚举值以兼容既有数据与 DSH 桥接） */
+const SOURCE_LABELS_EN: Record<MistakeSource, string> = {
+  '课后练习': 'Post-Class Practice',
+  '专题刷题': 'Topic Drills',
+  '真题/模拟': 'Past Exams / Mocks',
+  '讲义例题': 'Lecture Examples',
+  '其他': 'Other',
+};
+
+function sourceLabel(source: MistakeSource, isEn: boolean): string {
+  return isEn ? SOURCE_LABELS_EN[source] ?? source : source;
+}
 
 function nextReviewIso(reviewCount: number): string {
   const intervals = [3, 7, 14, 30];
@@ -60,7 +74,8 @@ export function MistakesView({
   onDeleteMistake,
   onAskAi,
 }: MistakesViewProps) {
-  const sceneMeta = getSceneMeta(scene);
+  const { isEn, lang, t } = useI18n();
+  const sceneMeta = getSceneMeta(scene, lang);
   const [query, setQuery] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -72,6 +87,10 @@ export function MistakesView({
   const [note, setNote] = useState('');
 
   const today = todayIso();
+
+  /** 内置默认学科「综合」在英文模式下显示 / 保存为 General，其余自定义分类原样保留 */
+  const displayCategory = (value: string): string =>
+    isEn && value === '综合' ? 'General' : value;
 
   const stats = useMemo(() => {
     const due = mistakes.filter((m) => !m.mastered && m.nextReviewDate <= today).length;
@@ -98,10 +117,17 @@ export function MistakesView({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
+    const trimmedCategory = category.trim();
+    const resolvedCategory =
+      !trimmedCategory || trimmedCategory === '综合'
+        ? isEn
+          ? 'General'
+          : '综合'
+        : trimmedCategory;
     onAddMistake({
       title: title.trim(),
       stage,
-      category: category.trim() || '综合',
+      category: resolvedCategory,
       unitLabel: '',
       source,
       tags: tagsText
@@ -130,11 +156,15 @@ export function MistakesView({
               {sceneMeta.reviewPageTitle}
             </h1>
             <p className="tabular-nums mt-1.5 text-[13px] text-[var(--ink-secondary)]">
-              共 {stats.total} 条 · 今日待复盘{' '}
+              {t(
+                `共 ${stats.total} 条 · 今日待复盘`,
+                `${stats.total} total · Due Today`,
+              )}{' '}
               <strong style={{ color: stats.due > 0 ? 'var(--tone-terracotta)' : 'var(--ink-primary)' }}>
                 {stats.due}
               </strong>{' '}
-              · 已掌握 <strong style={{ color: 'var(--tone-sage)' }}>{stats.mastered}</strong>
+              {t('· 已掌握', '· Mastered')}{' '}
+              <strong style={{ color: 'var(--tone-sage)' }}>{stats.mastered}</strong>
             </p>
           </div>
 
@@ -145,7 +175,7 @@ export function MistakesView({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜索题干、学科或标签…"
+                placeholder={t('搜索题干、学科或标签…', 'Search titles, subjects, or tags…')}
                 className="w-full bg-transparent text-xs text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]"
               />
             </div>
@@ -156,7 +186,7 @@ export function MistakesView({
               className="cta-pill pressable inline-flex h-9 cursor-pointer items-center gap-1.5 px-4 text-xs"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>录入错题</span>
+              <span>{t('录入错题', 'Add Entry')}</span>
             </button>
           </div>
         </div>
@@ -164,7 +194,9 @@ export function MistakesView({
 
       {filtered.length === 0 ? (
         <section className="glass-panel flex flex-col items-center p-10 text-center">
-          <p className="text-[15px] font-semibold text-[var(--ink-primary)]">暂无符合条件的记录</p>
+          <p className="text-[15px] font-semibold text-[var(--ink-primary)]">
+            {t('暂无符合条件的记录', 'No matching entries')}
+          </p>
           <p className="mt-1.5 text-[13px] text-[var(--ink-muted)]">
             {sceneMeta.reviewEmptyHint}
           </p>
@@ -180,10 +212,11 @@ export function MistakesView({
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                       <span className="soft-pill-inset rounded-full px-2 py-0.5 text-[var(--ink-secondary)]">
-                        {item.category}
+                        {displayCategory(item.category)}
                       </span>
                       <span className="soft-pill-inset rounded-full px-2 py-0.5 text-[var(--ink-muted)]">
-                        {STAGE_META[item.stage]?.shortLabel ?? '基础'} · {item.source}
+                        {getStageMeta(item.stage, lang)?.shortLabel ?? t('基础', 'Foundation')} ·{' '}
+                        {sourceLabel(item.source, isEn)}
                       </span>
                       {isDue && (
                         <span
@@ -193,7 +226,7 @@ export function MistakesView({
                             color: 'var(--tone-terracotta)',
                           }}
                         >
-                          今日待复盘
+                          {t('今日待复盘', 'Due Today')}
                         </span>
                       )}
                     </div>
@@ -204,9 +237,18 @@ export function MistakesView({
 
                   <button
                     type="button"
-                    onClick={() => onDeleteMistake(item.id)}
+                    onClick={() => {
+                      const confirmed = window.confirm(
+                        t(
+                          `确定删除「${item.title}」吗？此操作不可撤销。`,
+                          `Delete "${item.title}"? This cannot be undone.`,
+                        ),
+                      );
+                      if (confirmed) onDeleteMistake(item.id);
+                    }}
                     className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--tone-terracotta)]"
-                    title="删除"
+                    title={t('删除', 'Delete')}
+                    aria-label={t('删除', 'Delete')}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -228,20 +270,26 @@ export function MistakesView({
 
                 <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
                   <span className="tabular-nums text-[11.5px] text-[var(--ink-muted)]">
-                    已复盘 {item.reviewCount} 次 · 下次 {item.nextReviewDate}
+                    {t(
+                      `已复盘 ${item.reviewCount} 次 · 下次 ${formatDateShort(item.nextReviewDate, lang)}`,
+                      `Reviewed ${item.reviewCount} ${item.reviewCount === 1 ? 'time' : 'times'} · Next ${formatDateShort(item.nextReviewDate, lang)}`,
+                    )}
                   </span>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() =>
                         onAskAi(
-                          `请帮我复盘这道错题并出一道同类变式练习：\n标题：${item.title}\n学科：${item.category}\n笔记：${item.note || '无'}`,
+                          t(
+                            `请帮我复盘这道错题并出一道同类变式练习：\n标题：${item.title}\n学科：${item.category}\n笔记：${item.note || '无'}`,
+                            `Please help me review this mistake and create a similar practice problem:\nTitle: ${item.title}\nSubject: ${displayCategory(item.category)}\nNotes: ${item.note || 'None'}`,
+                          ),
                         )
                       }
                       className="pressable soft-pill-inset inline-flex h-7.5 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px]"
                     >
                       <Sparkles className="h-3 w-3" />
-                      <span>问 AI</span>
+                      <span>{t('问 AI', 'Ask AI')}</span>
                     </button>
                     <button
                       type="button"
@@ -255,7 +303,11 @@ export function MistakesView({
                       className="pressable soft-pill-raised inline-flex h-7.5 cursor-pointer items-center gap-1 rounded-full px-3 text-[11.5px] font-medium"
                     >
                       <CheckCircle2 className="h-3 w-3 text-[var(--tone-sage)]" />
-                      <span>{item.mastered ? '已掌握' : '完成一次复盘'}</span>
+                      <span>
+                        {item.mastered
+                          ? t('已掌握', 'Mastered')
+                          : t('完成一次复盘', 'Mark Reviewed')}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -281,15 +333,22 @@ export function MistakesView({
           >
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-[17px] font-semibold text-[var(--ink-primary)]">手动录入错题</h2>
+                <h2 className="text-[17px] font-semibold text-[var(--ink-primary)]">
+                  {t('手动录入错题', 'Add Mistake Entry')}
+                </h2>
                 <p className="mt-0.5 text-[12px] text-[var(--ink-muted)]">
-                  自动排入 3 天 → 7 天 → 14 天艾宾浩斯复盘节奏
+                  {t(
+                    '自动排入 3 天 → 7 天 → 14 天艾宾浩斯复盘节奏',
+                    'Automatically scheduled on a 3 → 7 → 14 day Ebbinghaus review rhythm',
+                  )}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setCreateOpen(false)}
                 className="pressable flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)]"
+                title={t('关闭', 'Close')}
+                aria-label={t('关闭', 'Close')}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -299,15 +358,15 @@ export function MistakesView({
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="错题标题或考点简述"
+              placeholder={t('错题标题或考点简述', 'Mistake title or a short summary of the concept')}
               className="soft-pill-inset h-10 rounded-[12px] px-3.5 text-sm text-[var(--ink-primary)] outline-none"
             />
 
             <div className="grid grid-cols-3 gap-2.5">
               <input
-                value={category}
+                value={displayCategory(category)}
                 onChange={(e) => setCategory(e.target.value)}
-                placeholder="学科/分类"
+                placeholder={t('学科/分类', 'Subject / Category')}
                 className="soft-pill-inset h-9 rounded-[10px] px-3 text-xs text-[var(--ink-primary)] outline-none"
               />
               <select
@@ -317,7 +376,7 @@ export function MistakesView({
               >
                 {(['warmup', 'foundation', 'intensive', 'practice', 'review'] as StageId[]).map((s) => (
                   <option key={s} value={s}>
-                    {STAGE_META[s].shortLabel}
+                    {getStageMeta(s, lang).shortLabel}
                   </option>
                 ))}
               </select>
@@ -328,7 +387,7 @@ export function MistakesView({
               >
                 {SOURCES.map((src) => (
                   <option key={src} value={src}>
-                    {src}
+                    {sourceLabel(src, isEn)}
                   </option>
                 ))}
               </select>
@@ -337,7 +396,7 @@ export function MistakesView({
             <input
               value={tagsText}
               onChange={(e) => setTagsText(e.target.value)}
-              placeholder="标签（空格或逗号分隔，可选）"
+              placeholder={t('标签（空格或逗号分隔，可选）', 'Tags (space or comma separated, optional)')}
               className="soft-pill-inset h-9 rounded-[10px] px-3 text-xs text-[var(--ink-primary)] outline-none"
             />
 
@@ -345,7 +404,10 @@ export function MistakesView({
               rows={3}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="错因复盘、正确思路或易错提醒…"
+              placeholder={t(
+                '错因复盘、正确思路或易错提醒…',
+                'What went wrong, the correct approach, or pitfalls to remember…',
+              )}
               className="soft-pill-inset rounded-[12px] p-3 text-xs text-[var(--ink-primary)] outline-none"
             />
 
@@ -355,10 +417,10 @@ export function MistakesView({
                 onClick={() => setCreateOpen(false)}
                 className="pressable soft-pill-inset h-9 cursor-pointer rounded-full px-4 text-xs"
               >
-                取消
+                {t('取消', 'Cancel')}
               </button>
               <button type="submit" className="cta-pill pressable h-9 cursor-pointer px-5 text-xs">
-                保存错题
+                {t('保存错题', 'Save Mistake')}
               </button>
             </div>
           </motion.form>

@@ -50,6 +50,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AppLanguage,
   CatalogData,
   CourseUnit,
   DayPlan,
@@ -67,17 +68,18 @@ import type {
   VideoItem,
 } from '../types/studio';
 import {
-  STAGE_META,
   daysBetween,
   formatDateShort,
   formatDurationLabel,
   formatMinLabel,
   formatTimecode,
   getCategoryColor,
+  getStageMetaMap,
   todayIso,
 } from '../lib/format';
 import { getSceneMeta, type SceneMeta } from '../lib/scenes';
 import { EASE_OUT_STRONG, POPOVER_ENTER, POPOVER_EXIT, SPRING_PILL } from '../lib/motion';
+import { useI18n } from '../lib/i18n';
 import { studyEventBus } from '../core/eventBus';
 import { useStudyContext } from '../core/studyContext';
 import { TASK_TYPE_STYLE, TaskSidePeek } from './notion/TaskSidePeek';
@@ -113,23 +115,44 @@ type IconType = React.ComponentType<{ className?: string; strokeWidth?: number }
 type OverviewViewMode = 'table' | 'board' | 'grouped';
 type StatusFilter = 'all' | 'pending' | 'done';
 
-const OVERVIEW_VIEW_TABS: Array<{ id: OverviewViewMode; label: string; Icon: IconType }> = [
-  { id: 'table', label: '表格', Icon: Table2 },
-  { id: 'board', label: '看板', Icon: Kanban },
-  { id: 'grouped', label: '课程分组', Icon: Layers },
+const OVERVIEW_VIEW_TABS: Array<{
+  id: OverviewViewMode;
+  zh: string;
+  en: string;
+  Icon: IconType;
+}> = [
+  { id: 'table', zh: '表格', en: 'Table', Icon: Table2 },
+  { id: 'board', zh: '看板', en: 'Board', Icon: Kanban },
+  { id: 'grouped', zh: '课程分组', en: 'By Course', Icon: Layers },
 ];
 
 const BLOCK_TYPES: TaskBlockType[] = ['lecture', 'exercise', 'drill', 'review'];
-const WEEK_HEADERS = ['日', '一', '二', '三', '四', '五', '六'];
-const WEEKDAY_NAMES = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const WEEKDAY_LABELS: Record<AppLanguage, string[]> = {
+  'zh-CN': ['周日', '周一', '周二', '周三', '周四', '周五', '周六'],
+  en: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+};
+const EN_MONTH_NAMES = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
 const STAGE_ORDER: StageId[] = ['warmup', 'foundation', 'intensive', 'practice', 'review'];
 const BILI_URL_RE = /bilibili\.com|b23\.tv/i;
 const TABLE_PAGE_SIZE = 80;
 
-function weekdayOfIso(iso: string): string {
+function weekdayOfIso(iso: string, lang: AppLanguage): string {
   const dt = new Date(`${iso}T00:00:00`);
   if (Number.isNaN(dt.getTime())) return '';
-  return WEEKDAY_NAMES[dt.getDay()] ?? '';
+  return WEEKDAY_LABELS[lang][dt.getDay()] ?? '';
 }
 
 function addDaysToIso(iso: string, offset: number): string {
@@ -209,7 +232,23 @@ function buildPrimaryTarget(
   };
 }
 
-function buildTaskAskPrompt(day: DayPlan, block: TaskBlock, typeLabel: string): string {
+function buildTaskAskPrompt(
+  day: DayPlan,
+  block: TaskBlock,
+  typeLabel: string,
+  lang: AppLanguage,
+): string {
+  if (lang === 'en') {
+    const lines = [
+      `I'm working on the study task for ${day.date}: "${block.title}" (${typeLabel}, about ${block.estimatedMin} min).`,
+    ];
+    if (block.subtitle) lines.push(`Task notes: ${block.subtitle}`);
+    if (block.webUrl) lines.push(`Course link: ${block.webUrl}`);
+    lines.push(
+      'Please help me distill the key points and execution steps for this task, and answer my questions along the way.',
+    );
+    return lines.join('\n');
+  }
   const lines = [
     `我正在执行 ${day.date} 的学习任务：「${block.title}」（${typeLabel}，预计 ${block.estimatedMin} 分钟）。`,
   ];
@@ -292,6 +331,7 @@ const InlineTitleCell: React.FC<{
   onSaveTitle: (nextTitle: string) => void;
   onOpenPeek: () => void;
 }> = ({ title, subtitle, done, onSaveTitle, onOpenPeek }) => {
+  const { t } = useI18n();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(title);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -350,7 +390,7 @@ const InlineTitleCell: React.FC<{
         <button
           type="button"
           onClick={() => setEditing(true)}
-          title="点击直接编辑标题"
+          title={t('点击直接编辑标题', 'Click to edit title')}
           className={`block max-w-full cursor-text truncate text-left text-[13.5px] font-medium transition-[color,opacity] duration-150 ${
             done
               ? 'text-[var(--ink-muted)] line-through opacity-75'
@@ -371,10 +411,10 @@ const InlineTitleCell: React.FC<{
           onOpenPeek();
         }}
         className="pressable hidden shrink-0 cursor-pointer items-center gap-1 rounded-[5px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--ink-secondary)] opacity-0 shadow-xs transition-[opacity,background-color,color,border-color] duration-150 group-hover:opacity-100 focus-visible:opacity-100 hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)] sm:inline-flex"
-        title="在右侧半页详情中打开"
+        title={t('在右侧半页详情中打开', 'Open in the side peek panel')}
       >
         <PanelRightOpen className="h-3 w-3" />
-        <span>打开</span>
+        <span>{t('打开', 'Open')}</span>
       </button>
     </div>
   );
@@ -385,6 +425,7 @@ const InlineDurationCell: React.FC<{
   minutes: number;
   onSaveMinutes: (nextMin: number) => void;
 }> = ({ minutes, onSaveMinutes }) => {
+  const { t } = useI18n();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(String(minutes));
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -443,7 +484,7 @@ const InlineDurationCell: React.FC<{
     <button
       type="button"
       onClick={() => setEditing(true)}
-      title="点击修改预计分钟数"
+      title={t('点击修改预计分钟数', 'Click to edit estimated minutes')}
       className="cursor-pointer rounded-[5px] px-1.5 py-0.5 tabular-nums text-[12px] text-[var(--ink-secondary)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
     >
       {formatMinLabel(minutes)}
@@ -458,6 +499,7 @@ const TypePropertyPicker: React.FC<{
   onChange: (next: TaskBlockType) => void;
   reduceMotion: boolean | null;
 }> = ({ value, sceneMeta, onChange, reduceMotion }) => {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
@@ -491,7 +533,7 @@ const TypePropertyPicker: React.FC<{
         }}
         className="pressable inline-flex h-[24px] cursor-pointer items-center gap-1.5 rounded-[6px] px-2 text-[11.5px] font-medium transition-[opacity,filter] duration-150 hover:opacity-90"
         style={{ backgroundColor: style.bg, color: style.color }}
-        title="点击切换任务类型"
+        title={t('点击切换任务类型', 'Click to change task type')}
       >
         <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: style.dot }} />
         <span className="truncate">{sceneMeta.blockLabels[value].label}</span>
@@ -507,7 +549,7 @@ const TypePropertyPicker: React.FC<{
             className="notion-popover absolute top-full left-0 z-40 mt-1.5 w-[144px] origin-top-left rounded-[10px] p-1"
           >
             <div className="px-2 py-1 text-[10.5px] font-medium text-[var(--ink-muted)]">
-              选择类型
+              {t('选择类型', 'Choose type')}
             </div>
             {BLOCK_TYPES.map((t) => {
               const s = TASK_TYPE_STYLE[t];
@@ -551,6 +593,7 @@ const ResourceBadges: React.FC<{
   onOpenFocus: (day: DayPlan, block: TaskBlock, unit: CourseUnit | undefined, override?: FocusTarget) => void;
   onOpenPeek: () => void;
 }> = ({ day, block, unit, videos, hasBook, onOpenFocus, onOpenPeek }) => {
+  const { t } = useI18n();
   const hasWeb = Boolean(block.webUrl);
   const isBili = Boolean(block.webUrl && BILI_URL_RE.test(block.webUrl));
   const bookLink = resolveBlockBooks(block, unit);
@@ -561,7 +604,7 @@ const ResourceBadges: React.FC<{
         type="button"
         onClick={onOpenPeek}
         className="cursor-pointer rounded-[5px] px-1.5 py-0.5 text-[11px] text-[var(--ink-muted)]/60 transition-[background-color,color] duration-150 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-secondary)]"
-        title="点击添加课程或网页链接"
+        title={t('点击添加课程或网页链接', 'Click to add a course or web link')}
       >
         —
       </button>
@@ -588,10 +631,14 @@ const ResourceBadges: React.FC<{
               ? { backgroundColor: 'rgba(251, 114, 153, 0.14)', color: '#FB7299' }
               : { backgroundColor: 'var(--surface-subtle)', color: 'var(--ink-primary)' }
           }
-          title={isBili ? '直达 B 站放映室播放' : `打开网页：${block.webUrl}`}
+          title={
+            isBili
+              ? t('直达 B 站放映室播放', 'Play in the Bilibili cinema')
+              : t(`打开网页：${block.webUrl}`, `Open webpage: ${block.webUrl}`)
+          }
         >
           {isBili ? <Tv className="h-3 w-3" /> : <ExternalLink className="h-3 w-3" />}
-          <span>{isBili ? 'B 站' : '网页'}</span>
+          <span>{isBili ? t('B 站', 'Bilibili') : t('网页', 'Web')}</span>
         </button>
       )}
 
@@ -609,10 +656,16 @@ const ResourceBadges: React.FC<{
             });
           }}
           className="pressable inline-flex h-[22px] cursor-pointer items-center gap-1 rounded-[5px] bg-[var(--surface-subtle)] px-1.5 text-[11px] font-medium text-[var(--ink-primary)] transition-[background-color] duration-150 hover:bg-[var(--sidebar-active)]"
-          title={`播放本地视频（共 ${videos.length} 节）`}
+          title={t(
+            `播放本地视频（共 ${videos.length} 节）`,
+            `Play local video (${videos.length} episodes)`,
+          )}
         >
           <Video className="h-3 w-3 text-[var(--ink-secondary)]" />
-          <span className="tabular-nums">视频{videos.length > 1 ? ` ×${videos.length}` : ''}</span>
+          <span className="tabular-nums">
+            {t('视频', 'Video')}
+            {videos.length > 1 ? ` ×${videos.length}` : ''}
+          </span>
         </button>
       )}
 
@@ -632,7 +685,7 @@ const ResourceBadges: React.FC<{
             });
           }}
           className="pressable inline-flex h-[22px] cursor-pointer items-center gap-1 rounded-[5px] bg-[var(--surface-subtle)] px-1.5 text-[11px] font-medium text-[var(--ink-secondary)] transition-[background-color,color] duration-150 hover:bg-[var(--sidebar-active)] hover:text-[var(--ink-primary)]"
-          title="打开配套 PDF 讲义 / 资料"
+          title={t('打开配套 PDF 讲义 / 资料', 'Open companion PDF handout / material')}
         >
           <FileText className="h-3 w-3" />
           <span>PDF</span>
@@ -652,6 +705,7 @@ const RowQuickActions: React.FC<{
   onAskAi?: (prompt: string) => void;
   onDelete: () => void;
 }> = ({ day, block, sceneMeta, onOpenPeek, onOpenTaskNote, onAskAi, onDelete }) => {
+  const { t, lang } = useI18n();
   const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
@@ -675,8 +729,8 @@ const RowQuickActions: React.FC<{
           onOpenPeek();
         }}
         className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--ink-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-        title="详情（侧栏打开）"
-        aria-label="打开任务详情"
+        title={t('详情（侧栏打开）', 'Details (open in sidebar)')}
+        aria-label={t('打开任务详情', 'Open task details')}
       >
         <PanelRightOpen className="h-3.5 w-3.5" />
       </button>
@@ -689,8 +743,8 @@ const RowQuickActions: React.FC<{
             onOpenTaskNote(day, block);
           }}
           className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--ink-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-          title="打开或创建该任务的 Notion 笔记"
-          aria-label="打开任务笔记"
+          title={t('打开或创建该任务的 Notion 笔记', 'Open or create the task Notion note')}
+          aria-label={t('打开任务笔记', 'Open task note')}
         >
           <NotebookPen className="h-3.5 w-3.5" />
         </button>
@@ -701,11 +755,11 @@ const RowQuickActions: React.FC<{
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            onAskAi(buildTaskAskPrompt(day, block, sceneMeta.blockLabels[block.type].label));
+            onAskAi(buildTaskAskPrompt(day, block, sceneMeta.blockLabels[block.type].label, lang));
           }}
           className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--ink-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-          title="发给 AI 助手"
-          aria-label="问 AI"
+          title={t('发给 AI 助手', 'Send to AI assistant')}
+          aria-label={t('问 AI', 'Ask AI')}
         >
           <Sparkles className="h-3.5 w-3.5" />
         </button>
@@ -724,9 +778,9 @@ const RowQuickActions: React.FC<{
             backgroundColor: 'var(--m3-danger-soft)',
             color: 'var(--tone-terracotta)',
           }}
-          title="再次点击确认删除"
+          title={t('再次点击确认删除', 'Click again to confirm deletion')}
         >
-          删除?
+          {t('删除?', 'Delete?')}
         </button>
       ) : (
         <button
@@ -736,8 +790,8 @@ const RowQuickActions: React.FC<{
             setConfirming(true);
           }}
           className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--ink-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--m3-danger-soft)] hover:text-[var(--tone-terracotta)]"
-          title="删除任务"
-          aria-label="删除任务"
+          title={t('删除任务', 'Delete task')}
+          aria-label={t('删除任务', 'Delete task')}
         >
           <Trash2 className="h-3.5 w-3.5" />
         </button>
@@ -755,6 +809,7 @@ const InlineNewTaskRow: React.FC<{
   onAdd: (block: Pick<TaskBlock, 'type' | 'title' | 'subtitle' | 'estimatedMin' | 'webUrl'>) => Promise<void> | void;
   placeholder?: string;
 }> = ({ targetDate, sceneMeta, expanded, onExpandChange, onAdd, placeholder }) => {
+  const { lang, t } = useI18n();
   const [title, setTitle] = useState('');
   const [type, setType] = useState<TaskBlockType>('lecture');
   const [minutes, setMinutes] = useState('30');
@@ -792,9 +847,9 @@ const InlineNewTaskRow: React.FC<{
         className="flex h-[40px] w-full cursor-pointer items-center gap-2 px-4 text-left text-[12.5px] text-[var(--ink-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-subtle)]/75 hover:text-[var(--ink-primary)]"
       >
         <Plus className="h-3.5 w-3.5" />
-        <span>新建任务</span>
+        <span>{t('新建任务', 'New task')}</span>
         <span className="ml-auto hidden text-[11px] opacity-60 sm:inline">
-          添加到 {formatDateShort(targetDate)}
+          {t(`添加到 ${formatDateShort(targetDate, lang)}`, `Add to ${formatDateShort(targetDate, lang)}`)}
         </span>
       </button>
     );
@@ -823,7 +878,10 @@ const InlineNewTaskRow: React.FC<{
               onExpandChange(false);
             }
           }}
-          placeholder={placeholder ?? '输入任务标题，回车即刻添加并继续录入…'}
+          placeholder={
+            placeholder ??
+            t('输入任务标题，回车即刻添加并继续录入…', 'Enter a task title, press Enter to add and keep going…')
+          }
           className="selectable h-7.5 min-w-[200px] flex-1 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-solid)] px-2.5 text-[13px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]/65"
         />
 
@@ -836,7 +894,7 @@ const InlineNewTaskRow: React.FC<{
           }}
           className="pressable inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-[6px] px-2.5 text-[11.5px] font-medium"
           style={{ backgroundColor: style.bg, color: style.color }}
-          title="点击循环切换任务类型"
+          title={t('点击循环切换任务类型', 'Click to cycle task type')}
         >
           <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: style.dot }} />
           <span>{sceneMeta.blockLabels[type].label}</span>
@@ -871,10 +929,10 @@ const InlineNewTaskRow: React.FC<{
               ? 'border-[var(--border-strong)] bg-[var(--surface-solid)] text-[var(--ink-primary)]'
               : 'border-[var(--border-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
           }`}
-          title="附加课程或 B 站链接（可选）"
+          title={t('附加课程或 B 站链接（可选）', 'Attach a course or Bilibili link (optional)')}
         >
           <Tv className="h-3.5 w-3.5" />
-          <span className="hidden md:inline">链接</span>
+          <span className="hidden md:inline">{t('链接', 'Link')}</span>
         </button>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -884,13 +942,13 @@ const InlineNewTaskRow: React.FC<{
             onClick={() => void submit()}
             className="pressable inline-flex h-7.5 cursor-pointer items-center rounded-[6px] bg-[var(--cta-bg)] px-3 text-[12px] font-medium text-[var(--cta-fg)] disabled:opacity-40"
           >
-            添加
+            {t('添加', 'Add')}
           </button>
           <button
             type="button"
             onClick={() => onExpandChange(false)}
             className="pressable flex h-7.5 w-7.5 cursor-pointer items-center justify-center rounded-[6px] text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-            title="取消 (Esc)"
+            title={t('取消 (Esc)', 'Cancel (Esc)')}
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -911,7 +969,7 @@ const InlineNewTaskRow: React.FC<{
                 onExpandChange(false);
               }
             }}
-            placeholder="可选：粘贴 B 站分集链接或网页课程 URL…"
+            placeholder={t('可选：粘贴 B 站分集链接或网页课程 URL…', 'Optional: paste a Bilibili episode or web course URL…')}
             className="selectable h-7 w-full max-w-[460px] rounded-[6px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2.5 text-[12px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]/60 focus:border-[var(--border-strong)]"
           />
         </div>
@@ -948,11 +1006,13 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
 }) => {
   const reduceMotion = useReducedMotion();
   const { setActiveTask } = useStudyContext();
+  const { lang, isEn, t } = useI18n();
 
   // ---------------------------------------------------------------------------
   // Shared derived maps
   // ---------------------------------------------------------------------------
-  const sceneMeta = useMemo(() => getSceneMeta(config.scene), [config.scene]);
+  const sceneMeta = useMemo(() => getSceneMeta(config.scene, lang), [config.scene, lang]);
+  const stageMetaMap = useMemo(() => getStageMetaMap(lang), [lang]);
 
   const unitMap = useMemo(() => {
     const map = new Map<string, CourseUnit>();
@@ -1152,7 +1212,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
       if (fromDate === targetDate) return;
       await runMutation(
         { kind: 'move_block', fromDate, blockId, targetDate },
-        `已改期至 ${formatDateShort(targetDate)}`,
+        t(`已改期至 ${formatDateShort(targetDate, lang)}`, `Rescheduled to ${formatDateShort(targetDate, lang)}`),
       );
       setPeekTarget((prev) =>
         prev && prev.date === fromDate && prev.blockId === blockId
@@ -1160,17 +1220,17 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
           : prev,
       );
     },
-    [runMutation],
+    [runMutation, t, lang],
   );
 
   const handleDeleteBlock = useCallback(
     async (date: string, blockId: string) => {
-      await runMutation({ kind: 'delete_block', date, blockId }, '已删除任务');
+      await runMutation({ kind: 'delete_block', date, blockId }, t('已删除任务', 'Task deleted'));
       setPeekTarget((prev) =>
         prev && prev.date === date && prev.blockId === blockId ? null : prev,
       );
     },
-    [runMutation],
+    [runMutation, t],
   );
 
   const handleAddBlock = useCallback(
@@ -1178,9 +1238,9 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
       date: string,
       block: Pick<TaskBlock, 'type' | 'title' | 'subtitle' | 'estimatedMin' | 'webUrl'>,
     ) => {
-      await runMutation({ kind: 'add_block', date, block }, '已添加新任务');
+      await runMutation({ kind: 'add_block', date, block }, t('已添加新任务', 'New task added'));
     },
-    [runMutation],
+    [runMutation, t],
   );
 
   const locateDay = useCallback(
@@ -1292,30 +1352,32 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
       if (block.webUrl) {
         if (BILI_URL_RE.test(block.webUrl) || bvid) {
           key = `bili:${bvid ?? block.webUrl}`;
-          title = bvid ? `B 站课程 · ${bvid}` : 'B 站课程';
-          meta = 'B 站分集';
+          title = bvid
+            ? t(`B 站课程 · ${bvid}`, `Bilibili Course · ${bvid}`)
+            : t('B 站课程', 'Bilibili Course');
+          meta = t('B 站分集', 'Bilibili Episodes');
           tone = '#FB7299';
         } else {
-          let host = '在线网页';
+          let host = t('在线网页', 'Web Course');
           try {
             host = new URL(block.webUrl).hostname.replace(/^www\./, '') || host;
           } catch {
             // fallback
           }
           key = `web:${host}`;
-          title = `网页课程 · ${host}`;
-          meta = '在线视频';
+          title = t(`网页课程 · ${host}`, `Web Course · ${host}`);
+          meta = t('在线视频', 'Online Video');
           tone = getCategoryColor(host);
         }
       } else if (unit) {
         key = `unit:${unit.id}`;
         title = unit.title;
-        meta = `${unit.category} · ${STAGE_META[unit.stage].shortLabel}`;
+        meta = `${unit.category} · ${stageMetaMap[unit.stage].shortLabel}`;
         tone = getCategoryColor(unit.category);
       } else {
         key = 'checklist';
-        title = '自主学习清单';
-        meta = '自定义 / AI 规划';
+        title = t('自主学习清单', 'Self-Study Checklist');
+        meta = t('自定义 / AI 规划', 'Custom / AI Planned');
         tone = 'var(--ink-secondary)';
       }
 
@@ -1329,7 +1391,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
       if (block.done) group.doneCount += 1;
     }
     return Array.from(groups.values());
-  }, [overviewEntries]);
+  }, [overviewEntries, t, stageMetaMap]);
 
   const filteredUnits = useMemo(
     () =>
@@ -1345,10 +1407,10 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
     () =>
       STAGE_ORDER.map((stage) => ({
         stage,
-        meta: STAGE_META[stage],
+        meta: stageMetaMap[stage],
         units: filteredUnits.filter((u) => u.stage === stage),
       })).filter((g) => g.units.length > 0),
-    [filteredUnits],
+    [filteredUnits, stageMetaMap],
   );
 
   // Calendar grid & monthly stats
@@ -1418,7 +1480,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
         <div className="min-w-0 space-y-1">
           <div className="flex items-center gap-2.5">
             <h1 className="truncate text-[26px] leading-[1.2] font-semibold tracking-[-0.028em] text-[var(--ink-primary)]">
-              {config.workspaceName || '学习计划'}
+              {config.workspaceName || t('学习计划', 'Study Plan')}
             </h1>
             {config.goalTitle && (
               <span className="hidden rounded-[6px] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--ink-secondary)] sm:inline-flex">
@@ -1438,7 +1500,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
             className="pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] bg-[var(--cta-bg)] px-3 text-[12.5px] font-medium text-[var(--cta-fg)] shadow-xs transition-[opacity] duration-150 hover:opacity-92"
           >
             <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
-            <span>新建任务</span>
+            <span>{t('新建任务', 'New Task')}</span>
           </button>
 
           <button
@@ -1447,7 +1509,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
             className="pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3 text-[12.5px] font-medium text-[var(--ink-primary)] shadow-2xs transition-[border-color,background-color] duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]/50"
           >
             <FolderPlus className="h-3.5 w-3.5 text-[var(--ink-secondary)]" />
-            <span>导入课程</span>
+            <span>{t('导入课程', 'Import Course')}</span>
           </button>
 
           <button
@@ -1456,7 +1518,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
             className="pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3 text-[12.5px] font-medium text-[var(--ink-secondary)] shadow-2xs transition-[border-color,background-color,color] duration-150 hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)]"
           >
             <CalendarClock className="h-3.5 w-3.5" />
-            <span>顺延调整</span>
+            <span>{t('顺延调整', 'Postpone & Reschedule')}</span>
           </button>
         </div>
       </div>
@@ -1467,7 +1529,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
         {config.targetDate && (
           <div className="flex items-center gap-1.5 tabular-nums">
             <CalendarDays className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-            <span className="text-[var(--ink-muted)]">目标</span>
+            <span className="text-[var(--ink-muted)]">{t('目标', 'Goal')}</span>
             <span className="font-medium text-[var(--ink-primary)]">{config.targetDate}</span>
             {daysLeftToTarget !== null && (
               <span
@@ -1484,10 +1546,10 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                 }}
               >
                 {daysLeftToTarget > 0
-                  ? `余 ${daysLeftToTarget} 天`
+                  ? t(`余 ${daysLeftToTarget} 天`, `${daysLeftToTarget} days left`)
                   : daysLeftToTarget === 0
-                    ? '就是今天'
-                    : `已过 ${Math.abs(daysLeftToTarget)} 天`}
+                    ? t('就是今天', 'Today')
+                    : t(`已过 ${Math.abs(daysLeftToTarget)} 天`, `${Math.abs(daysLeftToTarget)} days past`)}
               </span>
             )}
           </div>
@@ -1497,7 +1559,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
         {hasScheduleDays && (
           <div className="flex items-center gap-2 tabular-nums">
             <span className="h-3 w-[1px] bg-[var(--border-subtle)]" aria-hidden="true" />
-            <span className="text-[var(--ink-muted)]">总进度</span>
+            <span className="text-[var(--ink-muted)]">{t('总进度', 'Overall Progress')}</span>
             <span className="h-1.5 w-[72px] overflow-hidden rounded-full bg-[var(--border-subtle)]">
               <span
                 className="liquid-fill block h-full rounded-full transition-transform duration-300"
@@ -1535,7 +1597,11 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                     color: 'var(--ink-primary)',
                   }
             }
-            title={focusTimerRunning ? '点击暂停今日专注计时' : '点击开始今日专注计时'}
+            title={
+              focusTimerRunning
+                ? t('点击暂停今日专注计时', 'Click to pause today\'s focus timer')
+                : t('点击开始今日专注计时', 'Click to start today\'s focus timer')
+            }
           >
             {focusTimerRunning ? (
               <>
@@ -1545,7 +1611,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
             ) : (
               <Play className="h-3 w-3 text-[var(--ink-muted)]" />
             )}
-            <span>今日专注 {formatTimecode(focusSecondsToday)}</span>
+            <span>{t(`今日专注 ${formatTimecode(focusSecondsToday)}`, `Focus Today ${formatTimecode(focusSecondsToday)}`)}</span>
           </button>
         </div>
 
@@ -1558,12 +1624,15 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                 className="rounded-[5px] px-1.5 py-0.5 text-[11px] font-medium"
                 style={{ backgroundColor: 'rgba(251, 114, 153, 0.12)', color: '#FB7299' }}
               >
-                B 站 {onlineCourseStats.biliDone}/{onlineCourseStats.biliTotal}
+                {t('B 站', 'Bilibili')} {onlineCourseStats.biliDone}/{onlineCourseStats.biliTotal}
               </span>
             )}
             {hasLocalUnits && (
               <span className="text-[11.5px] text-[var(--ink-muted)]">
-                本地 {catalog.units.length} 单元 · {catalog.stats.videoCount} 节视频
+                {t(
+                  `本地 ${catalog.units.length} 单元 · ${catalog.stats.videoCount} 节视频`,
+                  `${catalog.units.length} local units · ${catalog.stats.videoCount} videos`,
+                )}
               </span>
             )}
           </div>
@@ -1574,17 +1643,20 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
       <div className="flex items-center justify-between gap-4 border-b border-[var(--border-subtle)] pb-2 text-[11.5px] text-[var(--ink-muted)]">
         <span className="tabular-nums">
           {hasScheduleDays
-            ? `${schedule.days.length} 天排期 · 预计 ${schedule.summary.estimatedFinishDate} 收官`
-            : 'Notion 数据库排期视图'}
+            ? t(
+                `${schedule.days.length} 天排期 · 预计 ${schedule.summary.estimatedFinishDate} 收官`,
+                `${schedule.days.length}-day schedule · est. finish ${schedule.summary.estimatedFinishDate}`,
+              )
+            : t('Notion 数据库排期视图', 'Notion database schedule view')}
         </span>
         <button
           type="button"
           onClick={onOpenWorkshop}
           className="pressable inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[11.5px] text-[var(--ink-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-          title="打开工作台工坊与扩展"
+          title={t('打开工作台工坊与扩展', 'Open the Workshop & extensions')}
         >
           <Puzzle className="h-3.5 w-3.5" />
-          <span>工坊</span>
+          <span>{t('工坊', 'Workshop')}</span>
         </button>
       </div>
     </header>
@@ -1597,10 +1669,13 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
     <div className="space-y-6 py-6">
       <div className="space-y-1.5">
         <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--ink-primary)]">
-          还没有学习排期，从下面任选一种方式开始
+          {t('还没有学习排期，从下面任选一种方式开始', 'No study schedule yet — pick a way to start below')}
         </h2>
         <p className="text-[13px] text-[var(--ink-secondary)]">
-          导入 B 站或本地课程自动生成每日计划，或直接在下方输入第一条任务开始记录。
+          {t(
+            '导入 B 站或本地课程自动生成每日计划，或直接在下方输入第一条任务开始记录。',
+            'Import Bilibili or local courses to auto-generate a daily plan, or type your first task below to start tracking.',
+          )}
         </p>
       </div>
 
@@ -1619,14 +1694,17 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
           </span>
           <div className="space-y-1">
             <p className="text-[14.5px] font-semibold tracking-[-0.01em] text-[var(--ink-primary)]">
-              导入 B 站 / 网页课程
+              {t('导入 B 站 / 网页课程', 'Import Bilibili / Web Courses')}
             </p>
             <p className="text-[12.5px] leading-relaxed text-[var(--ink-secondary)]">
-              粘贴合集或分集链接，按每日学习时长自动拆分到每一天，点击即可直达放映室。
+              {t(
+                '粘贴合集或分集链接，按每日学习时长自动拆分到每一天，点击即可直达放映室。',
+                'Paste a playlist or episode link — tasks are split across days by your daily study time and open straight in Cinema.',
+              )}
             </p>
           </div>
           <span className="mt-auto inline-flex items-center gap-1 text-[12px] font-medium text-[var(--ink-primary)]">
-            <span>去粘贴链接</span>
+            <span>{t('去粘贴链接', 'Paste a link')}</span>
             <ArrowRight className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
           </span>
         </button>
@@ -1641,14 +1719,17 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
           </span>
           <div className="space-y-1">
             <p className="text-[14.5px] font-semibold tracking-[-0.01em] text-[var(--ink-primary)]">
-              扫描本地课程文件夹
+              {t('扫描本地课程文件夹', 'Scan a Local Course Folder')}
             </p>
             <p className="text-[12.5px] leading-relaxed text-[var(--ink-secondary)]">
-              自动识别本地视频与配套 PDF 讲义、习题集，并同步生成可勾选的每日学习表。
+              {t(
+                '自动识别本地视频与配套 PDF 讲义、习题集，并同步生成可勾选的每日学习表。',
+                'Auto-detect local videos with companion PDF handouts and workbooks, then build a checkable daily study list.',
+              )}
             </p>
           </div>
           <span className="mt-auto inline-flex items-center gap-1 text-[12px] font-medium text-[var(--ink-primary)]">
-            <span>选择文件夹</span>
+            <span>{t('选择文件夹', 'Choose folder')}</span>
             <ArrowRight className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
           </span>
         </button>
@@ -1663,14 +1744,17 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
           </span>
           <div className="space-y-1">
             <p className="text-[14.5px] font-semibold tracking-[-0.01em] text-[var(--ink-primary)]">
-              一键载入 7 天示例计划
+              {t('一键载入 7 天示例计划', 'Load a 7-Day Sample Plan')}
             </p>
             <p className="text-[12.5px] leading-relaxed text-[var(--ink-secondary)]">
-              立即体验表格、看板、课程分组、月历与右侧详情抽屉的完整 Notion 计划工作流。
+              {t(
+                '立即体验表格、看板、课程分组、月历与右侧详情抽屉的完整 Notion 计划工作流。',
+                'Try the full Notion-style workflow: Table, Board, Course Groups, Calendar, and the side-peek drawer.',
+              )}
             </p>
           </div>
           <span className="mt-auto inline-flex items-center gap-1 text-[12px] font-medium text-[var(--ink-primary)]">
-            <span>载入示例数据</span>
+            <span>{t('载入示例数据', 'Load sample data')}</span>
             <ArrowRight className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
           </span>
         </button>
@@ -1697,7 +1781,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
               onSelectDate(today);
             }
           }}
-          placeholder="或者直接在这里输入今天的第一项任务，回车创建…"
+          placeholder={t('或者直接在这里输入今天的第一项任务，回车创建…', 'Or type today\'s first task here and press Enter to create…')}
           className="selectable h-8 min-w-[220px] flex-1 bg-transparent px-1 text-[13px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]/70"
         />
         <button
@@ -1716,7 +1800,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
           }}
           className="pressable inline-flex h-7.5 cursor-pointer items-center rounded-[7px] bg-[var(--cta-bg)] px-3 text-[12px] font-medium text-[var(--cta-fg)] disabled:opacity-40"
         >
-          添加到今天
+          {t('添加到今天', 'Add to Today')}
         </button>
       </div>
     </div>
@@ -1748,7 +1832,11 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
             <NotionCheckbox
               checked={block.done}
               onChange={() => handleToggleBlock(day.date, block)}
-              label={block.done ? `取消完成：${block.title}` : `标记完成：${block.title}`}
+              label={
+                block.done
+                  ? t(`取消完成：${block.title}`, `Mark as not done: ${block.title}`)
+                  : t(`标记完成：${block.title}`, `Mark as done: ${block.title}`)
+              }
               reduceMotion={reduceMotion}
             />
           </div>
@@ -1803,7 +1891,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                       : 'bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                 }`}
               >
-                {day.date === today ? '今天' : formatDateShort(day.date)}
+                {day.date === today ? t('今天', 'Today') : formatDateShort(day.date, lang)}
               </button>
             )}
           </div>
@@ -1817,8 +1905,8 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                   onOpenTaskNote(day, block);
                 }}
                 className="pressable flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] text-[var(--ink-muted)] opacity-0 transition-[opacity,background-color,color] duration-150 group-hover:opacity-100 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                title="打开专属笔记"
-                aria-label="打开专属笔记"
+                title={t('打开专属笔记', 'Open task note')}
+                aria-label={t('打开专属笔记', 'Open task note')}
               >
                 <NotebookPen className="h-3 w-3" />
               </button>
@@ -1828,11 +1916,11 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onAskAi(buildTaskAskPrompt(day, block, sceneMeta.blockLabels[block.type].label));
+                  onAskAi(buildTaskAskPrompt(day, block, sceneMeta.blockLabels[block.type].label, lang));
                 }}
                 className="pressable flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] text-[var(--ink-muted)] opacity-0 transition-[opacity,background-color,color] duration-150 group-hover:opacity-100 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                title="问 AI"
-                aria-label="问 AI"
+                title={t('问 AI', 'Ask AI')}
+                aria-label={t('问 AI', 'Ask AI')}
               >
                 <Sparkles className="h-3 w-3" />
               </button>
@@ -1845,9 +1933,9 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                   void handleMoveBlock(day.date, block.id, today);
                 }}
                 className="pressable hidden cursor-pointer rounded-[5px] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10.5px] text-[var(--ink-secondary)] opacity-0 transition-[opacity,color] duration-150 group-hover:opacity-100 hover:text-[var(--ink-primary)] sm:inline-flex"
-                title="移到今天执行"
+                title={t('移到今天执行', 'Move to Today')}
               >
-                移到今天
+                {t('移到今天', 'Move to Today')}
               </button>
             )}
 
@@ -1883,14 +1971,14 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
     const filteredDoneCount = filteredBlocks.filter((b) => b.done).length;
 
     const isToday = activeDate === today;
-    const activeWeekday = dayPlan?.weekday || weekdayOfIso(activeDate);
+    const activeWeekday = weekdayOfIso(activeDate, lang);
 
     // Virtual DayPlan fallback when viewing an unscheduled date
     const effectiveDay: DayPlan = dayPlan ?? {
       date: activeDate,
       weekday: activeWeekday,
       phase: 'foundation',
-      title: '自主安排',
+      title: t('自主安排', 'Self-planned'),
       isBufferDay: false,
       isLowEnergy: false,
       totalEstMin: 0,
@@ -1911,19 +1999,19 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                 type="button"
                 onClick={() => navigateDay(-1)}
                 className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--ink-secondary)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                title="前一天"
-                aria-label="前一天"
+                title={t('前一天', 'Previous day')}
+                aria-label={t('前一天', 'Previous day')}
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
               <div className="flex items-center gap-1.5 px-2.5 text-[13px] font-medium text-[var(--ink-primary)]">
-                <span className="tabular-nums">{formatDateShort(activeDate)}</span>
+                <span className="tabular-nums">{formatDateShort(activeDate, lang)}</span>
                 {activeWeekday && (
                   <span className="text-[var(--ink-muted)]">· {activeWeekday}</span>
                 )}
                 {isToday && (
                   <span className="rounded-[5px] bg-[var(--cta-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--cta-fg)]">
-                    今天
+                    {t('今天', 'Today')}
                   </span>
                 )}
               </div>
@@ -1931,8 +2019,8 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                 type="button"
                 onClick={() => navigateDay(1)}
                 className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--ink-secondary)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                title="后一天"
-                aria-label="后一天"
+                title={t('后一天', 'Next day')}
+                aria-label={t('后一天', 'Next day')}
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -1948,7 +2036,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                 className="pressable inline-flex h-8 cursor-pointer items-center gap-1 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2.5 text-[12px] text-[var(--ink-secondary)] transition-[border-color,color] duration-150 hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)]"
               >
                 <RotateCcw className="h-3 w-3" />
-                <span>回到今天</span>
+                <span>{t('回到今天', 'Back to Today')}</span>
               </button>
             )}
 
@@ -1985,7 +2073,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                     : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
                 }`}
               >
-                全部
+                {t('全部', 'All')}
               </button>
               {BLOCK_TYPES.map((t) => {
                 const active = todayTypeFilter === t;
@@ -2018,8 +2106,8 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
             <div className="inline-flex items-center gap-0.5 rounded-[7px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] p-0.5">
               {(
                 [
-                  { id: 'table', label: '列表', Icon: Table2 },
-                  { id: 'board', label: '看板', Icon: Kanban },
+                  { id: 'table', label: t('列表', 'List'), Icon: Table2 },
+                  { id: 'board', label: t('看板', 'Board'), Icon: Kanban },
                 ] as const
               ).map(({ id, label, Icon }) => {
                 const active = todayLayout === id;
@@ -2048,12 +2136,12 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
           <section className="notion-surface rounded-[12px]">
             {/* Table Header */}
             <div className="grid grid-cols-[36px_minmax(0,1fr)_104px_68px_138px_112px] items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)]/35 px-4 py-2 text-[11.5px] font-medium text-[var(--ink-muted)]">
-              <span className="text-center">状态</span>
-              <span>任务名称</span>
-              <span>类型</span>
-              <span>时长</span>
-              <span>资源</span>
-              <span className="text-right">操作</span>
+              <span className="text-center">{t('状态', 'Status')}</span>
+              <span>{t('任务名称', 'Task')}</span>
+              <span>{t('类型', 'Type')}</span>
+              <span>{t('时长', 'Duration')}</span>
+              <span>{t('资源', 'Resources')}</span>
+              <span className="text-right">{t('操作', 'Actions')}</span>
             </div>
 
             {/* Table Body */}
@@ -2061,13 +2149,19 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
               <div className="flex flex-col items-center justify-center px-6 py-10 text-center">
                 <p className="text-[13px] font-medium text-[var(--ink-secondary)]">
                   {totalCount === 0
-                    ? `${formatDateShort(activeDate)} 还没有安排任务`
-                    : '当前筛选条件下没有匹配的任务'}
+                    ? t(
+                        `${formatDateShort(activeDate, lang)} 还没有安排任务`,
+                        `No tasks scheduled for ${formatDateShort(activeDate, lang)}`,
+                      )
+                    : t('当前筛选条件下没有匹配的任务', 'No tasks match the current filter')}
                 </p>
                 <p className="mt-1 text-[12px] text-[var(--ink-muted)]">
                   {totalCount === 0
-                    ? '点击下方「+ 新建任务」即可直接录入，或导入新课程。'
-                    : '切换回「全部」查看今天所有任务。'}
+                    ? t(
+                        '点击下方「+ 新建任务」即可直接录入，或导入新课程。',
+                        'Click "+ New task" below to add one directly, or import a new course.',
+                      )
+                    : t('切换回「全部」查看今天所有任务。', 'Switch back to "All" to see all of today\'s tasks.')}
                 </p>
                 {totalCount > 0 && (
                   <button
@@ -2075,7 +2169,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                     onClick={() => setTodayTypeFilter('all')}
                     className="pressable mt-3 inline-flex h-7 cursor-pointer items-center rounded-[6px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3 text-[12px] text-[var(--ink-primary)]"
                   >
-                    显示全部任务
+                    {t('显示全部任务', 'Show all tasks')}
                   </button>
                 )}
               </div>
@@ -2098,7 +2192,11 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                         <NotionCheckbox
                           checked={block.done}
                           onChange={() => handleToggleBlock(effectiveDay.date, block)}
-                          label={block.done ? `取消完成：${block.title}` : `标记完成：${block.title}`}
+                          label={
+                            block.done
+                              ? t(`取消完成：${block.title}`, `Mark as not done: ${block.title}`)
+                              : t(`标记完成：${block.title}`, `Mark as done: ${block.title}`)
+                          }
                           reduceMotion={reduceMotion}
                         />
                       </div>
@@ -2113,7 +2211,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                             effectiveDay.date,
                             block.id,
                             { title: nextTitle },
-                            '已更新任务标题',
+                            t('已更新任务标题', 'Task title updated'),
                           )
                         }
                         onOpenPeek={() =>
@@ -2132,7 +2230,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                               effectiveDay.date,
                               block.id,
                               { type: nextType },
-                              '已更改任务类型',
+                              t('已更改任务类型', 'Task type changed'),
                             )
                           }
                         />
@@ -2147,7 +2245,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                               effectiveDay.date,
                               block.id,
                               { estimatedMin: nextMin },
-                              '已更新预计时长',
+                              t('已更新预计时长', 'Estimated duration updated'),
                             )
                           }
                         />
@@ -2204,21 +2302,23 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                   <span className="mr-1 text-[10px] tracking-wider uppercase opacity-75">
                     COUNT
                   </span>
-                  共 <strong className="font-medium text-[var(--ink-secondary)]">{filteredBlocks.length}</strong> 项
+                  {t('共 ', 'Total ')}
+                  <strong className="font-medium text-[var(--ink-secondary)]">{filteredBlocks.length}</strong>
+                  {t(' 项', ' items')}
                 </span>
                 <span>
                   <span className="mr-1 text-[10px] tracking-wider uppercase opacity-75">DONE</span>
-                  已完成{' '}
+                  {t('已完成 ', 'Done ')}
                   <strong className="font-medium text-[var(--ink-secondary)]">
                     {filteredDoneCount}
                   </strong>{' '}
-                  项
+                  {t('项', 'items')}
                 </span>
                 <span>
                   <span className="mr-1 text-[10px] tracking-wider uppercase opacity-75">SUM</span>
-                  预计{' '}
+                  {t('预计 ', 'Est. ')}
                   <strong className="font-medium text-[var(--ink-secondary)]">
-                    {filteredTotalMin} 分钟
+                    {t(`${filteredTotalMin} 分钟`, `${filteredTotalMin} min`)}
                   </strong>
                   {filteredTotalMin >= 60 ? ` (${formatMinLabel(filteredTotalMin)})` : ''}
                 </span>
@@ -2229,14 +2329,14 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
             </footer>
           </section>
         ) : (
-          /* Today Board Mode (待完成 / 已完成 2 Columns) */
+          /* Today Board Mode (To Do / Done 2 Columns) */
           <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {/* Column 1: 待完成 */}
+            {/* Column 1: To Do */}
             <div className="space-y-2.5 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/35 p-3">
               <div className="flex items-center justify-between px-1">
                 <div className="flex items-center gap-2">
                   <span className="h-2 w-2 rounded-full bg-[var(--ink-primary)]" />
-                  <h3 className="text-[12.5px] font-semibold text-[var(--ink-primary)]">待完成</h3>
+                  <h3 className="text-[12.5px] font-semibold text-[var(--ink-primary)]">{t('待完成', 'To Do')}</h3>
                   <span className="rounded-full bg-[var(--surface-solid)] px-1.5 py-0.5 tabular-nums text-[11px] text-[var(--ink-muted)]">
                     {pendingBlocks.length}
                   </span>
@@ -2271,7 +2371,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                         setBoardQuickAddCol(null);
                       }
                     }}
-                    placeholder="输入任务标题，回车添加…"
+                    placeholder={t('输入任务标题，回车添加…', 'Enter a task title, press Enter to add…')}
                     className="selectable w-full bg-transparent text-[12.5px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]/70"
                   />
                   <div className="mt-2 flex items-center justify-end gap-1">
@@ -2280,7 +2380,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                       onClick={() => setBoardQuickAddCol(null)}
                       className="cursor-pointer rounded-[5px] px-2 py-1 text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                     >
-                      取消
+                      {t('取消', 'Cancel')}
                     </button>
                     <button
                       type="button"
@@ -2297,7 +2397,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                       }}
                       className="cursor-pointer rounded-[5px] bg-[var(--cta-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--cta-fg)] disabled:opacity-40"
                     >
-                      添加
+                      {t('添加', 'Add')}
                     </button>
                   </div>
                 </div>
@@ -2311,17 +2411,17 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                   className="flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-[8px] px-2 text-[12px] text-[var(--ink-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-solid)] hover:text-[var(--ink-primary)]"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  <span>新建任务</span>
+                  <span>{t('新建任务', 'New Task')}</span>
                 </button>
               )}
             </div>
 
-            {/* Column 2: 已完成 */}
+            {/* Column 2: Done */}
             <div className="space-y-2.5 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/35 p-3">
               <div className="flex items-center justify-between px-1">
                 <div className="flex items-center gap-2">
                   <span className="h-2 w-2 rounded-full bg-[var(--tone-sage)]" />
-                  <h3 className="text-[12.5px] font-semibold text-[var(--ink-primary)]">已完成</h3>
+                  <h3 className="text-[12.5px] font-semibold text-[var(--ink-primary)]">{t('已完成', 'Done')}</h3>
                   <span className="rounded-full bg-[var(--surface-solid)] px-1.5 py-0.5 tabular-nums text-[11px] text-[var(--ink-muted)]">
                     {completedBlocks.length}
                   </span>
@@ -2333,7 +2433,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
 
               {completedBlocks.length === 0 ? (
                 <p className="px-2 py-6 text-center text-[12px] text-[var(--ink-muted)]">
-                  勾选左侧任务后将自动归入此处
+                  {t('勾选左侧任务后将自动归入此处', 'Check off tasks on the left and they will show up here.')}
                 </p>
               ) : (
                 <div className="space-y-2">
@@ -2358,21 +2458,21 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
     const boardStatusCols = [
       {
         id: 'upcoming',
-        title: '待开始',
+        title: t('待开始', 'Upcoming'),
         dot: 'var(--ink-muted)',
         addDate: addDaysToIso(today, 1),
         items: overviewEntries.filter((e) => !e.block.done && e.day.date !== today),
       },
       {
         id: 'today',
-        title: '今日聚焦',
+        title: t('今日聚焦', "Today's Focus"),
         dot: 'var(--ink-primary)',
         addDate: today,
         items: overviewEntries.filter((e) => !e.block.done && e.day.date === today),
       },
       {
         id: 'done',
-        title: '已完成',
+        title: t('已完成', 'Done'),
         dot: 'var(--tone-sage)',
         addDate: today,
         items: overviewEntries.filter((e) => e.block.done),
@@ -2381,9 +2481,9 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
 
     const boardStageCols = STAGE_ORDER.map((st) => ({
       id: st,
-      title: STAGE_META[st].shortLabel,
-      subtitle: STAGE_META[st].label,
-      dot: STAGE_META[st].accent,
+      title: stageMetaMap[st].shortLabel,
+      subtitle: stageMetaMap[st].label,
+      dot: stageMetaMap[st].accent,
       items: overviewEntries.filter((e) => e.day.phase === st),
     })).filter((c) => c.items.length > 0);
 
@@ -2392,8 +2492,8 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
         {/* Top Notion Database Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-2.5">
           {/* Left: 3 View Switcher Tabs with .tab-indicator */}
-          <div role="tablist" aria-label="总览数据视图" className="flex items-center gap-1">
-            {OVERVIEW_VIEW_TABS.map(({ id, label, Icon }) => {
+          <div role="tablist" aria-label={t('总览数据视图', 'Overview data views')} className="flex items-center gap-1">
+            {OVERVIEW_VIEW_TABS.map(({ id, zh, en, Icon }) => {
               const active = overviewMode === id;
               return (
                 <button
@@ -2409,7 +2509,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
-                  <span>{label}</span>
+                  <span>{t(zh, en)}</span>
                   {active && (
                     <motion.span
                       layoutId="overview-subview-underline"
@@ -2434,7 +2534,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                   setSearchQuery(e.target.value);
                   setOverviewTableLimit(TABLE_PAGE_SIZE);
                 }}
-                placeholder="搜索任务、日期…"
+                placeholder={t('搜索任务、日期…', 'Search tasks, dates…')}
                 className="selectable min-w-0 flex-1 bg-transparent text-[12px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]/65"
               />
               {searchQuery && (
@@ -2442,7 +2542,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                   type="button"
                   onClick={() => setSearchQuery('')}
                   className="cursor-pointer text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
-                  aria-label="清除搜索"
+                  aria-label={t('清除搜索', 'Clear search')}
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -2453,9 +2553,9 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
             <div className="inline-flex items-center rounded-[7px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] p-0.5 text-[11.5px]">
               {(
                 [
-                  { id: 'all', label: '全部' },
-                  { id: 'pending', label: '未完成' },
-                  { id: 'done', label: '已完成' },
+                  { id: 'all', label: t('全部', 'All') },
+                  { id: 'pending', label: t('未完成', 'Pending') },
+                  { id: 'done', label: t('已完成', 'Done') },
                 ] as const
               ).map((opt) => (
                 <button
@@ -2477,13 +2577,15 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
             <select
               value={stageFilter}
               onChange={(e) => setStageFilter(e.target.value as StageId | 'all')}
-              aria-label="按阶段筛选"
+              aria-label={t('按阶段筛选', 'Filter by stage')}
               className="h-7.5 cursor-pointer rounded-[7px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2 text-[12px] text-[var(--ink-secondary)] outline-none transition-[border-color] duration-150 hover:border-[var(--border-strong)] focus:border-[var(--border-strong)]"
             >
-              <option value="all">全部阶段</option>
+              <option value="all">{t('全部阶段', 'All stages')}</option>
               {STAGE_ORDER.map((s) => (
                 <option key={s} value={s}>
-                  {STAGE_META[s].shortLabel} · {STAGE_META[s].label.split('·')[1]?.trim() ?? ''}
+                  {isEn
+                    ? stageMetaMap[s].label
+                    : `${stageMetaMap[s].shortLabel} · ${stageMetaMap[s].label.split('·')[1]?.trim() ?? ''}`}
                 </option>
               ))}
             </select>
@@ -2494,19 +2596,19 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
         {overviewMode === 'table' && (
           <section className="notion-surface rounded-[12px]">
             <div className="grid grid-cols-[36px_minmax(0,1fr)_82px_62px_100px_64px_124px_104px] items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)]/35 px-4 py-2 text-[11.5px] font-medium text-[var(--ink-muted)]">
-              <span className="text-center">状态</span>
-              <span>任务名称</span>
-              <span>日期</span>
-              <span>阶段</span>
-              <span>类型</span>
-              <span>时长</span>
-              <span>资源</span>
-              <span className="text-right">操作</span>
+              <span className="text-center">{t('状态', 'Status')}</span>
+              <span>{t('任务名称', 'Task')}</span>
+              <span>{t('日期', 'Date')}</span>
+              <span>{t('阶段', 'Stage')}</span>
+              <span>{t('类型', 'Type')}</span>
+              <span>{t('时长', 'Duration')}</span>
+              <span>{t('资源', 'Resources')}</span>
+              <span className="text-right">{t('操作', 'Actions')}</span>
             </div>
 
             {visibleTableRows.length === 0 ? (
               <div className="px-6 py-10 text-center text-[13px] text-[var(--ink-muted)]">
-                没有符合筛选条件的任务记录
+                {t('没有符合筛选条件的任务记录', 'No tasks match the current filters')}
               </div>
             ) : (
               <div className="divide-y divide-[var(--border-subtle)]">
@@ -2526,7 +2628,11 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                         <NotionCheckbox
                           checked={block.done}
                           onChange={() => handleToggleBlock(day.date, block)}
-                          label={block.done ? `取消完成：${block.title}` : `标记完成：${block.title}`}
+                          label={
+                            block.done
+                              ? t(`取消完成：${block.title}`, `Mark as not done: ${block.title}`)
+                              : t(`标记完成：${block.title}`, `Mark as done: ${block.title}`)
+                          }
                           reduceMotion={reduceMotion}
                         />
                       </div>
@@ -2540,7 +2646,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                             day.date,
                             block.id,
                             { title: nextTitle },
-                            '已更新任务标题',
+                            t('已更新任务标题', 'Task title updated'),
                           )
                         }
                         onOpenPeek={() => setPeekTarget({ date: day.date, blockId: block.id })}
@@ -2551,7 +2657,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                         <button
                           type="button"
                           onClick={() => locateDay(day.date)}
-                          title={`跳转到 ${day.date} 当天视图`}
+                          title={t(`跳转到 ${day.date} 当天视图`, `Jump to ${day.date} in Today view`)}
                           className={`pressable cursor-pointer rounded-[5px] px-1.5 py-0.5 tabular-nums text-[11.5px] transition-[background-color,color] duration-150 ${
                             isRowToday
                               ? 'bg-[var(--cta-bg)] font-medium text-[var(--cta-fg)]'
@@ -2560,14 +2666,14 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                                 : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
                           }`}
                         >
-                          {isRowToday ? '今天' : formatDateShort(day.date)}
+                          {isRowToday ? t('今天', 'Today') : formatDateShort(day.date, lang)}
                         </button>
                       </div>
 
                       {/* Stage Tag */}
                       <div>
                         <span className="inline-flex items-center rounded-[5px] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--ink-secondary)]">
-                          {STAGE_META[day.phase].shortLabel}
+                          {stageMetaMap[day.phase].shortLabel}
                         </span>
                       </div>
 
@@ -2582,7 +2688,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                               day.date,
                               block.id,
                               { type: nextType },
-                              '已更改任务类型',
+                              t('已更改任务类型', 'Task type changed'),
                             )
                           }
                         />
@@ -2597,7 +2703,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                               day.date,
                               block.id,
                               { estimatedMin: nextMin },
-                              '已更新预计时长',
+                              t('已更新预计时长', 'Estimated duration updated'),
                             )
                           }
                         />
@@ -2639,7 +2745,10 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                   onClick={() => setOverviewTableLimit((n) => n + TABLE_PAGE_SIZE)}
                   className="pressable cursor-pointer rounded-[6px] px-3 py-1 text-[12px] font-medium text-[var(--ink-secondary)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
                 >
-                  展开更多（还有 {overviewEntries.length - visibleTableRows.length} 项）
+                  {t(
+                    `展开更多（还有 ${overviewEntries.length - visibleTableRows.length} 项）`,
+                    `Show more (${overviewEntries.length - visibleTableRows.length} more)`,
+                  )}
                 </button>
               </div>
             )}
@@ -2658,17 +2767,21 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
               <div className="flex flex-wrap items-center gap-4">
                 <span>
                   <span className="mr-1 text-[10px] tracking-wider uppercase opacity-75">COUNT</span>
-                  共 <strong className="font-medium text-[var(--ink-secondary)]">{overviewSummary.total}</strong> 项
+                  {t('共 ', 'Total ')}
+                  <strong className="font-medium text-[var(--ink-secondary)]">{overviewSummary.total}</strong>
+                  {t(' 项', ' items')}
                 </span>
                 <span>
                   <span className="mr-1 text-[10px] tracking-wider uppercase opacity-75">DONE</span>
-                  已完成 <strong className="font-medium text-[var(--ink-secondary)]">{overviewSummary.done}</strong> 项
+                  {t('已完成 ', 'Done ')}
+                  <strong className="font-medium text-[var(--ink-secondary)]">{overviewSummary.done}</strong>
+                  {t(' 项', ' items')}
                 </span>
                 <span>
                   <span className="mr-1 text-[10px] tracking-wider uppercase opacity-75">SUM</span>
-                  预计{' '}
+                  {t('预计 ', 'Est. ')}
                   <strong className="font-medium text-[var(--ink-secondary)]">
-                    {overviewSummary.totalMin} 分钟
+                    {t(`${overviewSummary.totalMin} 分钟`, `${overviewSummary.totalMin} min`)}
                   </strong>{' '}
                   ({formatMinLabel(overviewSummary.totalMin)})
                 </span>
@@ -2682,7 +2795,10 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-[12px] text-[var(--ink-muted)]">
-                点击卡片打开右侧详情抽屉，悬浮未完成卡片可一键移到今天。
+                {t(
+                  '点击卡片打开右侧详情抽屉，悬浮未完成卡片可一键移到今天。',
+                  'Click a card to open the detail drawer; hover an unfinished card to move it to today in one click.',
+                )}
               </span>
               <div className="inline-flex items-center rounded-[7px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] p-0.5 text-[11.5px]">
                 <button
@@ -2694,7 +2810,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                       : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
                   }`}
                 >
-                  按状态分列
+                  {t('按状态分列', 'By Status')}
                 </button>
                 <button
                   type="button"
@@ -2705,7 +2821,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                       : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
                   }`}
                 >
-                  按阶段分列
+                  {t('按阶段分列', 'By Stage')}
                 </button>
               </div>
             </div>
@@ -2744,7 +2860,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                       )}
                       {col.items.length === 0 && (
                         <p className="py-6 text-center text-[12px] text-[var(--ink-muted)]">
-                          暂无任务
+                          {t('暂无任务', 'No tasks yet')}
                         </p>
                       )}
                     </div>
@@ -2772,7 +2888,10 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                                   setBoardQuickAddCol(null);
                                 }
                               }}
-                              placeholder={`新建任务到 ${formatDateShort(col.addDate)}…`}
+                              placeholder={t(
+                                `新建任务到 ${formatDateShort(col.addDate, lang)}…`,
+                                `New task on ${formatDateShort(col.addDate, lang)}…`,
+                              )}
                               className="selectable w-full bg-transparent text-[12.5px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]/70"
                             />
                             <div className="mt-2 flex justify-end gap-1">
@@ -2781,7 +2900,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                                 onClick={() => setBoardQuickAddCol(null)}
                                 className="cursor-pointer rounded-[5px] px-2 py-1 text-[11px] text-[var(--ink-muted)]"
                               >
-                                取消
+                                {t('取消', 'Cancel')}
                               </button>
                               <button
                                 type="button"
@@ -2798,7 +2917,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                                 }}
                                 className="cursor-pointer rounded-[5px] bg-[var(--cta-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--cta-fg)] disabled:opacity-40"
                               >
-                                添加
+                                {t('添加', 'Add')}
                               </button>
                             </div>
                           </div>
@@ -2812,7 +2931,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                             className="flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-[8px] px-2 text-[12px] text-[var(--ink-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-solid)] hover:text-[var(--ink-primary)]"
                           >
                             <Plus className="h-3.5 w-3.5" />
-                            <span>新建</span>
+                            <span>{t('新建', 'New')}</span>
                           </button>
                         )}
                       </div>
@@ -2858,7 +2977,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
           <div className="space-y-6">
             {courseGroups.length === 0 ? (
               <div className="notion-surface rounded-[12px] px-6 py-10 text-center text-[13px] text-[var(--ink-muted)]">
-                当前筛选下暂无课程分组任务
+                {t('当前筛选下暂无课程分组任务', 'No course-grouped tasks under the current filters')}
               </div>
             ) : (
               <div className="space-y-2.5">
@@ -2952,9 +3071,9 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                                     type="button"
                                     onClick={() => locateDay(day.date)}
                                     className="cursor-pointer rounded-[5px] px-1.5 py-0.5 tabular-nums text-[11px] text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                                    title="定位到当天"
+                                    title={t('定位到当天', 'Go to that day')}
                                   >
-                                    {formatDateShort(day.date)}
+                                    {formatDateShort(day.date, lang)}
                                   </button>
                                   <span
                                     className="hidden rounded-[5px] px-1.5 py-0.5 text-[10.5px] font-medium sm:inline-flex"
@@ -2985,7 +3104,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                                       setPeekTarget({ date: day.date, blockId: block.id })
                                     }
                                     className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--ink-muted)] opacity-0 transition-[opacity,background-color,color] duration-150 group-hover:opacity-100 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                                    title="打开详情"
+                                    title={t('打开详情', 'Open details')}
                                   >
                                     <PanelRightOpen className="h-3.5 w-3.5" />
                                   </button>
@@ -3007,11 +3126,13 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-[14.5px] font-semibold text-[var(--ink-primary)]">
-                      本地课程单元进度快览
+                      {t('本地课程单元进度快览', 'Local Course Units Overview')}
                     </h2>
                     <p className="text-[12px] text-[var(--ink-muted)]">
-                      已索引 {catalog.units.length} 个本地单元 · {catalog.stats.videoCount} 节视频（约{' '}
-                      {catalog.stats.totalVideoHours}h）
+                      {t(
+                        `已索引 ${catalog.units.length} 个本地单元 · ${catalog.stats.videoCount} 节视频（约 ${catalog.stats.totalVideoHours}h）`,
+                        `${catalog.units.length} local units indexed · ${catalog.stats.videoCount} videos (~${catalog.stats.totalVideoHours}h)`,
+                      )}
                     </p>
                   </div>
                   {categories.length > 1 && (
@@ -3025,7 +3146,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                             : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
                         }`}
                       >
-                        全部分类
+                        {t('全部分类', 'All Categories')}
                       </button>
                       {categories.map((cat) => (
                         <button
@@ -3085,7 +3206,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                                   {unit.title}
                                 </h3>
                                 <p className="mt-0.5 tabular-nums text-[11.5px] text-[var(--ink-muted)]">
-                                  {unit.category} · {allVidIds.length} 节视频 ·{' '}
+                                  {unit.category} · {t(`${allVidIds.length} 节视频`, `${allVidIds.length} videos`)} ·{' '}
                                   {formatDurationLabel(unit.totalVideoSec)}
                                 </p>
                               </div>
@@ -3107,7 +3228,10 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
 
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="tabular-nums text-[11.5px] text-[var(--ink-muted)]">
-                                已完成 {completedCount}/{allVidIds.length}
+                                {t(
+                                  `已完成 ${completedCount}/${allVidIds.length}`,
+                                  `Done ${completedCount}/${allVidIds.length}`,
+                                )}
                               </span>
                               <div className="flex items-center gap-1.5">
                                 {firstPlayableId && (
@@ -3123,7 +3247,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                                     className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-[6px] bg-[var(--cta-bg)] px-2.5 text-[11.5px] font-medium text-[var(--cta-fg)]"
                                   >
                                     <Play className="h-3 w-3" />
-                                    <span>放映室</span>
+                                    <span>{t('放映室', 'Cinema')}</span>
                                   </button>
                                 )}
                                 {unit.textbookId && (
@@ -3140,7 +3264,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                                     className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2.5 text-[11.5px] text-[var(--ink-primary)]"
                                   >
                                     <BookOpen className="h-3 w-3" />
-                                    <span>讲义</span>
+                                    <span>{t('讲义', 'Handout')}</span>
                                   </button>
                                 )}
                                 {unit.workbookId && (
@@ -3157,7 +3281,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                                     className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2.5 text-[11.5px] text-[var(--ink-primary)]"
                                   >
                                     <FileText className="h-3 w-3" />
-                                    <span>练习</span>
+                                    <span>{t('练习', 'Workbook')}</span>
                                   </button>
                                 )}
                               </div>
@@ -3204,18 +3328,20 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                 type="button"
                 onClick={() => navigateMonth(-1)}
                 className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                aria-label="上个月"
+                aria-label={t('上个月', 'Previous month')}
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
               <span className="px-3 tabular-nums text-[14px] font-semibold text-[var(--ink-primary)]">
-                {monthCursor.year}年 {monthCursor.month + 1}月
+                {isEn
+                  ? `${EN_MONTH_NAMES[monthCursor.month]} ${monthCursor.year}`
+                  : `${monthCursor.year}年 ${monthCursor.month + 1}月`}
               </span>
               <button
                 type="button"
                 onClick={() => navigateMonth(1)}
                 className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                aria-label="下个月"
+                aria-label={t('下个月', 'Next month')}
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -3230,25 +3356,30 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
               }}
               className="pressable h-8 cursor-pointer rounded-[8px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3 text-[12px] font-medium text-[var(--ink-secondary)] transition-[border-color,color] duration-150 hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)]"
             >
-              今天
+              {t('今天', 'Today')}
             </button>
           </div>
 
           {/* Monthly Completion Stats */}
           <div className="flex flex-wrap items-center gap-3 tabular-nums text-[12px] text-[var(--ink-muted)]">
-            <span>本月 {monthStats.activeDays} 天排期</span>
+            <span>
+              {t(
+                `本月 ${monthStats.activeDays} 天排期`,
+                `${monthStats.activeDays} scheduled days this month`,
+              )}
+            </span>
             <span className="opacity-35">·</span>
             <span>
-              已完成{' '}
+              {t('已完成 ', 'Done ')}
               <strong className="font-medium text-[var(--ink-primary)]">
                 {monthStats.doneTasks}/{monthStats.totalTasks}
               </strong>{' '}
-              项 ({monthStats.pct}%)
+              {t('项', 'items')} ({monthStats.pct}%)
             </span>
             {monthStats.totalMin > 0 && (
               <>
                 <span className="opacity-35">·</span>
-                <span>共 {formatMinLabel(monthStats.totalMin)}</span>
+                <span>{t(`共 ${formatMinLabel(monthStats.totalMin)}`, `Total ${formatMinLabel(monthStats.totalMin)}`)}</span>
               </>
             )}
           </div>
@@ -3258,12 +3389,12 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
         <section className="notion-surface rounded-[12px]">
           {/* Weekday Headers */}
           <div className="grid grid-cols-7 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)]/35">
-            {WEEK_HEADERS.map((w) => (
+            {WEEKDAY_LABELS[lang].map((w) => (
               <div
                 key={w}
                 className="py-2 text-center text-[11.5px] font-medium text-[var(--ink-muted)]"
               >
-                周{w}
+                {w}
               </div>
             ))}
           </div>
@@ -3310,7 +3441,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                     <button
                       type="button"
                       onClick={() => locateDay(iso, true)}
-                      title={`切回今日执行查看 ${iso}`}
+                      title={t(`切回今日执行查看 ${iso}`, `Switch to Today view for ${iso}`)}
                       className={`pressable flex h-6 min-w-6 cursor-pointer items-center justify-center rounded-full px-1.5 tabular-nums text-[12px] transition-[background-color,color] duration-150 ${
                         isTodayCell
                           ? 'bg-[var(--cta-bg)] font-semibold text-[var(--cta-fg)]'
@@ -3344,8 +3475,11 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                         className={`pressable absolute top-1.5 right-1.5 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded-[5px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] text-[var(--ink-secondary)] shadow-2xs transition-[opacity,background-color,color] duration-120 hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)] ${
                           isQuickAdding ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                         }`}
-                        title={`快速添加任务到 ${formatDateShort(iso)}`}
-                        aria-label={`添加任务到 ${iso}`}
+                        title={t(
+                          `快速添加任务到 ${formatDateShort(iso, lang)}`,
+                          `Quick add a task on ${formatDateShort(iso, lang)}`,
+                        )}
+                        aria-label={t(`添加任务到 ${iso}`, `Add task on ${iso}`)}
                       >
                         <Plus className="h-3 w-3" />
                       </button>
@@ -3364,7 +3498,10 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                             e.stopPropagation();
                             setPeekTarget({ date: iso, blockId: block.id });
                           }}
-                          title={`${block.title}（${formatMinLabel(block.estimatedMin)}）· 点击打开详情`}
+                          title={t(
+                            `${block.title}（${formatMinLabel(block.estimatedMin)}）· 点击打开详情`,
+                            `${block.title} (${formatMinLabel(block.estimatedMin)}) · Click to open details`,
+                          )}
                           className="flex h-[22px] w-full cursor-pointer items-center gap-1.5 rounded-[5px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-1.5 text-left text-[11px] shadow-2xs transition-[border-color,background-color,opacity] duration-120 hover:border-[var(--border-strong)]"
                           style={{ opacity: block.done ? 0.58 : 1 }}
                         >
@@ -3393,7 +3530,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                         onClick={() => locateDay(iso, false)}
                         className="w-full cursor-pointer rounded-[4px] px-1.5 py-0.5 text-left tabular-nums text-[10.5px] font-medium text-[var(--ink-muted)] transition-[background-color,color] duration-120 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
                       >
-                        +{extraCount} 项
+                        {t(`+${extraCount} 项`, `+${extraCount} more`)}
                       </button>
                     )}
                   </div>
@@ -3427,7 +3564,12 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                         }`}
                       >
                         <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-[var(--ink-muted)]">
-                          <span>新增到 {formatDateShort(iso)}</span>
+                          <span>
+                            {t(
+                              `新增到 ${formatDateShort(iso, lang)}`,
+                              `Add to ${formatDateShort(iso, lang)}`,
+                            )}
+                          </span>
                           <button
                             type="button"
                             onClick={() => setCalendarAddDate(null)}
@@ -3449,7 +3591,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                               setCalendarAddDate(null);
                             }
                           }}
-                          placeholder="任务名称，回车添加…"
+                          placeholder={t('任务名称，回车添加…', 'Task name, press Enter to add…')}
                           className="selectable h-7.5 w-full rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-base)] px-2 text-[12px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]/65"
                         />
                         <div className="mt-2 flex items-center justify-between gap-1.5">
@@ -3486,7 +3628,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                             onClick={() => void submitCalendarQuickAdd(iso)}
                             className="pressable h-6.5 cursor-pointer rounded-[6px] bg-[var(--cta-bg)] px-2.5 text-[11px] font-medium text-[var(--cta-fg)] disabled:opacity-40"
                           >
-                            添加
+                            {t('添加', 'Add')}
                           </button>
                         </div>
                       </motion.div>
@@ -3499,7 +3641,10 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
         </section>
 
         <p className="px-0.5 text-[11.5px] text-[var(--ink-muted)]">
-          点击任务胶囊打开右侧详情抽屉 · 点击日期数字切换至当天视图 · 悬浮日期格右上角「+」快速新增任务。
+          {t(
+            '点击任务胶囊打开右侧详情抽屉 · 点击日期数字切换至当天视图 · 悬浮日期格右上角「+」快速新增任务。',
+            'Click a task pill to open the detail drawer · Click a date number to switch to that day · Hover a date cell and click "+" to quick-add a task.',
+          )}
         </p>
       </div>
     );

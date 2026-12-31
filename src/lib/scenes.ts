@@ -3,15 +3,20 @@
  * [PART P10b · Universal Multi-Scenario Study Presets]  src/lib/scenes.ts
  * ----------------------------------------------------------------------------
  * 职责：
- *   1. 定义 5 套通用学习场景（语言学习 / 技能编程 / 考试考证 / 阅读科研 / 通用自驱），
- *      让 Study Studio 动态适配不同学习领域的文案、默认栏目与示例计划；
- *   2. 提供常用在线学习网页工具一键预设（词典 / Anki / 白板 / 笔记 / 论文检索），
- *      用户点「+ 添加栏目」即可将其变成侧边栏常驻工作区。
- * 改造指南：往 STUDY_SCENES 追加新场景或往 WEB_TOOL_PRESETS 追加常用工具即可立即生效。
+ *   1. 定义 5 套通用学习场景（中 / 英独立地道文案），动态适配不同学习领域的
+ *      导航标签、块类型文案、复盘库提示与推荐栏目；
+ *   2. 提供常用在线学习网页工具一键预设（中 / 英独立预设）。
  * ============================================================================
  */
 
-import type { CustomTabIconId, CustomTabItem, StudySceneId, TaskBlockType } from '../types/studio';
+import type {
+  AppLanguage,
+  CustomTabIconId,
+  CustomTabItem,
+  StudySceneId,
+  TaskBlockType,
+} from '../types/studio';
+import { getCurrentLanguage } from './langState';
 
 export interface SceneMeta {
   id: StudySceneId;
@@ -164,6 +169,143 @@ export const STUDY_SCENES: Record<StudySceneId, SceneMeta> = {
   },
 };
 
+export const STUDY_SCENES_EN: Record<StudySceneId, SceneMeta> = {
+  general: {
+    id: 'general',
+    name: 'Self-Study',
+    tagline: 'Cross-disciplinary learning, personal projects, and daily focus plans',
+    defaultWorkspaceName: 'Study Studio',
+    defaultGoalTitle: 'Milestone',
+    navLabels: {
+      plan: 'Plan',
+      notes: 'Notes',
+      video: 'Cinema',
+      study: 'Docs & PDF',
+      mistakes: 'Review',
+    },
+    blockLabels: {
+      lecture: { label: 'Lecture', actionLabel: 'Open Cinema' },
+      exercise: { label: 'Practice', actionLabel: 'Open Docs' },
+      drill: { label: 'Drill', actionLabel: 'Start Drill' },
+      review: { label: 'Review', actionLabel: 'Start Review' },
+    },
+    reviewPageTitle: 'Review & Knowledge Bank',
+    reviewEmptyHint:
+      'Collect tricky concepts, questions, or snips here and revisit them automatically on a 3 → 7 → 14 → 30 day spaced-repetition schedule.',
+    recommendedTabs: [
+      { title: 'Scratchpad Board', kind: 'board', icon: 'notebook', description: 'Quick ideas, excerpts, and study checklists' },
+      { title: 'Excalidraw', kind: 'web', icon: 'layers', url: 'https://excalidraw.com', description: 'Visual diagrams and mind maps' },
+    ],
+  },
+  language: {
+    id: 'language',
+    name: 'Languages',
+    tagline: 'IELTS / TOEFL / Japanese / Listening, reading & vocabulary bank',
+    defaultWorkspaceName: 'Language Studio',
+    defaultGoalTitle: 'Fluency Goal',
+    navLabels: {
+      plan: 'Plan',
+      notes: 'Corpus Notes',
+      video: 'Listening',
+      study: 'Reading',
+      mistakes: 'Vocab Bank',
+    },
+    blockLabels: {
+      lecture: { label: 'Listening', actionLabel: 'Watch & Listen' },
+      exercise: { label: 'Reading', actionLabel: 'Open Reader' },
+      drill: { label: 'Output', actionLabel: 'Practice' },
+      review: { label: 'Spaced Review', actionLabel: 'Review Vocab' },
+    },
+    reviewPageTitle: 'Vocabulary & Expressions Bank',
+    reviewEmptyHint:
+      'Capture unfamiliar phrases or idioms from videos and PDFs, ask AI for nuance, and review them on an Ebbinghaus curve.',
+    recommendedTabs: [
+      { title: 'Phrase Cards', kind: 'board', icon: 'languages', description: 'High-frequency words, idioms, and speaking cues' },
+      { title: 'Cambridge Dict', kind: 'web', icon: 'globe', url: 'https://dictionary.cambridge.org/', description: 'Authoritative definitions and usage examples' },
+    ],
+  },
+  skill: {
+    id: 'skill',
+    name: 'Dev & Skills',
+    tagline: 'Software engineering, design, data science & project-based learning',
+    defaultWorkspaceName: 'Dev & Skill Studio',
+    defaultGoalTitle: 'Project Ship',
+    navLabels: {
+      plan: 'Plan',
+      notes: 'Tech Notes',
+      video: 'Tutorials',
+      study: 'Manuals',
+      mistakes: 'Debug Log',
+    },
+    blockLabels: {
+      lecture: { label: 'Tutorial', actionLabel: 'Watch Tutorial' },
+      exercise: { label: 'Hands-on', actionLabel: 'Read Docs' },
+      drill: { label: 'Build', actionLabel: 'Start Build' },
+      review: { label: 'Refactor', actionLabel: 'Review Log' },
+    },
+    reviewPageTitle: 'Debug Log & Code Snippets',
+    reviewEmptyHint:
+      'Save root causes, tricky CLI flags, and architecture takeaways. Ask the AI drawer anytime to debug or draft examples.',
+    recommendedTabs: [
+      { title: 'Sprint Board', kind: 'board', icon: 'code', description: 'Break down milestones, tasks, and snippets' },
+      { title: 'MDN Docs', kind: 'web', icon: 'globe', url: 'https://developer.mozilla.org/en-US/', description: 'Fast web & API reference' },
+    ],
+  },
+  exam: {
+    id: 'exam',
+    name: 'Exam Prep',
+    tagline: 'Grad entrance exams, CPA, CFA, bar exams & university finals',
+    defaultWorkspaceName: 'Exam Studio',
+    defaultGoalTitle: 'Exam Day',
+    navLabels: {
+      plan: 'Plan',
+      notes: 'Study Notes',
+      video: 'Cinema',
+      study: 'PDF & Drills',
+      mistakes: 'Mistakes',
+    },
+    blockLabels: {
+      lecture: { label: 'Lecture', actionLabel: 'Open Cinema' },
+      exercise: { label: 'Problem Set', actionLabel: 'Practice' },
+      drill: { label: 'Topic Drill', actionLabel: 'Start Drill' },
+      review: { label: 'Mistake Review', actionLabel: 'Review Now' },
+    },
+    reviewPageTitle: 'Mistake Review Library',
+    reviewEmptyHint:
+      'Snip questions inside Docs & PDF to ask AI and archive them here for automatic 3 → 7 → 14 → 30 day Ebbinghaus review.',
+    recommendedTabs: [
+      { title: 'High-Yield Sheet', kind: 'board', icon: 'checklist', description: 'Key formulas, edge cases, and exam checklists' },
+    ],
+  },
+  research: {
+    id: 'research',
+    name: 'Research',
+    tagline: 'Paper reading, literature synthesis, monographs & academic writing',
+    defaultWorkspaceName: 'Research Studio',
+    defaultGoalTitle: 'Manuscript',
+    navLabels: {
+      plan: 'Plan',
+      notes: 'Research Notes',
+      video: 'Seminars',
+      study: 'Library',
+      mistakes: 'Excerpts',
+    },
+    blockLabels: {
+      lecture: { label: 'Seminar', actionLabel: 'Watch Talk' },
+      exercise: { label: 'Deep Read', actionLabel: 'Read Paper' },
+      drill: { label: 'Synthesis', actionLabel: 'Draft Notes' },
+      review: { label: 'Lit Review', actionLabel: 'Revisit Clips' },
+    },
+    reviewPageTitle: 'Literature Excerpts & Ideas',
+    reviewEmptyHint:
+      'Snip key figures or theorems in the dual-pane PDF reader, extract takeaways with AI, and archive them here.',
+    recommendedTabs: [
+      { title: 'Paper Outline', kind: 'board', icon: 'sparkles', description: 'Hypotheses, datasets, and argument outlines' },
+      { title: 'Google Scholar', kind: 'web', icon: 'globe', url: 'https://scholar.google.com', description: 'Academic search and citations' },
+    ],
+  },
+};
+
 export const SCENE_LIST: SceneMeta[] = [
   STUDY_SCENES.general,
   STUDY_SCENES.language,
@@ -172,12 +314,22 @@ export const SCENE_LIST: SceneMeta[] = [
   STUDY_SCENES.research,
 ];
 
-export const WEB_TOOL_PRESETS: Array<{
+export const SCENE_LIST_EN: SceneMeta[] = [
+  STUDY_SCENES_EN.general,
+  STUDY_SCENES_EN.language,
+  STUDY_SCENES_EN.skill,
+  STUDY_SCENES_EN.exam,
+  STUDY_SCENES_EN.research,
+];
+
+export interface WebToolPreset {
   title: string;
   url: string;
   icon: CustomTabIconId;
   desc: string;
-}> = [
+}
+
+export const WEB_TOOL_PRESETS: WebToolPreset[] = [
   { title: '剑桥词典', url: 'https://dictionary.cambridge.org/zhs/', icon: 'languages', desc: '语言查词与双语例句' },
   { title: 'AnkiWeb 闪卡', url: 'https://ankiweb.net/', icon: 'layers', desc: '在线间隔重复记忆卡' },
   { title: '多邻国', url: 'https://www.duolingo.cn/', icon: 'languages', desc: '趣味外语每日练习' },
@@ -188,6 +340,29 @@ export const WEB_TOOL_PRESETS: Array<{
   { title: 'GitHub', url: 'https://github.com/', icon: 'code', desc: '开源代码与学习仓库' },
 ];
 
-export function getSceneMeta(scene?: StudySceneId): SceneMeta {
-  return STUDY_SCENES[scene ?? 'general'] ?? STUDY_SCENES.general;
+export const WEB_TOOL_PRESETS_EN: WebToolPreset[] = [
+  { title: 'Cambridge Dict', url: 'https://dictionary.cambridge.org/', icon: 'languages', desc: 'Definitions and natural usage examples' },
+  { title: 'AnkiWeb', url: 'https://ankiweb.net/', icon: 'layers', desc: 'Online spaced-repetition flashcards' },
+  { title: 'Excalidraw', url: 'https://excalidraw.com/', icon: 'sparkles', desc: 'Hand-drawn diagrams and whiteboards' },
+  { title: 'YouTube Learning', url: 'https://www.youtube.com/', icon: 'globe', desc: 'Open lectures and tutorials' },
+  { title: 'Bilibili', url: 'https://www.bilibili.com/', icon: 'globe', desc: 'Video courses and lecture playlists' },
+  { title: 'Google Scholar', url: 'https://scholar.google.com/', icon: 'notebook', desc: 'Research papers and citations' },
+  { title: 'Notion', url: 'https://www.notion.so/', icon: 'notebook', desc: 'Cloud wiki and workspace' },
+  { title: 'GitHub', url: 'https://github.com/', icon: 'code', desc: 'Repositories and open-source code' },
+];
+
+export function getSceneMeta(
+  scene?: StudySceneId,
+  lang: AppLanguage = getCurrentLanguage(),
+): SceneMeta {
+  const dict = lang === 'en' ? STUDY_SCENES_EN : STUDY_SCENES;
+  return dict[scene ?? 'general'] ?? dict.general;
+}
+
+export function getSceneList(lang: AppLanguage = getCurrentLanguage()): SceneMeta[] {
+  return lang === 'en' ? SCENE_LIST_EN : SCENE_LIST;
+}
+
+export function getWebToolPresets(lang: AppLanguage = getCurrentLanguage()): WebToolPreset[] {
+  return lang === 'en' ? WEB_TOOL_PRESETS_EN : WEB_TOOL_PRESETS;
 }

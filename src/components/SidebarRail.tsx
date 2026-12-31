@@ -51,6 +51,7 @@ import type {
 import type { RegisteredPlugin } from '../core/pluginRegistry';
 import { getSceneMeta } from '../lib/scenes';
 import { SPRING_PILL } from '../lib/motion';
+import { useI18n } from '../lib/i18n';
 
 export const SIDEBAR_WIDTH_EXPANDED = 164;
 export const SIDEBAR_WIDTH_COLLAPSED = 50;
@@ -241,8 +242,9 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
   settingsOpen,
   onToggleSettings,
 }) => {
+  const { lang, t } = useI18n();
   const width = expanded ? SIDEBAR_WIDTH_EXPANDED : SIDEBAR_WIDTH_COLLAPSED;
-  const sceneMeta = getSceneMeta(scene);
+  const sceneMeta = getSceneMeta(scene, lang);
 
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
   const [draggingZone, setDraggingZone] = useState<'nav' | 'bottom' | null>(null);
@@ -327,24 +329,33 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
     const defaults: BottomControlEntry[] = [
       {
         id: 'bottom:workshop',
-        label: '工作台工坊',
-        title: '工作台工坊：管理插件 / 自定义栏目 / 可选扩展（可上下拖动排序）',
+        label: t('工作台工坊', 'Workshop'),
+        title: t(
+          '工作台工坊：管理插件 / 自定义栏目 / 可选扩展（可上下拖动排序）',
+          'Workshop: manage plugins / custom tabs / optional extensions (drag to reorder)',
+        ),
         icon: Blocks,
         active: false,
         onClick: onOpenWorkshop,
       },
       {
         id: 'bottom:reschedule',
-        label: '顺延与调整',
-        title: '顺延与调整：任务修改与推后（可上下拖动排序）',
+        label: t('顺延与调整', 'Reschedule'),
+        title: t(
+          '顺延与调整：任务修改与推后（可上下拖动排序）',
+          'Reschedule: edit or postpone tasks (drag to reorder)',
+        ),
         icon: CalendarClock,
         active: rescheduleOpen,
         onClick: onToggleReschedule,
       },
       {
         id: 'bottom:settings',
-        label: '设置',
-        title: '设置 (Ctrl+,)（可上下拖动排序）',
+        label: t('设置', 'Settings'),
+        title: t(
+          '设置 (Ctrl+,)（可上下拖动排序）',
+          'Settings (Ctrl+,) (drag to reorder)',
+        ),
         icon: Settings,
         active: settingsOpen,
         onClick: onToggleSettings,
@@ -358,6 +369,7 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
     rescheduleOpen,
     savedBottomOrder,
     settingsOpen,
+    t,
   ]);
 
   const clearDragState = useCallback(() => {
@@ -503,7 +515,7 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
 
   return (
     <aside
-      aria-label="主导航"
+      aria-label={t('主导航', 'Primary navigation')}
       className="relative z-10 flex h-full shrink-0 flex-col justify-between pb-3 pt-1 select-none"
       style={{
         width: `${width}px`,
@@ -522,9 +534,12 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
             <span
               className="truncate text-[11.5px] font-normal"
               style={{ color: 'var(--ink-muted)' }}
-              title="按住任意侧栏项上下拖动即可自由调整顺序"
+              title={t(
+                '按住任意侧栏项上下拖动即可自由调整顺序',
+                'Drag any sidebar item up or down to reorder',
+              )}
             >
-              学习空间
+              {t('学习空间', 'WORKSPACE')}
             </span>
           )}
           <button
@@ -533,7 +548,8 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
             className={`pressable flex cursor-pointer items-center justify-center rounded-[9px] text-[var(--ink-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--sidebar-hover)] hover:text-[var(--ink-primary)] ${
               expanded ? 'h-[26px] w-[26px]' : 'h-[34px] w-[34px]'
             }`}
-            title={expanded ? '收起侧边栏' : '展开侧边栏'}
+            title={expanded ? t('收起侧边栏', 'Collapse sidebar') : t('展开侧边栏', 'Expand sidebar')}
+            aria-label={expanded ? t('收起侧边栏', 'Collapse sidebar') : t('展开侧边栏', 'Expand sidebar')}
           >
             {expanded ? (
               <PanelLeftClose className="h-[14px] w-[14px]" />
@@ -582,8 +598,8 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
                     }}
                     title={
                       expanded
-                        ? `${entry.title || entry.label}（可上下拖动排序）`
-                        : `${entry.label}（可上下拖动排序）`
+                        ? `${entry.title || entry.label}${t('（可上下拖动排序）', ' (drag to reorder)')}`
+                        : `${entry.label}${t('（可上下拖动排序）', ' (drag to reorder)')}`
                     }
                   >
                     {renderActivePill(isActive)}

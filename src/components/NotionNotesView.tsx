@@ -52,6 +52,7 @@ import type {
 } from '../types/studio';
 import { formatDateShort, formatTimecode } from '../lib/format';
 import { POPOVER_ENTER, SPRING_PILL } from '../lib/motion';
+import { useI18n } from '../lib/i18n';
 import type { NotionAiActionId } from '../lib/notionAi';
 import {
   NotionBlockEditor,
@@ -88,6 +89,7 @@ export interface NotionNotesViewProps {
 const COVER_TONES: Array<{
   id: NoteCoverTone;
   label: string;
+  labelEn: string;
   swatch: string;
   lightBg: string;
   darkBg: string;
@@ -95,6 +97,7 @@ const COVER_TONES: Array<{
   {
     id: 'none',
     label: '无封面',
+    labelEn: 'No cover',
     swatch: 'transparent',
     lightBg: 'none',
     darkBg: 'none',
@@ -102,6 +105,7 @@ const COVER_TONES: Array<{
   {
     id: 'mist',
     label: '清晨冷雾',
+    labelEn: 'Morning Mist',
     swatch: '#CBD5E1',
     lightBg:
       'linear-gradient(125deg, #EEF2F7 0%, #E4EBF5 48%, #F3F5F9 100%)',
@@ -111,6 +115,7 @@ const COVER_TONES: Array<{
   {
     id: 'sand',
     label: '暖宣纸沙',
+    labelEn: 'Warm Sand',
     swatch: '#D6C7B2',
     lightBg:
       'linear-gradient(125deg, #F6F1E9 0%, #EFE6D8 52%, #F8F4EE 100%)',
@@ -120,6 +125,7 @@ const COVER_TONES: Array<{
   {
     id: 'sage',
     label: '松烟青雾',
+    labelEn: 'Pine Sage',
     swatch: '#9EC4B2',
     lightBg:
       'linear-gradient(125deg, #EBF4F0 0%, #DCECE4 50%, #F1F6F3 100%)',
@@ -129,6 +135,7 @@ const COVER_TONES: Array<{
   {
     id: 'slate',
     label: '深海石板',
+    labelEn: 'Deep Slate',
     swatch: '#94A3B8',
     lightBg:
       'linear-gradient(125deg, #E5EAF2 0%, #D5DEE9 48%, #EBF0F6 100%)',
@@ -138,6 +145,7 @@ const COVER_TONES: Array<{
   {
     id: 'ink',
     label: '静谧墨影',
+    labelEn: 'Quiet Ink',
     swatch: '#1F242E',
     lightBg:
       'linear-gradient(125deg, #222630 0%, #151820 55%, #2A303D 100%)',
@@ -213,6 +221,8 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
   onQuickSaveAiConfig,
   focusTaskNoteSignal,
 }) => {
+  const { t } = useI18n();
+
   // Optimistic local workspace state + debounced disk persistence for silky 60fps typing
   const [localWorkspace, setLocalWorkspace] = useState<NotesWorkspaceData>(workspace);
   const localWorkspaceRef = useRef<NotesWorkspaceData>(localWorkspace);
@@ -415,15 +425,17 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
 
     if (existing) {
       commitWorkspace((prev) => ({ ...prev, activePageId: existing.id }), true);
-      toast.success(`已定位任务笔记：${existing.title || title}`);
+      toast.success(
+        t(`已定位任务笔记：${existing.title || title}`, `Opened task note: ${existing.title || title}`),
+      );
       return;
     }
 
     const newPage = createFreshPage({
-      title: title || '任务学习笔记',
+      title: title || t('任务学习笔记', 'Task Study Notes'),
       icon: '🎯',
       coverTone: 'mist',
-      tags: ['任务笔记'],
+      tags: [t('任务笔记', 'Task Notes')],
       linkedTaskDate: date,
       linkedTaskBlockId: blockId,
       blocks: [
@@ -431,14 +443,27 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
           icon: '📌',
           calloutTone: 'neutral',
           content: subtitle
-            ? `关联计划 · ${formatDateShort(date)}：${subtitle}`
-            : `关联学习计划 · ${formatDateShort(date)}`,
+            ? t(
+                `关联计划 · ${formatDateShort(date)}：${subtitle}`,
+                `Linked plan · ${formatDateShort(date)}: ${subtitle}`,
+              )
+            : t(
+                `关联学习计划 · ${formatDateShort(date)}`,
+                `Linked study plan · ${formatDateShort(date)}`,
+              ),
         }),
-        createNoteBlock('heading2', { content: '核心要点与推导' }),
+        createNoteBlock('heading2', {
+          content: t('核心要点与推导', 'Core Points & Derivations'),
+        }),
         createNoteBlock('bullet', { content: '' }),
-        createNoteBlock('heading2', { content: '主动回忆自测' }),
+        createNoteBlock('heading2', {
+          content: t('主动回忆自测', 'Active Recall Self-Test'),
+        }),
         createNoteBlock('toggle', {
-          content: '点击左侧三角收起或展开自测答案',
+          content: t(
+            '点击左侧三角收起或展开自测答案',
+            'Click the triangle on the left to collapse or reveal the answer',
+          ),
           childrenText: '',
           collapsed: false,
         }),
@@ -452,8 +477,10 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
       }),
       true,
     );
-    toast.success(`已为「${title}」创建任务笔记`);
-  }, [commitWorkspace, focusTaskNoteSignal]);
+    toast.success(
+      t(`已为「${title}」创建任务笔记`, `Created a task note for "${title}"`),
+    );
+  }, [commitWorkspace, focusTaskNoteSignal, t]);
 
   /* ------------------------------------------------------------------------ */
   /*  Page CRUD & Tree Helpers                                                */
@@ -482,40 +509,58 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
 
       if (template === 'lecture') {
         icon = '📖';
-        title = '课程精讲笔记';
+        title = t('课程精讲笔记', 'Lecture Notes');
         coverTone = 'mist';
-        tags = ['课程笔记'];
+        tags = [t('课程笔记', 'Course Notes')];
         blocks = [
           createNoteBlock('callout', {
             icon: '💡',
             calloutTone: 'blue',
-            content: '本讲核心目标：用一句话概括这节课要解决的核心问题。',
+            content: t(
+              '本讲核心目标：用一句话概括这节课要解决的核心问题。',
+              'Core objective: Summarize the key problem this lecture solves in one sentence.',
+            ),
           }),
-          createNoteBlock('heading2', { content: '知识框架' }),
+          createNoteBlock('heading2', { content: t('知识框架', 'Knowledge Framework') }),
           createNoteBlock('bullet', { content: '' }),
-          createNoteBlock('heading2', { content: '例题与推导' }),
+          createNoteBlock('heading2', {
+            content: t('例题与推导', 'Worked Examples & Derivations'),
+          }),
           createNoteBlock('code', { language: 'math', content: '' }),
-          createNoteBlock('heading2', { content: '课后复盘待办' }),
-          createNoteBlock('todo', { content: '完成对应习题并整理错题' }),
+          createNoteBlock('heading2', {
+            content: t('课后复盘待办', 'Post-Lecture Review'),
+          }),
+          createNoteBlock('todo', {
+            content: t('完成对应习题并整理错题', 'Complete the exercises and review your mistakes'),
+          }),
         ];
       } else if (template === 'feynman') {
         icon = '🧠';
-        title = '费曼主动回忆卡';
+        title = t('费曼主动回忆卡', 'Feynman Recall Cards');
         coverTone = 'sage';
-        tags = ['费曼自测'];
+        tags = [t('费曼自测', 'Feynman Self-Test')];
         blocks = [
           createNoteBlock('callout', {
             icon: '🎯',
             calloutTone: 'sage',
-            content: '规则：先合上书用自己的话复述，再展开折叠块核对细节。',
+            content: t(
+              '规则：先合上书用自己的话复述，再展开折叠块核对细节。',
+              'Rule: Close the book and restate the idea in your own words, then expand the toggle to check the details.',
+            ),
           }),
           createNoteBlock('toggle', {
-            content: '问题 1：这个概念的直觉本质是什么？',
+            content: t(
+              '问题 1：这个概念的直觉本质是什么？',
+              'Question 1: What is the intuitive essence of this concept?',
+            ),
             childrenText: '',
             collapsed: false,
           }),
           createNoteBlock('toggle', {
-            content: '问题 2：最容易混淆的边界条件有哪些？',
+            content: t(
+              '问题 2：最容易混淆的边界条件有哪些？',
+              'Question 2: Which boundary conditions are most easily confused?',
+            ),
             childrenText: '',
             collapsed: false,
           }),
@@ -539,7 +584,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
         titleInputRef.current?.select();
       });
     },
-    [commitWorkspace],
+    [commitWorkspace, t],
   );
 
   const updateActivePage = useCallback(
@@ -584,7 +629,9 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
       const copy: NotePage = {
         ...source,
         id: createPageId(),
-        title: source.title ? `${source.title}（副本）` : '未命名笔记（副本）',
+        title: source.title
+          ? t(`${source.title}（副本）`, `${source.title} (Copy)`)
+          : t('未命名笔记（副本）', 'Untitled Note (Copy)'),
         pinned: false,
         linkedTaskDate: undefined,
         linkedTaskBlockId: undefined,
@@ -600,9 +647,9 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
         true,
       );
       setPageMenuState(null);
-      toast.success('已创建笔记副本');
+      toast.success(t('已创建笔记副本', 'Note duplicated'));
     },
-    [commitWorkspace, pageMap],
+    [commitWorkspace, pageMap, t],
   );
 
   const handleDeletePage = useCallback(
@@ -624,9 +671,9 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
         };
       }, true);
       setPageMenuState(null);
-      toast.success('已删除笔记页面');
+      toast.success(t('已删除笔记页面', 'Note page deleted'));
     },
-    [commitWorkspace, pageMap],
+    [commitWorkspace, pageMap, t],
   );
 
   const handleExportPage = useCallback(
@@ -634,21 +681,27 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
       setExporting(true);
       try {
         const md = blocksToMarkdown(page);
-        const savedPath = await onExportMarkdown(page.title || '未命名笔记', md);
+        const savedPath = await onExportMarkdown(
+          page.title || t('未命名笔记', 'Untitled Note'),
+          md,
+        );
         if (savedPath) {
-          toast.success('已导出 Markdown 文件');
+          toast.success(t('已导出 Markdown 文件', 'Markdown file exported'));
         }
       } finally {
         setExporting(false);
       }
     },
-    [onExportMarkdown],
+    [onExportMarkdown, t],
   );
 
   const handleInsertVideoNoteToActivePage = useCallback(
     (note: VideoNote) => {
       const bookmarkBlock = createNoteBlock('bookmark', {
-        content: note.text?.trim() || note.lessonTitle || '放映室时间戳笔记',
+        content:
+          note.text?.trim() ||
+          note.lessonTitle ||
+          t('放映室时间戳笔记', 'Cinema timestamp note'),
         videoId: note.source === 'bilibili' ? undefined : note.videoId,
         url: note.webUrl,
         timestampSec: note.timestampSec,
@@ -656,7 +709,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
 
       if (!activePage) {
         const fresh = createFreshPage({
-          title: note.lessonTitle || '课程时间戳笔记',
+          title: note.lessonTitle || t('课程时间戳笔记', 'Lecture Timestamp Notes'),
           icon: '🎬',
           blocks: [bookmarkBlock, createNoteBlock('paragraph')],
         });
@@ -667,14 +720,21 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
           }),
           true,
         );
-        toast.success('已新建笔记并插入时间戳卡片');
+        toast.success(
+          t('已新建笔记并插入时间戳卡片', 'Created a note and inserted the timestamp card'),
+        );
         return;
       }
 
       editorApiRef.current?.insertBlockAtEnd(bookmarkBlock);
-      toast.success(`已插入 [${formatTimecode(note.timestampSec)}] 时间戳到当前笔记`);
+      toast.success(
+        t(
+          `已插入 [${formatTimecode(note.timestampSec)}] 时间戳到当前笔记`,
+          `Inserted [${formatTimecode(note.timestampSec)}] timestamp into the current note`,
+        ),
+      );
     },
-    [activePage, commitWorkspace],
+    [activePage, commitWorkspace, t],
   );
 
   const handleOpenBookmark = useCallback(
@@ -721,9 +781,14 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
         taskBlockId: block.id,
       });
     } else {
-      toast.message(`关联任务：${block.title}（${formatDateShort(date)}）`);
+      toast.message(
+        t(
+          `关联任务：${block.title}（${formatDateShort(date)}）`,
+          `Linked task: ${block.title} (${formatDateShort(date)})`,
+        ),
+      );
     }
-  }, [linkedTaskInfo, onOpenFocus]);
+  }, [linkedTaskInfo, onOpenFocus, t]);
 
   /* ------------------------------------------------------------------------ */
   /*  Tree structure & filtering                                              */
@@ -821,7 +886,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
 
           <span className="shrink-0 text-[13.5px] leading-none">{page.icon || '📝'}</span>
           <span className="min-w-0 flex-1 truncate">
-            {page.title.trim() || '无标题页面'}
+            {page.title.trim() || t('无标题页面', 'Untitled Page')}
           </span>
 
           {/* Hover actions: + child page, ··· menu */}
@@ -839,7 +904,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                 handleCreatePage(page.id);
               }}
               className="pressable flex h-5 w-5 cursor-pointer items-center justify-center rounded-[5px] text-[var(--ink-muted)] hover:bg-[var(--surface-solid)] hover:text-[var(--ink-primary)]"
-              title="新建子页面"
+              title={t('新建子页面', 'New Subpage')}
             >
               <Plus className="h-3 w-3" />
             </button>
@@ -854,7 +919,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                 }
               }}
               className="pressable flex h-5 w-5 cursor-pointer items-center justify-center rounded-[5px] text-[var(--ink-muted)] hover:bg-[var(--surface-solid)] hover:text-[var(--ink-primary)]"
-              title="页面操作"
+              title={t('页面操作', 'Page actions')}
             >
               <MoreHorizontal className="h-3 w-3" />
             </button>
@@ -916,9 +981,12 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
     if (!activePage) return;
     setAiMenuOpen(false);
     const md = blocksToMarkdown(activePage).slice(0, 6000);
-    const title = activePage.title.trim() || '未命名笔记';
+    const title = activePage.title.trim() || t('未命名笔记', 'Untitled Note');
     onAskAi(
-      `这是我当前正在写的学习笔记《${title}》，请结合这份上下文与我讨论并解答后续问题：\n\n${md}`,
+      t(
+        `这是我当前正在写的学习笔记《${title}》，请结合这份上下文与我讨论并解答后续问题：\n\n${md}`,
+        `Here is the study note I'm currently writing, "${title}". Please use this context to discuss it with me and answer my follow-up questions:\n\n${md}`,
+      ),
     );
   };
 
@@ -952,7 +1020,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                   <input
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="搜索标题、标签、正文…"
+                    placeholder={t('搜索标题、标签、正文…', 'Search notes...')}
                     className="selectable w-full min-w-0 bg-transparent text-[12px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]/75"
                   />
                   {searchQuery && (
@@ -971,7 +1039,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                   onClick={() => handleCreatePage(null)}
                   className="pressable flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] text-[var(--ink-primary)] hover:border-[var(--border-strong)]"
                   style={{ boxShadow: 'var(--shadow-card)' }}
-                  title="新建笔记页面"
+                  title={t('新建笔记页面', 'New Page')}
                 >
                   <Plus className="h-4 w-4" />
                 </button>
@@ -989,7 +1057,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                   }`}
                 >
                   <FileText className="h-3.5 w-3.5" />
-                  <span>页面</span>
+                  <span>{t('页面', 'Pages')}</span>
                   <span className="text-[10.5px] tabular-nums opacity-65">
                     {pages.length}
                   </span>
@@ -1012,7 +1080,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                   }`}
                 >
                   <Film className="h-3.5 w-3.5" />
-                  <span>放映室笔记</span>
+                  <span>{t('放映室笔记', 'Cinema Notes')}</span>
                   {videoNotes.length > 0 && (
                     <span className="text-[10.5px] tabular-nums opacity-65">
                       {videoNotes.length}
@@ -1035,11 +1103,14 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                   {normalizedQuery ? (
                     <div className="space-y-1">
                       <div className="px-2 py-1 text-[10.5px] font-medium text-[var(--ink-muted)]">
-                        搜索结果（{searchResultPages.length}）
+                        {t(
+                          `搜索结果（${searchResultPages.length}）`,
+                          `Search results (${searchResultPages.length})`,
+                        )}
                       </div>
                       {searchResultPages.length === 0 ? (
                         <div className="px-2 py-8 text-center text-[12px] text-[var(--ink-muted)]">
-                          未找到相关笔记
+                          {t('未找到相关笔记', 'No matching notes')}
                         </div>
                       ) : (
                         searchResultPages.map((p) => (
@@ -1055,7 +1126,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                           >
                             <span className="shrink-0">{p.icon || '📝'}</span>
                             <span className="min-w-0 flex-1 truncate">
-                              {p.title.trim() || '无标题页面'}
+                              {p.title.trim() || t('无标题页面', 'Untitled Page')}
                             </span>
                           </button>
                         ))
@@ -1068,7 +1139,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                         <div className="space-y-0.5">
                           <div className="flex items-center gap-1 px-2 py-1 text-[10.5px] font-medium text-[var(--ink-muted)]">
                             <Star className="h-3 w-3" />
-                            <span>收藏置顶</span>
+                            <span>{t('收藏置顶', 'Favorites')}</span>
                           </div>
                           {pinnedPages.map((p) => (
                             <div
@@ -1084,7 +1155,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                                 {p.icon || '📝'}
                               </span>
                               <span className="min-w-0 flex-1 truncate">
-                                {p.title.trim() || '无标题页面'}
+                                {p.title.trim() || t('无标题页面', 'Untitled Page')}
                               </span>
                               <button
                                 type="button"
@@ -1093,7 +1164,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                                   updatePageById(p.id, { pinned: false }, true);
                                 }}
                                 className="cursor-pointer opacity-0 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] group-hover/pin:opacity-100"
-                                title="取消收藏"
+                                title={t('取消收藏', 'Remove from Favorites')}
                               >
                                 <X className="h-3 w-3" />
                               </button>
@@ -1105,12 +1176,12 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                       {/* Nested Page Tree */}
                       <div className="space-y-0.5">
                         <div className="flex items-center justify-between px-2 py-1 text-[10.5px] font-medium text-[var(--ink-muted)]">
-                          <span>全部笔记</span>
+                          <span>{t('全部笔记', 'All Pages')}</span>
                           <button
                             type="button"
                             onClick={() => handleCreatePage(null)}
                             className="cursor-pointer rounded p-0.5 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                            title="新建根页面"
+                            title={t('新建根页面', 'New root page')}
                           >
                             <Plus className="h-3 w-3" />
                           </button>
@@ -1122,7 +1193,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                             className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[9px] border border-dashed border-[var(--border-strong)] py-4 text-[12px] text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
                           >
                             <FilePlus2 className="h-3.5 w-3.5" />
-                            <span>新建第一篇笔记</span>
+                            <span>{t('新建第一篇笔记', 'Create your first note')}</span>
                           </button>
                         ) : (
                           (childrenByParent.get(null) ?? []).map((rootPage) =>
@@ -1140,10 +1211,13 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                     <div className="flex flex-col items-center px-3 py-10 text-center">
                       <Film className="h-6 w-6 text-[var(--ink-muted)]/60" />
                       <p className="mt-2 text-[12px] font-medium text-[var(--ink-secondary)]">
-                        暂无放映室时间戳笔记
+                        {t('暂无放映室时间戳笔记', 'No cinema timestamp notes yet')}
                       </p>
                       <p className="mt-1 text-[11px] leading-relaxed text-[var(--ink-muted)]">
-                        在「放映室」看课时随时记时间戳，这里会自动同步并支持一键插入到 Notion 笔记。
+                        {t(
+                          '在「放映室」看课时随时记时间戳，这里会自动同步并支持一键插入到 Notion 笔记。',
+                          'Jot timestamps while watching in Cinema — they sync here automatically and can be inserted into any note with one click.',
+                        )}
                       </p>
                     </div>
                   ) : (
@@ -1169,7 +1243,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                               backgroundColor: 'var(--tab-underline)',
                               color: 'var(--surface-solid)',
                             }}
-                            title="点击直达放映室对应秒数"
+                            title={t('点击直达放映室对应秒数', 'Jump to this moment in Cinema')}
                           >
                             <Play className="h-2.5 w-2.5 fill-current" />
                             <span>{formatTimecode(note.timestampSec)}</span>
@@ -1179,10 +1253,13 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                             type="button"
                             onClick={() => handleInsertVideoNoteToActivePage(note)}
                             className="pressable inline-flex cursor-pointer items-center gap-1 rounded-[6px] bg-[var(--surface-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-primary)] hover:bg-[var(--m3-fill-strong)]"
-                            title="将此时间戳卡片插入到当前笔记末尾"
+                            title={t(
+                              '将此时间戳卡片插入到当前笔记末尾',
+                              'Insert this timestamp card at the end of the current note',
+                            )}
                           >
                             <Bookmark className="h-3 w-3" />
-                            <span>插入当前笔记</span>
+                            <span>{t('插入当前笔记', 'Insert into note')}</span>
                           </button>
                         </div>
 
@@ -1210,7 +1287,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                   >
                     <span className="inline-flex items-center gap-1.5">
                       <Film className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-                      <span>放映室时间戳笔记</span>
+                      <span>{t('放映室时间戳笔记', 'Cinema timestamp notes')}</span>
                     </span>
                     <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums">
                       {videoNotes.length}
@@ -1235,7 +1312,11 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
               type="button"
               onClick={() => setSidebarOpen((v) => !v)}
               className="pressable flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-              title={sidebarOpen ? '收起页面目录进入专注写作' : '展开页面目录'}
+              title={
+                sidebarOpen
+                  ? t('收起页面目录进入专注写作', 'Collapse page list for focused writing')
+                  : t('展开页面目录', 'Expand page list')
+              }
             >
               {sidebarOpen ? (
                 <PanelLeftClose className="h-4 w-4" />
@@ -1264,7 +1345,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                       >
                         <span className="shrink-0 text-[13px]">{crumb.icon || '📝'}</span>
                         <span className="truncate">
-                          {crumb.title.trim() || '无标题页面'}
+                          {crumb.title.trim() || t('无标题页面', 'Untitled Page')}
                         </span>
                       </button>
                     </React.Fragment>
@@ -1272,7 +1353,9 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                 })}
               </nav>
             ) : (
-              <span className="text-[12.5px] text-[var(--ink-muted)]">知识库笔记</span>
+              <span className="text-[12.5px] text-[var(--ink-muted)]">
+                {t('知识库笔记', 'Knowledge Base')}
+              </span>
             )}
           </div>
 
@@ -1280,15 +1363,15 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
           {activePage && (
             <div className="flex shrink-0 items-center gap-1">
               <span className="mr-1.5 hidden items-center gap-1.5 text-[11px] tabular-nums text-[var(--ink-muted)] sm:inline-flex">
-                <span>{charCount} 字</span>
+                <span>{t(`${charCount} 字`, `${charCount} chars`)}</span>
                 <span>·</span>
                 <span className="inline-flex items-center gap-1">
                   {saveState === 'saving' ? (
-                    '保存中…'
+                    t('保存中…', 'Saving...')
                   ) : (
                     <>
                       <Check className="h-3 w-3 text-[var(--tone-sage)]" />
-                      <span>已保存</span>
+                      <span>{t('已保存', 'Saved')}</span>
                     </>
                   )}
                 </span>
@@ -1305,7 +1388,11 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                     ? 'text-[var(--tone-ochre)]'
                     : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
                 }`}
-                title={activePage.pinned ? '取消收藏置顶' : '收藏置顶'}
+                title={
+                  activePage.pinned
+                    ? t('取消收藏置顶', 'Unpin from Favorites')
+                    : t('收藏置顶', 'Pin to Favorites')
+                }
               >
                 <Star
                   className="h-3.5 w-3.5"
@@ -1323,10 +1410,10 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                       ? 'bg-[var(--surface-subtle)] font-medium text-[var(--ink-primary)]'
                       : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
                   }`}
-                  title="页面大纲目录"
+                  title={t('页面大纲目录', 'Page outline')}
                 >
                   <ListTree className="h-3.5 w-3.5" />
-                  <span className="hidden md:inline">大纲</span>
+                  <span className="hidden md:inline">{t('大纲', 'Outline')}</span>
                 </button>
 
                 <AnimatePresence>
@@ -1339,12 +1426,18 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                       className="notion-popover absolute right-0 top-9 z-40 w-[236px] rounded-[12px] p-2"
                     >
                       <div className="px-2 py-1 text-[11px] font-medium text-[var(--ink-muted)]">
-                        页面大纲（{tocItems.length}）
+                        {t(`页面大纲（${tocItems.length}）`, `Page outline (${tocItems.length})`)}
                       </div>
                       {tocItems.length === 0 ? (
                         <div className="px-2 py-5 text-center text-[11.5px] text-[var(--ink-muted)]">
-                          输入 <span className="font-mono"># </span> 或{' '}
-                          <span className="font-mono">/h1</span> 添加标题后自动生成目录
+                          {t('输入 ', 'Type ')}
+                          <span className="font-mono"># </span>
+                          {t(' 或 ', ' or ')}
+                          <span className="font-mono">/h1</span>
+                          {t(
+                            ' 添加标题后自动生成目录',
+                            ' to add headings and build the outline automatically',
+                          )}
                         </div>
                       ) : (
                         <div className="scroll-thin max-h-[260px] space-y-0.5">
@@ -1375,10 +1468,10 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                 disabled={exporting}
                 onClick={() => void handleExportPage(activePage)}
                 className="pressable flex h-7 cursor-pointer items-center gap-1 rounded-[7px] px-2 text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                title="导出为标准 Markdown (.md)"
+                title={t('导出为标准 Markdown (.md)', 'Export as Markdown (.md)')}
               >
                 <Download className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">导出 .md</span>
+                <span className="hidden md:inline">{t('导出 .md', 'Export .md')}</span>
               </button>
 
               {/* Native AI Writing Menu */}
@@ -1394,7 +1487,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                   }}
                 >
                   <Sparkles className="h-3 w-3" />
-                  <span>AI 写作</span>
+                  <span>{t('AI 写作', 'AI Writing')}</span>
                 </button>
 
                 <AnimatePresence>
@@ -1407,7 +1500,10 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                       className="notion-popover absolute right-0 top-9 z-40 w-[244px] rounded-[12px] p-1.5"
                     >
                       <div className="px-2.5 py-1 text-[10.5px] font-medium text-[var(--ink-muted)]">
-                        原地流式生成 · 基于整页内容
+                        {t(
+                          '原地流式生成 · 基于整页内容',
+                          'Inline streaming · based on the whole page',
+                        )}
                       </div>
                       <button
                         type="button"
@@ -1415,10 +1511,13 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                         className="flex w-full cursor-pointer flex-col rounded-[8px] px-2.5 py-2 text-left hover:bg-[var(--surface-subtle)]"
                       >
                         <span className="text-[12px] font-medium text-[var(--ink-primary)]">
-                          提炼整页总结
+                          {t('提炼整页总结', 'Summarize the whole page')}
                         </span>
                         <span className="text-[10.5px] text-[var(--ink-muted)]">
-                          生成结论提示框与结构化核心要点
+                          {t(
+                            '生成结论提示框与结构化核心要点',
+                            'Generate a takeaway callout and structured key points',
+                          )}
                         </span>
                       </button>
                       <button
@@ -1427,10 +1526,13 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                         className="flex w-full cursor-pointer flex-col rounded-[8px] px-2.5 py-2 text-left hover:bg-[var(--surface-subtle)]"
                       >
                         <span className="text-[12px] font-medium text-[var(--ink-primary)]">
-                          生成主动回忆折叠闪卡
+                          {t('生成主动回忆折叠闪卡', 'Generate active-recall flashcards')}
                         </span>
                         <span className="text-[10.5px] text-[var(--ink-muted)]">
-                          直接生成原生折叠块，适合自测背诵
+                          {t(
+                            '直接生成原生折叠块，适合自测背诵',
+                            'Native toggle blocks for self-testing and memorization',
+                          )}
                         </span>
                       </button>
                       <button
@@ -1439,10 +1541,13 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                         className="flex w-full cursor-pointer flex-col rounded-[8px] px-2.5 py-2 text-left hover:bg-[var(--surface-subtle)]"
                       >
                         <span className="text-[12px] font-medium text-[var(--ink-primary)]">
-                          提取行动待办
+                          {t('提取行动待办', 'Extract action items')}
                         </span>
                         <span className="text-[10.5px] text-[var(--ink-muted)]">
-                          自动提取可勾选的下一步待办清单
+                          {t(
+                            '自动提取可勾选的下一步待办清单',
+                            'Auto-extract checkable next-step to-dos',
+                          )}
                         </span>
                       </button>
                       <button
@@ -1451,10 +1556,13 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                         className="flex w-full cursor-pointer flex-col rounded-[8px] px-2.5 py-2 text-left hover:bg-[var(--surface-subtle)]"
                       >
                         <span className="text-[12px] font-medium text-[var(--ink-primary)]">
-                          学术润色整页
+                          {t('学术润色整页', 'Polish the page in academic tone')}
                         </span>
                         <span className="text-[10.5px] text-[var(--ink-muted)]">
-                          优化术语规范与逻辑表达层次
+                          {t(
+                            '优化术语规范与逻辑表达层次',
+                            'Refine terminology and logical structure',
+                          )}
                         </span>
                       </button>
                       <button
@@ -1463,10 +1571,13 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                         className="flex w-full cursor-pointer flex-col rounded-[8px] px-2.5 py-2 text-left hover:bg-[var(--surface-subtle)]"
                       >
                         <span className="text-[12px] font-medium text-[var(--ink-primary)]">
-                          自定义 AI 写作…
+                          {t('自定义 AI 写作…', 'Custom AI writing...')}
                         </span>
                         <span className="text-[10.5px] text-[var(--ink-muted)]">
-                          输入任意指令原地流式生成内容块
+                          {t(
+                            '输入任意指令原地流式生成内容块',
+                            'Enter any instruction to stream content blocks in place',
+                          )}
                         </span>
                       </button>
 
@@ -1478,10 +1589,13 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                         className="flex w-full cursor-pointer flex-col rounded-[8px] px-2.5 py-1.5 text-left hover:bg-[var(--surface-subtle)]"
                       >
                         <span className="text-[11.5px] font-medium text-[var(--ink-secondary)]">
-                          发送到右侧 AI 侧栏讨论
+                          {t('发送到右侧 AI 侧栏讨论', 'Send to AI sidebar for discussion')}
                         </span>
                         <span className="text-[10.5px] text-[var(--ink-muted)]">
-                          附带整页 Markdown 展开多轮问答
+                          {t(
+                            '附带整页 Markdown 展开多轮问答',
+                            'Includes the full page Markdown for multi-turn Q&A',
+                          )}
                         </span>
                       </button>
                     </motion.div>
@@ -1500,10 +1614,16 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                 📝
               </div>
               <h2 className="mt-4 text-[18px] font-semibold tracking-[-0.02em] text-[var(--ink-primary)]">
-                开始构建你的 Study Studio 知识库
+                {t(
+                  '开始构建你的 Study Studio 知识库',
+                  'Start building your Study Studio knowledge base',
+                )}
               </h2>
               <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--ink-secondary)]">
-                支持 13 种 Notion 块、斜杠命令、折叠自测卡、放映室时间戳书签，以及原生 AI 写作、润色与折叠闪卡生成。
+                {t(
+                  '支持 13 种 Notion 块、斜杠命令、折叠自测卡、放映室时间戳书签，以及原生 AI 写作、润色与折叠闪卡生成。',
+                  'Supports 13 Notion block types, slash commands, collapsible self-test cards, cinema timestamp bookmarks, plus native AI writing, polishing, and flashcard generation.',
+                )}
               </p>
               <div className="mt-5 flex flex-wrap justify-center gap-2">
                 <button
@@ -1512,21 +1632,21 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                   className="cta-pill pressable h-9 cursor-pointer px-4 text-[12.5px]"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  <span>空白页面</span>
+                  <span>{t('空白页面', 'Blank page')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleCreatePage(null, 'lecture')}
                   className="cta-secondary pressable h-9 cursor-pointer px-3.5 text-[12.5px]"
                 >
-                  <span>课程精讲模板</span>
+                  <span>{t('课程精讲模板', 'Lecture Notes Template')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleCreatePage(null, 'feynman')}
                   className="cta-secondary pressable h-9 cursor-pointer px-3.5 text-[12.5px]"
                 >
-                  <span>费曼自测模板</span>
+                  <span>{t('费曼自测模板', 'Feynman Self-Test Template')}</span>
                 </button>
               </div>
             </div>
@@ -1555,7 +1675,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                     onClick={() => setCoverPickerOpen((v) => !v)}
                     className="notion-popover pressable cursor-pointer rounded-[8px] px-2.5 py-1 text-[11.5px] font-medium text-[var(--ink-primary)]"
                   >
-                    更换封面
+                    {t('更换封面', 'Change cover')}
                   </button>
                   <button
                     type="button"
@@ -1565,7 +1685,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                     }}
                     className="notion-popover pressable cursor-pointer rounded-[8px] px-2.5 py-1 text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                   >
-                    隐藏
+                    {t('隐藏', 'Hide')}
                   </button>
 
                   <AnimatePresence>
@@ -1578,7 +1698,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                         className="notion-popover absolute right-0 top-9 z-40 w-[238px] rounded-[12px] p-2.5"
                       >
                         <div className="mb-2 text-[11px] font-medium text-[var(--ink-muted)]">
-                          低饱和美学封面
+                          {t('低饱和美学封面', 'Muted cover tones')}
                         </div>
                         <div className="grid grid-cols-3 gap-1.5">
                           {COVER_TONES.map((tone) => (
@@ -1606,7 +1726,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                                         : tone.lightBg,
                                 }}
                               />
-                              <span>{tone.label}</span>
+                              <span>{t(tone.label, tone.labelEn)}</span>
                             </button>
                           ))}
                         </div>
@@ -1636,7 +1756,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                           ? 'border border-[var(--border-subtle)] bg-[var(--surface-solid)] shadow-[var(--shadow-card)]'
                           : ''
                       }`}
-                      title="点击更换页面图标"
+                      title={t('点击更换页面图标', 'Click to change page icon')}
                     >
                       {activePage.icon || '📝'}
                     </button>
@@ -1651,7 +1771,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                           className="notion-popover absolute left-0 top-15 z-40 w-[256px] rounded-[12px] p-2.5"
                         >
                           <div className="mb-1.5 text-[11px] font-medium text-[var(--ink-muted)]">
-                            学习常用图标
+                            {t('学习常用图标', 'Study icons')}
                           </div>
                           <div className="grid grid-cols-6 gap-1">
                             {STUDY_EMOJIS.map((emoji) => (
@@ -1688,7 +1808,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                         className="pressable inline-flex cursor-pointer items-center gap-1 rounded-[6px] px-2 py-1 text-[11.5px] text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
                       >
                         <Image className="h-3.5 w-3.5" />
-                        <span>添加封面</span>
+                        <span>{t('添加封面', 'Add cover')}</span>
                       </button>
 
                       <AnimatePresence>
@@ -1701,10 +1821,10 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                             className="notion-popover absolute left-0 top-8 z-40 w-[238px] rounded-[12px] p-2.5"
                           >
                             <div className="mb-2 text-[11px] font-medium text-[var(--ink-muted)]">
-                              选择封面色调
+                              {t('选择封面色调', 'Choose a cover tone')}
                             </div>
                             <div className="grid grid-cols-3 gap-1.5">
-                              {COVER_TONES.filter((t) => t.id !== 'none').map((tone) => (
+                              {COVER_TONES.filter((tone) => tone.id !== 'none').map((tone) => (
                                 <button
                                   key={tone.id}
                                   type="button"
@@ -1722,7 +1842,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                                         : tone.lightBg,
                                     }}
                                   />
-                                  <span>{tone.label}</span>
+                                  <span>{t(tone.label, tone.labelEn)}</span>
                                 </button>
                               ))}
                             </div>
@@ -1744,7 +1864,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                       editorApiRef.current?.focusFirstBlock();
                     }
                   }}
-                  placeholder="无标题页面"
+                  placeholder={t('无标题页面', 'Untitled Page')}
                   className="selectable mt-3 w-full border-0 bg-transparent text-[32px] font-bold leading-[1.22] tracking-[-0.025em] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]/45"
                 />
 
@@ -1759,11 +1879,12 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                         backgroundColor: 'var(--tab-underline)',
                         color: 'var(--surface-solid)',
                       }}
-                      title="点击打开关联任务学习资源"
+                      title={t('点击打开关联任务学习资源', 'Open the linked task resources')}
                     >
                       <Calendar className="h-3 w-3" />
                       <span>
-                        关联任务 · {formatDateShort(activePage.linkedTaskDate)}
+                        {t('关联任务 · ', 'Linked task · ')}
+                        {formatDateShort(activePage.linkedTaskDate)}
                         {linkedTaskInfo ? ` · ${linkedTaskInfo.block.title}` : ''}
                       </span>
                     </button>
@@ -1780,7 +1901,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                         type="button"
                         onClick={() => handleRemoveTag(tag)}
                         className="ml-0.5 cursor-pointer text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
-                        title="移除标签"
+                        title={t('移除标签', 'Remove tag')}
                       >
                         <X className="h-2.5 w-2.5" />
                       </button>
@@ -1806,7 +1927,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                     onBlur={() => {
                       if (tagDraft.trim()) handleAddTag(tagDraft);
                     }}
-                    placeholder="+ 添加标签"
+                    placeholder={t('+ 添加标签', '+ Add tag')}
                     className="selectable h-[24px] w-[96px] rounded-[7px] bg-transparent px-1.5 text-[11.5px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]/70 focus:w-[130px] focus:bg-[var(--surface-subtle)]"
                   />
                 </div>
@@ -1831,7 +1952,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
               <div
                 onClick={() => editorApiRef.current?.focusLastOrAppendParagraph()}
                 className="min-h-[220px] flex-1 cursor-text"
-                aria-label="点击空白处继续写作"
+                aria-label={t('点击空白处继续写作', 'Click blank space to keep writing')}
               />
             </div>
           </div>
@@ -1865,7 +1986,11 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
               className="flex w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)]"
             >
               <Star className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-              <span>{activeContextMenuPage.pinned ? '取消收藏' : '收藏置顶'}</span>
+              <span>
+                {activeContextMenuPage.pinned
+                  ? t('取消收藏', 'Remove from Favorites')
+                  : t('收藏置顶', 'Pin to Favorites')}
+              </span>
             </button>
             <button
               type="button"
@@ -1873,7 +1998,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
               className="flex w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)]"
             >
               <Copy className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-              <span>复制页面</span>
+              <span>{t('复制页面', 'Duplicate')}</span>
             </button>
             <button
               type="button"
@@ -1884,7 +2009,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
               className="flex w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)]"
             >
               <Download className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-              <span>导出 Markdown</span>
+              <span>{t('导出 Markdown', 'Export Markdown')}</span>
             </button>
             <div className="my-1 h-px bg-[var(--border-subtle)]" />
             <button
@@ -1893,7 +2018,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
               className="flex w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] text-[var(--tone-terracotta)] hover:bg-[var(--surface-subtle)]"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              <span>删除页面</span>
+              <span>{t('删除页面', 'Delete')}</span>
             </button>
           </motion.div>
         )}

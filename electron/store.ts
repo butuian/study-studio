@@ -400,6 +400,7 @@ export function createDefaultConfig(): StudioConfig {
     workspaceName: 'Study Studio',
     goalTitle: '阶段目标',
     scene: 'general',
+    language: 'zh-CN',
     onboardingCompleted: false,
     customTabs: [],
     startDate: today,
@@ -505,6 +506,7 @@ function normalizeConfig(raw: Partial<StudioConfig> | null | undefined): StudioC
         ? raw.goalTitle.trim().slice(0, 32)
         : defaults.goalTitle,
     scene: raw.scene && VALID_SCENES.has(raw.scene) ? raw.scene : defaults.scene,
+    language: raw.language === 'en' ? 'en' : 'zh-CN',
     onboardingCompleted:
       typeof raw.onboardingCompleted === 'boolean'
         ? raw.onboardingCompleted

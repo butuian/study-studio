@@ -17,6 +17,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FolderOpen, Loader2, Power, Puzzle, RefreshCw, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { PluginErrorBoundary } from '../core/PluginErrorBoundary';
+import { useI18n } from '../lib/i18n';
 import type { ActiveStudyContextState, UserPluginRecord } from '../types/plugin';
 import type { ElectronWebviewElement } from '../types/webview';
 import {
@@ -50,6 +51,15 @@ function errorText(error: unknown): string {
   }
 }
 
+const CJK_PATTERN = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/;
+
+/** 英文模式下如果底层异常仍是中文，则回退为通用英文错误，避免中文泄漏 */
+function localizedErrorText(error: unknown, isEn: boolean): string {
+  const raw = errorText(error);
+  if (isEn && CJK_PATTERN.test(raw)) return 'Unknown error';
+  return raw;
+}
+
 /** 读取当前 Study Studio 主题快照（来自根元素的计算样式与 data-theme） */
 function readThemeSnapshot(): { theme: 'ink' | 'paper'; variables: Record<string, string> } {
   const root = document.documentElement;
@@ -72,6 +82,7 @@ export const UserPluginView: React.FC<UserPluginViewProps> = ({
   onReload,
   className,
 }) => {
+  const { isEn, t } = useI18n();
   const { manifest } = record;
   const pluginId = manifest?.id || 'unknown-plugin';
   const pluginName = manifest?.name?.trim() || pluginId;
@@ -84,6 +95,9 @@ export const UserPluginView: React.FC<UserPluginViewProps> = ({
   const webviewRef = useRef<ElectronWebviewElement | null>(null);
   const [frameKey, setFrameKey] = useState(0);
   const [busy, setBusy] = useState<'disable' | 'reload' | null>(null);
+  const rawRecordError = record.error?.trim() ?? '';
+  const displayRecordError =
+    rawRecordError && !(isEn && CJK_PATTERN.test(rawRecordError)) ? rawRecordError : '';
 
   const postToFrame = useCallback((message: StudyPluginThemeMessage | StudyPluginContextMessage) => {
     const target = iframeRef.current?.contentWindow;
@@ -194,7 +208,7 @@ export const UserPluginView: React.FC<UserPluginViewProps> = ({
       }
       if (onReload) await onReload();
     } catch (error) {
-      toast.error(`重载插件失败：${errorText(error)}`);
+      toast.error(t(`重载插件失败：${errorText(error)}`, `Failed to reload plugin: ${localizedErrorText(error, isEn)}`));
     } finally {
       setBusy(null);
     }
@@ -210,9 +224,9 @@ export const UserPluginView: React.FC<UserPluginViewProps> = ({
           const nextMap = { ...bootstrap.config.plugins.enabledPlugins, [targetId]: false };
           await window.study.updateConfig({ plugins: { enabledPlugins: nextMap } }, false);
         }
-        toast.success(`已禁用插件「${pluginName}」`);
+        toast.success(t(`已禁用插件「${pluginName}」`, `Disabled plugin “${pluginName}”`));
       } catch (error) {
-        toast.error(`禁用插件失败：${errorText(error)}`);
+        toast.error(t(`禁用插件失败：${errorText(error)}`, `Failed to disable plugin: ${localizedErrorText(error, isEn)}`));
         throw error;
       }
     },
@@ -236,7 +250,7 @@ export const UserPluginView: React.FC<UserPluginViewProps> = ({
       if (onOpenPluginsFolder) await onOpenPluginsFolder();
       else await window.study.openPluginsFolder();
     } catch (error) {
-      toast.error(`无法打开插件目录：${errorText(error)}`);
+      toast.error(t(`无法打开插件目录：${errorText(error)}`, `Could not open the plugins folder: ${localizedErrorText(error, isEn)}`));
     }
   };
 
@@ -249,7 +263,7 @@ export const UserPluginView: React.FC<UserPluginViewProps> = ({
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-[10.5px] font-medium tracking-[0.14em] text-[var(--ink-muted)]">
-              插件配置校验失败 · {pluginId}
+              {t('插件配置校验失败', 'Plugin configuration invalid')} · {pluginId}
             </p>
             <h3 className="mt-1 truncate text-[15px] font-semibold tracking-[-0.01em] text-[var(--ink-primary)]" title={pluginName}>
               {pluginName}
@@ -258,17 +272,23 @@ export const UserPluginView: React.FC<UserPluginViewProps> = ({
         </div>
 
         <p className="text-[12px] leading-relaxed text-[var(--ink-secondary)]">
-          Study Studio 已扫描到该插件目录，但 manifest.json 未通过校验或入口文件缺失，因此暂不加载它；其他功能不受影响。按下面的提示修复后点「重载」即可重新扫描：
+          {t(
+            'Study Studio 已扫描到该插件目录，但 manifest.json 未通过校验或入口文件缺失，因此暂不加载它；其他功能不受影响。按下面的提示修复后点「重载」即可重新扫描：',
+            'Study Studio found this plugin folder, but manifest.json failed validation or the entry file is missing, so it is not loaded. Other features are unaffected. Fix the issue below and click "Reload" to rescan:',
+          )}
         </p>
 
         <p className="selectable max-h-32 overflow-y-auto rounded-[12px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2.5 font-mono text-[11.5px] leading-relaxed break-words text-[var(--ink-secondary)]">
-          {record.error?.trim() ||
-            '未知校验错误：请检查 manifest.json 是否为合法 JSON，并确认 id、name、version、category、slots、entryType 与入口文件均已正确填写。'}
+          {displayRecordError ||
+            t(
+              '未知校验错误：请检查 manifest.json 是否为合法 JSON，并确认 id、name、version、category、slots、entryType 与入口文件均已正确填写。',
+              'Unknown validation error. Check that manifest.json is valid JSON and that id, name, version, category, slots, entryType, and the entry file are all filled in correctly.',
+            )}
         </p>
 
         <div
           className="selectable rounded-[10px] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-[11px] break-all text-[var(--ink-muted)]"
-          title="插件所在目录"
+          title={t('插件所在目录', 'Plugin folder')}
         >
           {record.dirPath}
         </div>
@@ -280,7 +300,7 @@ export const UserPluginView: React.FC<UserPluginViewProps> = ({
             className="cta-secondary pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-medium"
           >
             <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>打开插件目录修复</span>
+            <span>{t('打开插件目录修复', 'Open Plugins Folder to Fix')}</span>
           </button>
           <button
             type="button"
@@ -293,7 +313,7 @@ export const UserPluginView: React.FC<UserPluginViewProps> = ({
             ) : (
               <Power className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            <span>禁用</span>
+            <span>{t('禁用', 'Disable')}</span>
           </button>
         </div>
       </div>
@@ -313,10 +333,19 @@ export const UserPluginView: React.FC<UserPluginViewProps> = ({
         </div>
         <p className="text-[12px] leading-relaxed text-[var(--ink-secondary)]">
           {entryType === 'html-widget'
-            ? '插件清单声明了 html-widget 类型，但主进程尚未返回可用的入口地址（entryUrl）。请确认 manifest.json 的 htmlFile 指向目录内真实存在的 HTML 文件，然后点「重载」。'
+            ? t(
+                '插件清单声明了 html-widget 类型，但主进程尚未返回可用的入口地址（entryUrl）。请确认 manifest.json 的 htmlFile 指向目录内真实存在的 HTML 文件，然后点「重载」。',
+                'The manifest declares the html-widget entry type, but the main process did not return a usable entry URL. Make sure htmlFile in manifest.json points to an existing HTML file inside the folder, then click "Reload".',
+              )
             : entryType === 'web'
-              ? '插件清单声明了 web 类型，但缺少 webUrl。请在 manifest.json 中补全 webUrl 后重载。'
-              : `该插件类型（${entryType ?? '未声明'}）由 Study Studio 宿主直接挂载，不支持在独立视图中渲染。`}
+              ? t(
+                  '插件清单声明了 web 类型，但缺少 webUrl。请在 manifest.json 中补全 webUrl 后重载。',
+                  'The manifest declares the web entry type, but webUrl is missing. Add webUrl in manifest.json and reload.',
+                )
+              : t(
+                  `该插件类型（${entryType ?? '未声明'}）由 Study Studio 宿主直接挂载，不支持在独立视图中渲染。`,
+                  `This plugin type (${entryType ?? 'undeclared'}) is mounted directly by the Study Studio host and cannot be rendered in a standalone view.`,
+                )}
         </p>
         <div className="flex flex-wrap gap-2">
           <button
@@ -325,7 +354,7 @@ export const UserPluginView: React.FC<UserPluginViewProps> = ({
             className="cta-secondary pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-medium"
           >
             <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>打开插件目录</span>
+            <span>{t('打开插件目录', 'Open Plugins Folder')}</span>
           </button>
           <button
             type="button"
@@ -334,7 +363,7 @@ export const UserPluginView: React.FC<UserPluginViewProps> = ({
             className="pressable soft-pill-inset inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs disabled:cursor-wait disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${busy === 'reload' ? 'animate-spin' : ''}`} aria-hidden="true" />
-            <span>重载</span>
+            <span>{t('重载', 'Reload')}</span>
           </button>
         </div>
       </div>
@@ -350,7 +379,7 @@ export const UserPluginView: React.FC<UserPluginViewProps> = ({
             key={frameKey}
             ref={iframeRef}
             src={record.entryUrl}
-            title={`${pluginName} · 插件视图`}
+            title={t(`${pluginName} · 插件视图`, `${pluginName} · Plugin View`)}
             sandbox="allow-scripts allow-forms allow-same-origin"
             onLoad={handleFrameLoad}
             className="h-full w-full border-0"
@@ -411,7 +440,7 @@ export const UserPluginView: React.FC<UserPluginViewProps> = ({
             </span>
             {!record.valid && (
               <span className="shrink-0 rounded-full bg-[var(--m3-danger-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--m3-danger)]">
-                配置异常
+                {t('配置异常', 'Invalid Config')}
               </span>
             )}
           </div>
@@ -420,20 +449,20 @@ export const UserPluginView: React.FC<UserPluginViewProps> = ({
               type="button"
               onClick={() => void triggerReload()}
               disabled={busy !== null}
-              title="重新加载插件页面 / 重新扫描"
+              title={t('重新加载插件页面 / 重新扫描', 'Reload the plugin page / rescan')}
               className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] disabled:cursor-wait disabled:opacity-50"
             >
               <RefreshCw className={`h-3 w-3 ${busy === 'reload' ? 'animate-spin' : ''}`} aria-hidden="true" />
-              <span>重载</span>
+              <span>{t('重载', 'Reload')}</span>
             </button>
             <button
               type="button"
               onClick={() => void handleOpenFolder()}
-              title="在文件管理器中打开 data/plugins 目录"
+              title={t('在文件管理器中打开 data/plugins 目录', 'Open the data/plugins folder in the file manager')}
               className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
             >
               <FolderOpen className="h-3 w-3" aria-hidden="true" />
-              <span>打开插件目录</span>
+              <span>{t('打开插件目录', 'Open Plugins Folder')}</span>
             </button>
           </div>
         </header>

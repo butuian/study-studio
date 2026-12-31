@@ -18,7 +18,15 @@ import {
   buildScheduleFromBiliCourse,
 } from '../electron/bilibili';
 import { extractStudyPlanJson } from '../src/lib/aiProviders';
-import { canUseInlineApi, formatNotionAiError, markdownToNoteBlocks } from '../src/lib/notionAi';
+import {
+  canUseInlineApi,
+  formatNotionAiError,
+  getNotionAiGroupLabels,
+  getNotionAiPresets,
+  markdownToNoteBlocks,
+} from '../src/lib/notionAi';
+import { formatDateShort, getStageMetaMap } from '../src/lib/format';
+import { getSceneList, getWebToolPresets } from '../src/lib/scenes';
 import {
   buildDraftFromTextPlan,
   DEFAULT_TASK_MINUTES,
@@ -26,6 +34,7 @@ import {
 import { PluginRegistry, pluginRegistry } from '../src/core/pluginRegistry';
 import {
   BUILTIN_PLUGIN_MANIFESTS,
+  getLocalizedPluginManifest,
   registerBuiltinPlugins,
 } from '../src/plugins/builtinPlugins';
 import type {
@@ -371,4 +380,35 @@ test('markdownToNoteBlocks parses Notion headings, toggles, callouts, indented l
   assert.ok(
     formatNotionAiError(new Error('HTTP 401 Unauthorized'), defaultCfg.ai).includes('API Key'),
   );
+});
+
+test('English localization helpers emit zero CJK characters across scenes, stages, dates, AI & plugins', () => {
+  const CJK = /[\u4e00-\u9fff]/;
+  const assertNoCjk = (label: string, text: string) => {
+    assert.equal(CJK.test(text), false, `Found CJK leak in ${label}: ${text}`);
+  };
+
+  for (const scene of getSceneList('en')) {
+    assertNoCjk(`scene.${scene.id}`, JSON.stringify(scene));
+  }
+  assertNoCjk('webToolPresets', JSON.stringify(getWebToolPresets('en')));
+  assertNoCjk('stageMeta', JSON.stringify(getStageMetaMap('en')));
+  assertNoCjk('formatDateShort', formatDateShort('2026-12-31', 'en'));
+  assertNoCjk('notionAiGroups', JSON.stringify(getNotionAiGroupLabels('en')));
+  assertNoCjk('notionAiPresets', JSON.stringify(getNotionAiPresets('en')));
+
+  const defaultCfg = createDefaultConfig();
+  assert.equal(defaultCfg.language, 'zh-CN');
+  assertNoCjk('canUseInlineApi(en)', JSON.stringify(canUseInlineApi(defaultCfg.ai, 'en')));
+  assertNoCjk(
+    'formatNotionAiError(en,401)',
+    formatNotionAiError(new Error('HTTP 401 Unauthorized'), defaultCfg.ai, 'en'),
+  );
+  assertNoCjk(
+    'formatNotionAiError(en,fetch)',
+    formatNotionAiError(new TypeError('Failed to fetch'), { ...defaultCfg.ai, providerPreset: 'ollama' }, 'en'),
+  );
+  for (const manifest of BUILTIN_PLUGIN_MANIFESTS) {
+    assertNoCjk(`plugin.${manifest.id}`, JSON.stringify(getLocalizedPluginManifest(manifest, 'en')));
+  }
 });

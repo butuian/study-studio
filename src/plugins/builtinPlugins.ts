@@ -15,6 +15,59 @@
 
 import { pluginRegistry } from '../core/pluginRegistry';
 import type { StudyPluginManifest } from '../types/plugin';
+import type { AppLanguage } from '../types/studio';
+import { getCurrentLanguage } from '../lib/langState';
+
+const BUILTIN_PLUGIN_EN_OVERRIDES: Record<
+  string,
+  Pick<StudyPluginManifest, 'name' | 'description' | 'sidebarTitle' | 'tags'>
+> = {
+  'custom-boards': {
+    name: 'Custom Note Boards',
+    description:
+      'Pin lightweight checklist & snippet boards right in the sidebar. Add, check off, and organize everything locally.',
+    sidebarTitle: 'Boards',
+    tags: ['Notes', 'Checklists', 'Local'],
+  },
+  'web-embeds': {
+    name: 'Pinned Web Tools',
+    description:
+      'Keep Cambridge Dictionary, AnkiWeb, Excalidraw, or GitHub pinned in your sidebar with persistent keep-alive state.',
+    sidebarTitle: 'Web Tools',
+    tags: ['Dictionary', 'Anki', 'Keep-Alive'],
+  },
+  'ai-assistant': {
+    name: 'Universal AI Companion',
+    description:
+      'Use any OpenAI-compatible API key, local Ollama, or embedded web AI. Snip problems, chat, and apply study plans directly.',
+    sidebarTitle: 'AI Companion',
+    tags: ['OpenAI-Compatible', 'Local AI', 'Web AI'],
+  },
+  'timestamp-notes': {
+    name: 'Cinema Timestamp Notes',
+    description:
+      'Capture second-accurate notes while watching lectures, click to jump back instantly, or send to AI for review.',
+    sidebarTitle: 'Timestamps',
+    tags: ['Timestamps', 'Cinema', 'Review'],
+  },
+  'dsh-bridge': {
+    name: 'DeepSeek Harness',
+    description:
+      'Optional local desktop bridge for DeepSeek Harness. Completely silent with zero open ports when disabled.',
+    sidebarTitle: 'DSH Chat',
+    tags: ['Optional', 'Local Bridge'],
+  },
+};
+
+export function getLocalizedPluginManifest(
+  manifest: StudyPluginManifest,
+  lang: AppLanguage = getCurrentLanguage(),
+): StudyPluginManifest {
+  if (lang !== 'en') return manifest;
+  const ov = BUILTIN_PLUGIN_EN_OVERRIDES[manifest.id];
+  if (!ov) return manifest;
+  return { ...manifest, ...ov };
+}
 
 export const BUILTIN_PLUGIN_MANIFESTS: StudyPluginManifest[] = [
   {

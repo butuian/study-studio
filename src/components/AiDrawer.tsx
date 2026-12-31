@@ -50,7 +50,8 @@ import {
   extractStudyPlanJson,
   streamOpenAiCompatibleChat,
 } from '../lib/aiProviders';
-import { canUseInlineApi } from '../lib/notionAi';
+import { useI18n } from '../lib/i18n';
+import { canUseInlineApi, formatNotionAiError } from '../lib/notionAi';
 import { SPRING_DRAWER } from '../lib/motion';
 
 export interface AiAutoInjection {
@@ -122,6 +123,36 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const CJK_PATTERN = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/;
+
+/** 英文模式下为内置 AI 厂商提供地道英文名称（避免中文预设名泄漏） */
+const PROVIDER_NAME_EN: Record<string, string> = {
+  deepseek: 'DeepSeek',
+  doubao: 'Doubao · Volcano Ark',
+  qwen: 'Qwen · DashScope',
+  kimi: 'Kimi · Moonshot',
+  zhipu: 'Zhipu GLM',
+  siliconflow: 'SiliconFlow',
+  ollama: 'Ollama (local)',
+  openai: 'OpenAI',
+  openrouter: 'OpenRouter',
+  custom: 'Custom OpenAI-Compatible Endpoint',
+};
+
+function providerDisplayName(preset: { id: string; name: string }, isEn: boolean): string {
+  if (!isEn) return preset.name;
+  return PROVIDER_NAME_EN[preset.id] ?? preset.name;
+}
+
+/** 内嵌网页 AI 站点（显示名双语，name 作为 assistantName 持久化） */
+const WEBVIEW_SITES: Array<{ nameZh: string; nameEn: string; url: string }> = [
+  { nameZh: '豆包', nameEn: 'Doubao', url: 'https://www.doubao.com/chat/' },
+  { nameZh: 'DeepSeek', nameEn: 'DeepSeek', url: 'https://chat.deepseek.com' },
+  { nameZh: 'Kimi', nameEn: 'Kimi', url: 'https://kimi.moonshot.cn' },
+  { nameZh: '千问', nameEn: 'Qwen', url: 'https://tongyi.aliyun.com/qianwen/' },
+  { nameZh: '元宝', nameEn: 'Yuanbao', url: 'https://yuanbao.tencent.com/' },
+];
+
 export const AiDrawer: React.FC<AiDrawerProps> = ({
   open,
   width,
@@ -144,9 +175,10 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
   pendingInjection,
   onInjectionConsumed,
 }) => {
+  const { isEn, lang, t } = useI18n();
   const reduceMotion = useReducedMotion();
   const ai = config.ai;
-  const apiReady = canUseInlineApi(ai).ready;
+  const apiReady = canUseInlineApi(ai, lang).ready;
   const generalWebviewRef = useRef<ElectronWebviewElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -176,7 +208,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
   const handleSaveDrawerQuickKey = async () => {
     const key = quickApiKey.trim();
     if (!key) {
-      toast.error('请先粘贴 API 密钥');
+      toast.error(t('请先粘贴 API 密钥', 'Paste your API key first'));
       return;
     }
     if (!onQuickSaveAiConfig) {
@@ -184,6 +216,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
       return;
     }
     const preset = cloudPresets.find((p) => p.id === quickProvider) ?? cloudPresets[0];
+    const presetName = providerDisplayName(preset, isEn);
     setSavingQuickKey(true);
     try {
       await onQuickSaveAiConfig({
@@ -192,10 +225,12 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
         apiBaseUrl: preset.apiBaseUrl,
         model: preset.defaultModel,
         apiKey: key,
-        assistantName: preset.name.split('·')[0].trim() || 'AI 导师',
+        assistantName: presetName.split('·')[0].trim() || t('AI 导师', 'AI Tutor'),
       });
       setQuickApiKey('');
-      toast.success(`已接入 ${preset.name}，现在可以直接提问了`);
+      toast.success(
+        t(`已接入 ${preset.name}，现在可以直接提问了`, `Connected to ${presetName}. You can start asking now.`),
+      );
     } finally {
       setSavingQuickKey(false);
     }
@@ -249,7 +284,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
         }
 
         if (!focused) {
-          toast('请点击对话栏输入框后按 Ctrl+V 粘贴');
+          toast(t('请点击对话栏输入框后按 Ctrl+V 粘贴', 'Click the chat input and press Ctrl+V to paste'));
           return;
         }
 
@@ -269,7 +304,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
 
         await window.study.restoreClipboard();
       } catch {
-        toast('请点击对话栏输入框后按 Ctrl+V 粘贴');
+        toast(t('请点击对话栏输入框后按 Ctrl+V 粘贴', 'Click the chat input and press Ctrl+V to paste'));
       } finally {
         if (!cancelled) onInjectionConsumed(pendingInjection.id);
       }
@@ -290,7 +325,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
       const userMsg: AiChatMessage = {
         id: `u_${Date.now()}`,
         role: 'user',
-        content: content || '请帮我分析这张截图。',
+        content: content || t('请帮我分析这张截图。', 'Please analyze this screenshot.'),
         imageDataUrl: draftImage,
         createdAt: new Date().toISOString(),
       };
@@ -319,7 +354,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
         const assistantMsg: AiChatMessage = {
           id: `a_${Date.now()}`,
           role: 'assistant',
-          content: full.trim() || '（模型未返回内容）',
+          content: full.trim() || t('（模型未返回内容）', '(The model returned no content)'),
           createdAt: new Date().toISOString(),
         };
         onSaveMessages([...nextHistory, assistantMsg]);
@@ -337,13 +372,19 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
             ]);
           }
         } else {
-          const msg = err instanceof Error ? err.message : String(err);
+          const detail = formatNotionAiError(err, ai, lang);
+          const safeDetail = isEn && CJK_PATTERN.test(detail)
+            ? 'Generation failed. Please check your network or AI settings.'
+            : detail;
           onSaveMessages([
             ...nextHistory,
             {
               id: `a_${Date.now()}`,
               role: 'assistant',
-              content: `请求失败：${msg}\n\n请检查右上角设置 ->「AI 助手接入」里的 Base URL、API Key 与模型名。`,
+              content: t(
+                `请求失败：${detail}\n\n请检查右上角设置 ->「AI 助手接入」里的 Base URL、API Key 与模型名。`,
+                `Request failed: ${safeDetail}\n\nCheck the Base URL, API Key, and model name in Settings → AI Assistant (top-right).`,
+              ),
               createdAt: new Date().toISOString(),
             },
           ]);
@@ -354,7 +395,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
         setStreamingReply('');
       }
     },
-    [ai, draftImage, inputText, messages, onSaveMessages, streaming],
+    [ai, draftImage, inputText, isEn, lang, messages, onSaveMessages, streaming, t],
   );
 
   const handleStopStream = () => {
@@ -375,7 +416,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
     await window.study.setClipboardText(prompt);
     setCopiedPrompt(true);
     window.setTimeout(() => setCopiedPrompt(false), 1800);
-    toast.success('已复制 AI 定制计划提示词');
+    toast.success(t('已复制 AI 定制计划提示词', 'AI plan customization prompt copied'));
   };
 
   const handleCopyWindowPrompt = async () => {
@@ -383,7 +424,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
     await window.study.setClipboardText(prompt);
     setCopiedCustomizePrompt(true);
     window.setTimeout(() => setCopiedCustomizePrompt(false), 1800);
-    toast.success('已复制 AI 自主定制新窗口指令');
+    toast.success(t('已复制 AI 自主定制新窗口指令', 'AI window customization prompt copied'));
   };
 
   const handleManualImport = async () => {
@@ -411,12 +452,18 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
     ai.mode === 'api'
       ? ai.model || 'API'
       : ai.mode === 'webview'
-        ? '网页内嵌'
-        : 'Agent 桥接';
+        ? t('网页内嵌', 'Web Embed')
+        : t('Agent 桥接', 'Agent Bridge');
+
+  const displayAssistantName = isEn
+    ? ai.assistantName && !CJK_PATTERN.test(ai.assistantName)
+      ? ai.assistantName
+      : 'AI Tutor'
+    : ai.assistantName || 'AI 导师';
 
   return (
     <motion.aside
-      aria-label="AI 伴学侧栏"
+      aria-label={t('AI 伴学侧栏', 'AI Study Sidebar')}
       aria-hidden={!open}
       initial={false}
       animate={{
@@ -436,7 +483,10 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
       <div
         role="separator"
         aria-orientation="vertical"
-        aria-label="拖动调整右侧对话栏宽度，向右甩动可收起"
+        aria-label={t(
+          '拖动调整右侧对话栏宽度，向右甩动可收起',
+          'Drag to resize the AI sidebar; flick right to collapse it',
+        )}
         {...dragHandlers}
         className="group absolute top-0 bottom-0 -left-2 z-30 flex w-4 cursor-col-resize items-center justify-center touch-none select-none"
       >
@@ -472,7 +522,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
           </span>
 
           <span className="truncate text-[12.5px] font-semibold tracking-[-0.015em] text-[var(--ink-primary)]">
-            {ai.assistantName || 'AI 导师'}
+            {displayAssistantName}
           </span>
 
           <span className="max-w-[100px] truncate rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] text-[var(--ink-muted)]">
@@ -485,7 +535,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
             type="button"
             onClick={() => void onPickPlanFile()}
             className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-            title="上传计划文件"
+            title={t('上传计划文件', 'Upload plan file')}
           >
             <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -495,7 +545,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
               type="button"
               onClick={() => onSaveMessages([])}
               className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-              title="清空对话记录"
+              title={t('清空对话记录', 'Clear chat history')}
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>
@@ -506,7 +556,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
               type="button"
               onClick={handleReloadActiveWebview}
               className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-              title="刷新网页"
+              title={t('刷新网页', 'Reload page')}
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -516,7 +566,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
             type="button"
             onClick={onOpenAiSettings}
             className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-            title="AI 助手设置"
+            title={t('AI 助手设置', 'AI assistant settings')}
           >
             <Settings className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -525,7 +575,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
             type="button"
             onClick={onClose}
             className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-            title="收起侧栏"
+            title={t('收起侧栏', 'Collapse sidebar')}
           >
             <PanelRightClose className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -545,10 +595,13 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                       <Sparkles className="h-5 w-5" />
                     </div>
                     <p className="text-[14px] font-semibold text-[var(--ink-primary)]">
-                      AI 学习规划与答疑
+                      {t('AI 学习规划与答疑', 'AI Study Planning & Q&A')}
                     </p>
                     <p className="mt-1 max-w-[280px] text-[12px] leading-relaxed text-[var(--ink-muted)]">
-                      已接入 {ai.model || '兼容模型'}，可直接提问、截题答疑或一键生成并导入学习计划。
+                      {t(
+                        `已接入 ${ai.model || '兼容模型'}，可直接提问、截题答疑或一键生成并导入学习计划。`,
+                        `Connected to ${ai.model || 'an OpenAI-compatible model'}. Ask questions, get help with screenshots, or generate and import a study plan in one click.`,
+                      )}
                     </p>
 
                     <div className="mt-4 flex flex-wrap justify-center gap-2">
@@ -562,7 +615,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                         className="pressable soft-pill-raised inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12px] font-medium"
                       >
                         <CalendarPlus className="h-3.5 w-3.5" />
-                        <span>定制学习计划模板</span>
+                        <span>{t('定制学习计划模板', 'Customize Study Plan Template')}</span>
                       </button>
                       <button
                         type="button"
@@ -570,7 +623,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                         className="pressable soft-pill-inset inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12px]"
                       >
                         <FileUp className="h-3.5 w-3.5" />
-                        <span>上传计划文件</span>
+                        <span>{t('上传计划文件', 'Upload Plan File')}</span>
                       </button>
                       <button
                         type="button"
@@ -578,7 +631,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                         className="pressable soft-pill-inset inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12px]"
                       >
                         <Settings className="h-3.5 w-3.5" />
-                        <span>切换模型</span>
+                        <span>{t('切换模型', 'Switch Model')}</span>
                       </button>
                     </div>
                   </div>
@@ -591,14 +644,17 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
                           <p className="text-[13px] font-semibold text-[var(--ink-primary)]">
-                            快速接入 AI 助手
+                            {t('快速接入 AI 助手', 'Quick AI Setup')}
                           </p>
                           <span className="rounded-full bg-[var(--ink-primary)] px-1.5 py-[1px] text-[9.5px] font-medium text-[var(--surface-solid)]">
-                            推荐 API 密钥
+                            {t('推荐 API 密钥', 'API Key Recommended')}
                           </span>
                         </div>
                         <p className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--ink-muted)]">
-                          粘贴 API 密钥即刻开启流式对话与笔记原地 AI（方便稳定、零环境配置）；也可免 Key 切到网页版。
+                          {t(
+                            '粘贴 API 密钥即刻开启流式对话与笔记原地 AI（方便稳定、零环境配置）；也可免 Key 切到网页版。',
+                            'Paste an API key to enable streaming chat and inline AI in notes right away (reliable, zero setup). You can also switch to web AI without a key.',
+                          )}
                         </p>
                       </div>
                     </div>
@@ -617,7 +673,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                                 : 'border-[var(--border-subtle)] bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)]'
                             }`}
                           >
-                            {p.name}
+                            {providerDisplayName(p, isEn)}
                           </button>
                         );
                       })}
@@ -635,7 +691,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                             void handleSaveDrawerQuickKey();
                           }
                         }}
-                        placeholder="粘贴 API Key (sk-...)"
+                        placeholder={t('粘贴 API Key (sk-...)', 'Paste API Key (sk-...)')}
                         className="selectable h-8 min-w-0 flex-1 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2.5 font-mono text-[11.5px] text-[var(--ink-primary)] outline-none focus:border-[var(--ink-primary)]"
                       />
                       <button
@@ -645,32 +701,34 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                         className="cta-pill pressable inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-[8px] px-3 text-[11.5px] disabled:opacity-45"
                       >
                         <Check className="h-3.5 w-3.5" />
-                        <span>{savingQuickKey ? '保存中…' : '保存'}</span>
+                        <span>{savingQuickKey ? t('保存中…', 'Saving…') : t('保存', 'Save')}</span>
                       </button>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--border-subtle)] pt-2.5">
-                      <span className="text-[11px] text-[var(--ink-muted)]">或者免 Key 使用：</span>
+                      <span className="text-[11px] text-[var(--ink-muted)]">
+                        {t('或者免 Key 使用：', 'Or use without a key:')}
+                      </span>
                       <button
                         type="button"
-                        onClick={() => onQuickSwitchWebview('豆包 AI', 'https://www.doubao.com/chat/')}
+                        onClick={() => onQuickSwitchWebview(t('豆包 AI', 'Doubao AI'), 'https://www.doubao.com/chat/')}
                         className="cta-secondary pressable h-6.5 cursor-pointer rounded-[6px] px-2 text-[11px]"
                       >
-                        豆包网页版
+                        {t('豆包网页版', 'Doubao Web')}
                       </button>
                       <button
                         type="button"
                         onClick={() => onQuickSwitchWebview('DeepSeek', 'https://chat.deepseek.com')}
                         className="cta-secondary pressable h-6.5 cursor-pointer rounded-[6px] px-2 text-[11px]"
                       >
-                        DeepSeek 网页版
+                        {t('DeepSeek 网页版', 'DeepSeek Web')}
                       </button>
                       <button
                         type="button"
                         onClick={onOpenAiSettings}
                         className="pressable ml-auto h-6.5 cursor-pointer rounded-[6px] px-2 text-[11px] text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
                       >
-                        本地 Ollama / 更多设置
+                        {t('本地 Ollama / 更多设置', 'Local Ollama / More Settings')}
                       </button>
                     </div>
                   </div>
@@ -695,7 +753,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                       {msg.imageDataUrl && (
                         <img
                           src={msg.imageDataUrl}
-                          alt="学习截图"
+                          alt={t('学习截图', 'Study screenshot')}
                           className="mb-2 max-h-44 rounded-[8px] border border-[var(--border-subtle)] object-contain"
                         />
                       )}
@@ -711,7 +769,9 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                       >
                         <CalendarPlus className="h-3.5 w-3.5" />
                         <span>
-                          {applyingPlanId === msg.id ? '正在应用…' : '一键应用为我的学习计划'}
+                          {applyingPlanId === msg.id
+                            ? t('正在应用…', 'Applying…')
+                            : t('一键应用为我的学习计划', 'Apply as My Study Plan')}
                         </span>
                       </button>
                     )}
@@ -722,7 +782,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
               {streaming && (
                 <div className="flex flex-col items-start gap-1.5">
                   <div className="selectable max-w-[92%] rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3.5 py-2.5 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words text-[var(--ink-primary)]">
-                    {streamingReply || '正在思考…'}
+                    {streamingReply || t('正在思考…', 'Thinking…')}
                   </div>
                 </div>
               )}
@@ -737,12 +797,12 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                 <div className="mb-2 flex items-center gap-2 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-1.5">
                   <img
                     src={draftImage}
-                    alt="待发送截图"
+                    alt={t('待发送截图', 'Screenshot to send')}
                     className="h-10 w-14 rounded-[6px] object-cover"
                   />
                   <span className="flex items-center gap-1 text-[11.5px] text-[var(--ink-secondary)]">
                     <ImageIcon className="h-3.5 w-3.5" />
-                    已附带截题图
+                    {t('已附带截题图', 'Screenshot attached')}
                   </span>
                   <button
                     type="button"
@@ -765,7 +825,10 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                       void handleSendApiMessage();
                     }
                   }}
-                  placeholder="输入问题，或让 AI 制定学习计划…（Enter 发送，Shift+Enter 换行）"
+                  placeholder={t(
+                    '输入问题，或让 AI 制定学习计划…（Enter 发送，Shift+Enter 换行）',
+                    'Ask a question or have AI build a study plan… (Enter to send, Shift+Enter for a new line)',
+                  )}
                   className="max-h-32 min-h-[40px] flex-1 resize-none bg-transparent px-1.5 py-1 text-[12.5px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]"
                 />
                 {streaming ? (
@@ -773,7 +836,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                     type="button"
                     onClick={handleStopStream}
                     className="pressable flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--tone-terracotta)] text-white"
-                    title="停止生成"
+                    title={t('停止生成', 'Stop generating')}
                   >
                     <Square className="h-3 w-3 fill-current" />
                   </button>
@@ -783,7 +846,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                     disabled={!inputText.trim() && !draftImage}
                     onClick={() => void handleSendApiMessage()}
                     className="cta-pill pressable flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center p-0 disabled:opacity-40"
-                    title="发送"
+                    title={t('发送', 'Send')}
                   >
                     <ArrowUp className="h-4 w-4" />
                   </button>
@@ -804,21 +867,16 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
               }}
             >
               <div className="flex flex-wrap items-center gap-1">
-                {[
-                  { name: '豆包', url: 'https://www.doubao.com/chat/' },
-                  { name: 'DeepSeek', url: 'https://chat.deepseek.com' },
-                  { name: 'Kimi', url: 'https://kimi.moonshot.cn' },
-                  { name: '千问', url: 'https://tongyi.aliyun.com/qianwen/' },
-                  { name: '元宝', url: 'https://yuanbao.tencent.com/' },
-                ].map((site) => {
+                {WEBVIEW_SITES.map((site) => {
                   const isCur = (ai.webviewUrl || '').includes(
                     site.url.replace(/^https?:\/\//, '').split('/')[0],
                   );
+                  const siteName = t(site.nameZh, site.nameEn);
                   return (
                     <button
-                      key={site.name}
+                      key={site.url}
                       type="button"
-                      onClick={() => onQuickSwitchWebview(site.name, site.url)}
+                      onClick={() => onQuickSwitchWebview(siteName, site.url)}
                       className="pressable h-6 cursor-pointer rounded-full px-2 text-[11px]"
                       style={{
                         backgroundColor: isCur ? 'var(--sidebar-active)' : 'transparent',
@@ -826,7 +884,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                         fontWeight: isCur ? 600 : 400,
                       }}
                     >
-                      {site.name}
+                      {siteName}
                     </button>
                   );
                 })}
@@ -837,19 +895,25 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                   type="button"
                   onClick={() => void handleCopyAgentPrompt()}
                   className="pressable soft-pill-inset inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2 text-[10.5px]"
-                  title="复制计划提示词，直接粘贴给网页 AI 并附带课表/书单文件"
+                  title={t(
+                    '复制计划提示词，直接粘贴给网页 AI 并附带课表/书单文件',
+                    'Copy the plan prompt and paste it into the web AI together with your schedule/book list files',
+                  )}
                 >
                   {copiedPrompt ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                  <span>计划提示词</span>
+                  <span>{t('计划提示词', 'Plan Prompt')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void onPickPlanFile()}
                   className="pressable soft-pill-inset inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2 text-[10.5px]"
-                  title="上传 AI 生成的 .json / .md / .txt 学习计划文件"
+                  title={t(
+                    '上传 AI 生成的 .json / .md / .txt 学习计划文件',
+                    'Upload an AI-generated .json / .md / .txt study plan file',
+                  )}
                 >
                   <FileUp className="h-3 w-3" />
-                  <span>上传计划</span>
+                  <span>{t('上传计划', 'Upload Plan')}</span>
                 </button>
               </div>
             </div>
@@ -874,12 +938,12 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-[var(--surface-base)] p-4">
             <div className="glass-panel space-y-2.5 p-4">
               <p className="text-[13px] font-semibold text-[var(--ink-primary)]">
-                外部 Agent 文件协议桥接
+                {t('外部 Agent 文件协议桥接', 'External Agent File Protocol Bridge')}
               </p>
               <p className="text-[12px] leading-relaxed text-[var(--ink-muted)]">
-                你可以直接让本机任意编程 Agent 读写{' '}
+                {t('你可以直接让本机任意编程 Agent 读写', 'Let any local coding agent read and write')}{' '}
                 <code className="font-mono text-[var(--ink-primary)]">data/schedule.json</code>
-                ，保存后客户端会自动热更新。
+                {t('，保存后客户端会自动热更新。', ' — saved changes hot-reload in the app automatically.')}
               </p>
               <div className="selectable rounded-[10px] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-[11px] break-all text-[var(--ink-secondary)]">
                 {dataDir}\schedule.json
@@ -891,7 +955,11 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                   className="cta-pill pressable inline-flex h-8 cursor-pointer items-center gap-1.5 px-3.5 text-[12px]"
                 >
                   {copiedPrompt ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                  <span>{copiedPrompt ? '已复制提示词' : '复制定制计划提示词'}</span>
+                  <span>
+                    {copiedPrompt
+                      ? t('已复制提示词', 'Prompt Copied')
+                      : t('复制定制计划提示词', 'Copy Plan Customization Prompt')}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -899,7 +967,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                   className="soft-pill-inset pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12px]"
                 >
                   <FileUp className="h-3.5 w-3.5" />
-                  <span>上传计划文件</span>
+                  <span>{t('上传计划文件', 'Upload Plan File')}</span>
                 </button>
                 <button
                   type="button"
@@ -907,17 +975,20 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                   className="soft-pill-inset pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12px]"
                 >
                   <FolderOpen className="h-3.5 w-3.5" />
-                  <span>打开 data/ 目录</span>
+                  <span>{t('打开 data/ 目录', 'Open data/ Folder')}</span>
                 </button>
               </div>
             </div>
 
             <div className="glass-panel space-y-2.5 p-4">
               <p className="text-[13px] font-semibold text-[var(--ink-primary)]">
-                让 AI 自主开发专属新窗口
+                {t('让 AI 自主开发专属新窗口', 'Have AI Build a Custom Window')}
               </p>
               <p className="text-[12px] leading-relaxed text-[var(--ink-muted)]">
-                想要背单词翻卡、番茄钟统计或代码练习沙盒？复制下方指令发给任意 Agent，即可按规范扩展模块。
+                {t(
+                  '想要背单词翻卡、番茄钟统计或代码练习沙盒？复制下方指令发给任意 Agent，即可按规范扩展模块。',
+                  'Want vocabulary flashcards, a Pomodoro tracker, or a coding sandbox? Copy the instruction below to any agent to extend the app following the spec.',
+                )}
               </p>
               <button
                 type="button"
@@ -929,21 +1000,25 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                 ) : (
                   <Code2 className="h-3.5 w-3.5" />
                 )}
-                <span>{copiedCustomizePrompt ? '已复制定制指令' : '复制 AI 定制窗口指令'}</span>
+                <span>
+                  {copiedCustomizePrompt
+                    ? t('已复制定制指令', 'Instruction Copied')
+                    : t('复制 AI 定制窗口指令', 'Copy AI Window Customization Prompt')}
+                </span>
               </button>
             </div>
 
             <div className="glass-panel space-y-2.5 p-4">
               <div className="flex items-center justify-between">
                 <p className="text-[13px] font-semibold text-[var(--ink-primary)]">
-                  粘贴整段 AI 回复或 JSON 导入计划
+                  {t('粘贴整段 AI 回复或 JSON 导入计划', 'Paste an AI Reply or JSON to Import a Plan')}
                 </p>
                 <button
                   type="button"
                   onClick={() => setManualPlanOpen((v) => !v)}
                   className="cursor-pointer text-[11.5px] font-medium text-[var(--ink-primary)] hover:opacity-75"
                 >
-                  {manualPlanOpen ? '收起' : '展开输入框'}
+                  {manualPlanOpen ? t('收起', 'Collapse') : t('展开输入框', 'Expand Input')}
                 </button>
               </div>
               {manualPlanOpen && (
@@ -952,7 +1027,10 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                     rows={8}
                     value={manualPlanJson}
                     onChange={(e) => setManualPlanJson(e.target.value)}
-                    placeholder='直接粘贴 AI 回复的整段内容或 {"days": [...]} JSON，会自动提取…'
+                    placeholder={t(
+                      '直接粘贴 AI 回复的整段内容或 {"days": [...]} JSON，会自动提取…',
+                      'Paste the full AI reply or a {"days": [...]} JSON — it will be extracted automatically…',
+                    )}
                     className="w-full rounded-[10px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] p-2.5 font-mono text-[11.5px] text-[var(--ink-primary)] outline-none"
                   />
                   <button
@@ -961,7 +1039,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                     onClick={() => void handleManualImport()}
                     className="cta-pill pressable h-8 cursor-pointer px-4 text-[12px] disabled:opacity-40"
                   >
-                    自动提取并导入排期
+                    {t('自动提取并导入排期', 'Extract & Import Schedule')}
                   </button>
                 </div>
               )}

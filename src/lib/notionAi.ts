@@ -17,10 +17,12 @@
 import type {
   AiChatMessage,
   AiConfig,
+  AppLanguage,
   NoteBlock,
   NoteCalloutTone,
 } from '../types/studio';
 import { streamOpenAiCompatibleChat } from './aiProviders';
+import { getCurrentLanguage } from './langState';
 
 /* -------------------------------------------------------------------------- */
 /*  Action Types & Presets                                                    */
@@ -53,6 +55,18 @@ export const NOTION_AI_GROUP_LABELS: Record<NotionAiPresetGroup, string> = {
   edit: '编辑润色',
   study: '学习提炼',
 };
+
+export const NOTION_AI_GROUP_LABELS_EN: Record<NotionAiPresetGroup, string> = {
+  write: 'Drafting',
+  edit: 'Editing',
+  study: 'Study Synthesis',
+};
+
+export function getNotionAiGroupLabels(
+  lang: AppLanguage = getCurrentLanguage(),
+): Record<NotionAiPresetGroup, string> {
+  return lang === 'en' ? NOTION_AI_GROUP_LABELS_EN : NOTION_AI_GROUP_LABELS;
+}
 
 export const NOTION_AI_PRESETS: NotionAiPreset[] = [
   {
@@ -115,6 +129,74 @@ export const NOTION_AI_PRESETS: NotionAiPreset[] = [
     selectionOnly: true,
   },
 ];
+
+export const NOTION_AI_PRESETS_EN: NotionAiPreset[] = [
+  {
+    id: 'continue',
+    label: 'Continue writing',
+    desc: 'Extend naturally from your current context',
+    group: 'write',
+  },
+  {
+    id: 'summarize',
+    label: 'Summarize key points',
+    desc: 'Distill structured takeaways and conclusions',
+    group: 'study',
+  },
+  {
+    id: 'flashcards',
+    label: 'Active-recall flashcards',
+    desc: 'Generate collapsible Q&A toggles for review',
+    group: 'study',
+  },
+  {
+    id: 'todos',
+    label: 'Extract action items',
+    desc: 'Turn notes into checkable to-do items',
+    group: 'study',
+  },
+  {
+    id: 'polish',
+    label: 'Improve writing',
+    desc: 'Refine flow, clarity, and rhythm',
+    group: 'edit',
+    selectionOnly: true,
+  },
+  {
+    id: 'academic',
+    label: 'Academic tone',
+    desc: 'Tighten precision and scholarly register',
+    group: 'edit',
+    selectionOnly: true,
+  },
+  {
+    id: 'simplify',
+    label: 'Make concise',
+    desc: 'Cut fluff while preserving core ideas',
+    group: 'edit',
+    selectionOnly: true,
+  },
+  {
+    id: 'explain',
+    label: 'Explain in depth',
+    desc: 'Break down mechanisms with concrete examples',
+    group: 'study',
+    selectionOnly: true,
+  },
+  {
+    id: 'translate',
+    label: 'Translate EN ↔ ZH',
+    desc: 'Auto-detect language and translate faithfully',
+    group: 'edit',
+    selectionOnly: true,
+  },
+];
+
+export function getNotionAiPresets(
+  lang: AppLanguage = getCurrentLanguage(),
+): NotionAiPreset[] {
+  return lang === 'en' ? NOTION_AI_PRESETS_EN : NOTION_AI_PRESETS;
+}
 
 /* -------------------------------------------------------------------------- */
 /*  Unique Block ID Generator                                                 */
@@ -492,19 +574,37 @@ export function markdownToNoteBlocks(markdown: string): NoteBlock[] {
  * 为已生成的原生块列表生成直观统计摘要，例如：
  * "已生成 6 个内容块（含 3 张折叠回忆卡）"
  */
-export function summarizeGeneratedBlocks(blocks: NoteBlock[]): string {
-  if (blocks.length === 0) return '暂无可插入内容';
+export function summarizeGeneratedBlocks(
+  blocks: NoteBlock[],
+  lang: AppLanguage = getCurrentLanguage(),
+): string {
+  const isEn = lang === 'en';
+  if (blocks.length === 0) return isEn ? 'Nothing to insert yet' : '暂无可插入内容';
   const toggleCount = blocks.filter((b) => b.type === 'toggle').length;
   const todoCount = blocks.filter((b) => b.type === 'todo').length;
   const codeCount = blocks.filter((b) => b.type === 'code').length;
   const calloutCount = blocks.filter((b) => b.type === 'callout').length;
 
   const highlights: string[] = [];
-  if (toggleCount > 0) highlights.push(`${toggleCount} 张折叠回忆卡`);
-  if (todoCount > 0) highlights.push(`${todoCount} 项待办`);
-  if (calloutCount > 0) highlights.push(`${calloutCount} 条结论提示`);
-  if (codeCount > 0) highlights.push(`${codeCount} 段代码`);
+  if (toggleCount > 0) {
+    highlights.push(isEn ? `${toggleCount} flashcard${toggleCount > 1 ? 's' : ''}` : `${toggleCount} 张折叠回忆卡`);
+  }
+  if (todoCount > 0) {
+    highlights.push(isEn ? `${todoCount} to-do${todoCount > 1 ? 's' : ''}` : `${todoCount} 项待办`);
+  }
+  if (calloutCount > 0) {
+    highlights.push(isEn ? `${calloutCount} callout${calloutCount > 1 ? 's' : ''}` : `${calloutCount} 条结论提示`);
+  }
+  if (codeCount > 0) {
+    highlights.push(isEn ? `${codeCount} code block${codeCount > 1 ? 's' : ''}` : `${codeCount} 段代码`);
+  }
 
+  if (isEn) {
+    const unit = blocks.length === 1 ? 'block' : 'blocks';
+    return highlights.length > 0
+      ? `Generated ${blocks.length} ${unit} (${highlights.join(', ')})`
+      : `Generated ${blocks.length} ${unit}`;
+  }
   if (highlights.length > 0) {
     return `已生成 ${blocks.length} 个内容块（含 ${highlights.join('、')}）`;
   }
@@ -528,12 +628,21 @@ export interface InlineApiStatus {
  *   2. 本地 AI（Ollama）：仅在用户显式处于原生 API 模式且选择 Ollama 时才直连本机端口，
  *      避免新用户未装 Ollama 时默认尝试请求 127.0.0.1:11434 报错。
  */
-export function canUseInlineApi(ai?: AiConfig): InlineApiStatus {
+export function canUseInlineApi(
+  ai?: AiConfig,
+  lang: AppLanguage = getCurrentLanguage(),
+): InlineApiStatus {
+  const isEn = lang === 'en';
+  const unconfiguredReason = isEn
+    ? 'Connect AI to stream inline: add a cloud API key (recommended, zero setup) or configure local Ollama.'
+    : '首次使用请先接入 AI：推荐添加 API 密钥（方便稳定、零环境门槛），也可连接本地 AI';
+  const unconfiguredLabel = isEn ? 'AI not configured' : '未配置 AI';
+
   if (!ai) {
     return {
       ready: false,
-      reason: '首次使用请先接入 AI：推荐添加 API 密钥（方便稳定、零环境门槛），也可连接本地 AI',
-      modelLabel: '未配置 AI',
+      reason: unconfiguredReason,
+      modelLabel: unconfiguredLabel,
     };
   }
 
@@ -551,21 +660,26 @@ export function canUseInlineApi(ai?: AiConfig): InlineApiStatus {
   if (ai.mode === 'api' && ai.providerPreset === 'ollama') {
     return {
       ready: true,
-      modelLabel: `本地 · ${modelLabel}`,
+      modelLabel: isEn ? `Local · ${modelLabel}` : `本地 · ${modelLabel}`,
     };
   }
 
   return {
     ready: false,
-    reason: '首次使用请先接入 AI：推荐添加 API 密钥（方便稳定、零环境门槛），也可连接本地 AI',
-    modelLabel: '未配置 AI',
+    reason: unconfiguredReason,
+    modelLabel: unconfiguredLabel,
   };
 }
 
 /**
- * 将底层网络/API 异常转换为清晰、可操作的中文诊断文案，彻底消除干涩的「Failed to fetch」。
+ * 将底层网络/API 异常转换为清晰、可操作的诊断文案，彻底消除干涩的「Failed to fetch」。
  */
-export function formatNotionAiError(err: unknown, ai?: AiConfig): string {
+export function formatNotionAiError(
+  err: unknown,
+  ai?: AiConfig,
+  lang: AppLanguage = getCurrentLanguage(),
+): string {
+  const isEn = lang === 'en';
   const raw = err instanceof Error ? err.message : String(err ?? '');
   const trimmed = raw.trim();
 
@@ -580,7 +694,9 @@ export function formatNotionAiError(err: unknown, ai?: AiConfig): string {
       ai?.providerPreset === 'ollama' ||
       /127\.0\.0\.1:11434|localhost:11434/i.test(baseUrl);
     if (isLocalOllama) {
-      return '连不上本机 Ollama 服务（127.0.0.1:11434）：本机未启动 Ollama，请先启动 Ollama，或点右侧去配置云端 API（DeepSeek / Kimi / 通义等），也可改发到右侧 AI 侧栏。';
+      return isEn
+        ? 'Cannot reach local Ollama (127.0.0.1:11434). Start Ollama locally, switch to a cloud API key, or send this prompt to the AI sidebar.'
+        : '连不上本机 Ollama 服务（127.0.0.1:11434）：本机未启动 Ollama，请先启动 Ollama，或点右侧去配置云端 API（DeepSeek / Kimi / 通义等），也可改发到右侧 AI 侧栏。';
     }
     let hostHint = baseUrl;
     try {
@@ -588,20 +704,28 @@ export function formatNotionAiError(err: unknown, ai?: AiConfig): string {
     } catch {
       // keep raw
     }
-    return `无法连接到模型接口${hostHint ? `（${hostHint}）` : ''}：请检查网络连接、接口地址是否正确，或切到右侧 AI 侧栏使用。`;
+    return isEn
+      ? `Unable to reach the model endpoint${hostHint ? ` (${hostHint})` : ''}. Check your network connection and API Base URL, or use the AI sidebar.`
+      : `无法连接到模型接口${hostHint ? `（${hostHint}）` : ''}：请检查网络连接、接口地址是否正确，或切到右侧 AI 侧栏使用。`;
   }
 
   if (/401|unauthorized|invalid api key|incorrect api key/i.test(trimmed)) {
-    return 'API Key 无效或已过期，请点击「去配置模型」检查密钥设置。';
+    return isEn
+      ? 'Invalid or expired API Key. Open AI Settings to verify your key.'
+      : 'API Key 无效或已过期，请点击「去配置模型」检查密钥设置。';
   }
   if (/404|not found|model.*not.*found/i.test(trimmed)) {
-    return `模型名称或接口地址不可用（${ai?.model || '当前模型'}），请点击「去配置模型」核对。`;
+    return isEn
+      ? `Model or endpoint not found (${ai?.model || 'current model'}). Check your model name and base URL in AI Settings.`
+      : `模型名称或接口地址不可用（${ai?.model || '当前模型'}），请点击「去配置模型」核对。`;
   }
   if (/429|rate limit|quota/i.test(trimmed)) {
-    return '请求过于频繁或额度不足（429），请稍后再试或切换其他模型。';
+    return isEn
+      ? 'Rate limit or quota exceeded (HTTP 429). Retry shortly or switch models.'
+      : '请求过于频繁或额度不足（429），请稍后再试或切换其他模型。';
   }
 
-  return trimmed || '生成请求失败，请检查网络或模型配置。';
+  return trimmed || (isEn ? 'Generation failed. Please check your network or AI settings.' : '生成请求失败，请检查网络或模型配置。');
 }
 
 /* -------------------------------------------------------------------------- */
@@ -622,7 +746,40 @@ export interface StreamNotionInlineAiOptions {
   onDelta: (chunkText: string) => void;
 }
 
-function buildNotionAiSystemPrompt(action: NotionAiActionId): string {
+function buildNotionAiSystemPrompt(
+  action: NotionAiActionId,
+  lang: AppLanguage = getCurrentLanguage(),
+): string {
+  if (lang === 'en') {
+    const rules = [
+      'You are a native AI writing engine embedded inside a minimalist block-based study notes editor.',
+      'Strict output rules:',
+      '1. Output clean, structured Markdown ready to insert directly—no preamble, filler, or sign-off.',
+      '2. Never wrap the entire response in a ```markdown ... ``` fence (only use fenced code blocks for actual code snippets).',
+      '3. Use native block syntax: headings (## / ###), bullet lists (- ), numbered lists (1. ), to-dos (- [ ] ), quotes (> ), and callouts (> 💡 Key takeaway).',
+      '4. Match the note language (default English) with crisp, high-signal phrasing.',
+    ];
+    if (action === 'flashcards') {
+      rules.push(
+        '5. Task: generate 3–6 high-yield active-recall toggle flashcards using exact HTML details syntax:',
+        '<details>',
+        '<summary>Sharp self-test question</summary>',
+        'Clear, structured answer and memory anchor',
+        '</details>',
+        'Separate each card with a blank line and add no extra intro or outro.',
+      );
+    } else if (action === 'todos') {
+      rules.push(
+        '5. Task: extract actionable next steps using standard Markdown checkboxes `- [ ] Concrete action item`.',
+      );
+    } else if (action === 'summarize') {
+      rules.push(
+        '5. Task: open with one `> 💡 ` callout summarizing the core takeaway, followed by `### Key Points` and 3–6 concise bullets.',
+      );
+    }
+    return rules.join('\n');
+  }
+
   const baseRules = [
     '你是内置在高级知识库笔记编辑器中的专业 AI 写作引擎。',
     '输出规范（必须严格遵守）：',
@@ -658,7 +815,36 @@ function buildActionInstruction(
   action: NotionAiActionId,
   customPrompt?: string,
   hasSelection?: boolean,
+  lang: AppLanguage = getCurrentLanguage(),
 ): string {
+  if (lang === 'en') {
+    switch (action) {
+      case 'continue':
+        return 'Continue writing naturally in the same voice and structure (2–4 concise blocks) without repeating existing sentences.';
+      case 'summarize':
+        return hasSelection
+          ? 'Summarize the selected text into clear, high-signal takeaways.'
+          : 'Summarize this note: open with a `> 💡 ` callout takeaway, then list 3–6 high-density key points.';
+      case 'flashcards':
+        return 'Create 3–6 progressive active-recall flashcards using exact `<details><summary>Question</summary>\\nAnswer\\n</details>` syntax.';
+      case 'todos':
+        return 'Extract concrete, actionable to-do items using `- [ ] ` checkboxes.';
+      case 'polish':
+        return 'Polish clarity, flow, and phrasing while keeping the original meaning intact.';
+      case 'academic':
+        return 'Rewrite in a crisp, rigorous academic register with precise terminology.';
+      case 'simplify':
+        return 'Condense the text by removing filler while preserving every key idea.';
+      case 'explain':
+        return 'Explain the core concept deeply with an intuitive mechanism, a concrete example, and a `> ⚠️ ` pitfall callout if helpful.';
+      case 'translate':
+        return 'Auto-detect the language and translate faithfully between English and Simplified Chinese while preserving Markdown structure.';
+      case 'custom':
+      default:
+        return customPrompt?.trim() || 'Draft clear, well-structured study notes based on the current page context.';
+    }
+  }
+
   switch (action) {
     case 'continue':
       return '请自然承接上文语境与写作风格，继续向下撰写有价值的后续内容（约 2~4 个结构化内容块），不要重复已有句子。';
@@ -689,7 +875,10 @@ function buildActionInstruction(
   }
 }
 
-function buildUserPrompt(options: StreamNotionInlineAiOptions): string {
+function buildUserPrompt(
+  options: StreamNotionInlineAiOptions,
+  lang: AppLanguage = getCurrentLanguage(),
+): string {
   const {
     action,
     customPrompt,
@@ -700,18 +889,25 @@ function buildUserPrompt(options: StreamNotionInlineAiOptions): string {
     refineInstruction,
     previousOutput,
   } = options;
+  const isEn = lang === 'en';
 
-  const title = pageTitle?.trim() || '未命名笔记';
-  const sections: string[] = [`【笔记标题】${title}`];
+  const title = pageTitle?.trim() || (isEn ? 'Untitled Note' : '未命名笔记');
+  const sections: string[] = [isEn ? `[Note Title] ${title}` : `【笔记标题】${title}`];
 
   // Secondary refinement pass
   if (previousOutput?.trim() && refineInstruction?.trim()) {
     if (selectedText?.trim()) {
-      sections.push(`【原始选中文本】\n${selectedText.trim().slice(0, 3500)}`);
+      sections.push(
+        `${isEn ? '[Original Selection]' : '【原始选中文本】'}\n${selectedText.trim().slice(0, 3500)}`,
+      );
     }
-    sections.push(`【上一版 AI 生成结果】\n${previousOutput.trim().slice(0, 6000)}`);
     sections.push(
-      `【微调修改要求】\n${refineInstruction.trim()}\n\n请直接输出修改后的完整最终版本，不要附带说明。`,
+      `${isEn ? '[Previous AI Draft]' : '【上一版 AI 生成结果】'}\n${previousOutput.trim().slice(0, 6000)}`,
+    );
+    sections.push(
+      isEn
+        ? `[Refinement Request]\n${refineInstruction.trim()}\n\nOutput only the updated final Markdown without commentary.`
+        : `【微调修改要求】\n${refineInstruction.trim()}\n\n请直接输出修改后的完整最终版本，不要附带说明。`,
     );
     return sections.join('\n\n');
   }
@@ -721,25 +917,34 @@ function buildUserPrompt(options: StreamNotionInlineAiOptions): string {
   const trimmedFull = fullPageMarkdown?.trim();
 
   if (trimmedSelection) {
-    sections.push(`【当前选中内容】\n${trimmedSelection.slice(0, 4500)}`);
+    sections.push(
+      `${isEn ? '[Selected Text]' : '【当前选中内容】'}\n${trimmedSelection.slice(0, 4500)}`,
+    );
     if (trimmedBefore) {
-      sections.push(`【周边上下文参考】\n${trimmedBefore.slice(-1800)}`);
+      sections.push(
+        `${isEn ? '[Surrounding Context]' : '【周边上下文参考】'}\n${trimmedBefore.slice(-1800)}`,
+      );
     }
   } else if (trimmedFull) {
-    sections.push(`【当前笔记全文】\n${trimmedFull.slice(0, 6500)}`);
+    sections.push(
+      `${isEn ? '[Full Note]' : '【当前笔记全文】'}\n${trimmedFull.slice(0, 6500)}`,
+    );
   } else if (trimmedBefore) {
-    sections.push(`【当前光标前上下文】\n${trimmedBefore.slice(-3600)}`);
+    sections.push(
+      `${isEn ? '[Context Before Cursor]' : '【当前光标前上下文】'}\n${trimmedBefore.slice(-3600)}`,
+    );
   }
 
   const instruction = buildActionInstruction(
     action,
     customPrompt,
     Boolean(trimmedSelection),
+    lang,
   );
-  sections.push(`【执行指令】\n${instruction}`);
+  sections.push(`${isEn ? '[Instruction]' : '【执行指令】'}\n${instruction}`);
 
   if (action !== 'custom' && customPrompt?.trim()) {
-    sections.push(`【补充要求】\n${customPrompt.trim()}`);
+    sections.push(`${isEn ? '[Additional Notes]' : '【补充要求】'}\n${customPrompt.trim()}`);
   }
 
   return sections.join('\n\n');
@@ -755,18 +960,29 @@ export function buildSidebarFallbackPrompt(options: {
   selectedText?: string;
   contextBefore?: string;
   fullPageMarkdown?: string;
+  lang?: AppLanguage;
 }): string {
-  const title = options.pageTitle?.trim() || '未命名笔记';
+  const lang = options.lang ?? getCurrentLanguage();
+  const isEn = lang === 'en';
+  const title = options.pageTitle?.trim() || (isEn ? 'Untitled Note' : '未命名笔记');
   const instruction = buildActionInstruction(
     options.action,
     options.customPrompt,
     Boolean(options.selectedText?.trim()),
+    lang,
   );
   const body =
     options.selectedText?.trim() ||
     options.fullPageMarkdown?.trim() ||
     options.contextBefore?.trim() ||
     '';
+
+  if (isEn) {
+    if (!body) {
+      return `Based on my note "${title}", please help with the following:\n\n${instruction}`;
+    }
+    return `Based on my note "${title}", please complete the task below:\n${instruction}\n\n---\n${body.slice(0, 5500)}`;
+  }
 
   if (!body) {
     return `请结合我的笔记《${title}》完成以下写作请求：\n\n${instruction}`;

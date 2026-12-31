@@ -48,6 +48,7 @@ import {
 } from 'lucide-react';
 import type {
   AiConfig,
+  AppLanguage,
   NoteBlock,
   NoteBlockType,
   NoteCalloutTone,
@@ -55,6 +56,7 @@ import type {
 } from '../../types/studio';
 import { formatTimecode } from '../../lib/format';
 import { POPOVER_ENTER, POPOVER_EXIT } from '../../lib/motion';
+import { getCurrentLanguage, useI18n } from '../../lib/i18n';
 import type { NotionAiActionId } from '../../lib/notionAi';
 import { NotionInlineAiBar, type NotionInlineAiMode } from './NotionInlineAiBar';
 
@@ -100,8 +102,11 @@ export function createNoteBlock(
 export interface BlockTypeMeta {
   type: NoteBlockType;
   label: string;
+  labelEn: string;
   shortLabel: string;
+  shortLabelEn: string;
   description: string;
+  descriptionEn: string;
   shortcut?: string;
   keywords: string[];
   icon: React.ComponentType<{ className?: string }>;
@@ -111,95 +116,128 @@ export const BLOCK_TYPE_CATALOG: BlockTypeMeta[] = [
   {
     type: 'paragraph',
     label: '正文段落',
+    labelEn: 'Text',
     shortLabel: '正文',
+    shortLabelEn: 'Text',
     description: '普通文本，支持行内 Markdown 快捷格式',
-    keywords: ['paragraph', 'text', 'p', '正文', '段落', '文本', 'duanluo'],
+    descriptionEn: 'Plain text with inline Markdown formatting',
+    keywords: ['paragraph', 'text', 'p', 'body', 'plain', '正文', '段落', '文本', 'duanluo'],
     icon: Type,
   },
   {
     type: 'heading1',
     label: '一级标题',
+    labelEn: 'Heading 1',
     shortLabel: 'H1',
+    shortLabelEn: 'H1',
     description: '28px 醒目大章节标题',
+    descriptionEn: '28px prominent section heading',
     shortcut: '# ',
-    keywords: ['h1', 'heading1', 'title', '标题', '一级标题', '大标题', 'biaoti'],
+    keywords: ['h1', 'heading1', 'heading', 'title', 'big', '标题', '一级标题', '大标题', 'biaoti'],
     icon: Heading1,
   },
   {
     type: 'heading2',
     label: '二级标题',
+    labelEn: 'Heading 2',
     shortLabel: 'H2',
+    shortLabelEn: 'H2',
     description: '21px 中级小节标题',
+    descriptionEn: '21px medium subsection heading',
     shortcut: '## ',
-    keywords: ['h2', 'heading2', 'subtitle', '标题', '二级标题', '小节', 'biaoti'],
+    keywords: ['h2', 'heading2', 'heading', 'subtitle', 'section', '标题', '二级标题', '小节', 'biaoti'],
     icon: Heading2,
   },
   {
     type: 'heading3',
     label: '三级标题',
+    labelEn: 'Heading 3',
     shortLabel: 'H3',
+    shortLabelEn: 'H3',
     description: '17px 紧凑知识点标题',
+    descriptionEn: '17px compact topic heading',
     shortcut: '### ',
-    keywords: ['h3', 'heading3', '标题', '三级标题', '小标题', 'biaoti'],
+    keywords: ['h3', 'heading3', 'heading', 'subheading', '标题', '三级标题', '小标题', 'biaoti'],
     icon: Heading3,
   },
   {
     type: 'todo',
     label: '待办事项',
+    labelEn: 'To-do',
     shortLabel: '待办',
+    shortLabelEn: 'To-do',
     description: '可勾选任务项，支持 Tab 缩进',
+    descriptionEn: 'Checkable task item with Tab indentation',
     shortcut: '[] ',
-    keywords: ['todo', 'task', 'check', 'checkbox', '待办', '任务', '清单', 'daiban'],
+    keywords: ['todo', 'to-do', 'task', 'check', 'checkbox', '待办', '任务', '清单', 'daiban'],
     icon: CheckSquare,
   },
   {
     type: 'bullet',
     label: '无序列表',
+    labelEn: 'Bulleted list',
     shortLabel: '无序',
+    shortLabelEn: 'Bullet',
     description: '圆点要点列表，支持多级缩进',
+    descriptionEn: 'Dot list with multi-level indentation',
     shortcut: '- ',
-    keywords: ['bullet', 'ul', 'list', '无序', '列表', '要点', '圆点', 'liebiao'],
+    keywords: ['bullet', 'ul', 'list', 'unordered', '无序', '列表', '要点', '圆点', 'liebiao'],
     icon: List,
   },
   {
     type: 'numbered',
     label: '有序列表',
+    labelEn: 'Numbered list',
     shortLabel: '有序',
+    shortLabelEn: 'Numbered',
     description: '自动连续编号 1. 2. 3.，支持缩进',
+    descriptionEn: 'Auto-numbered 1. 2. 3. with indentation',
     shortcut: '1. ',
-    keywords: ['numbered', 'ol', 'order', '123', '有序', '编号', '步骤', 'bianhao'],
+    keywords: ['numbered', 'ol', 'order', 'ordered', 'list', '123', '有序', '编号', '步骤', 'bianhao'],
     icon: ListOrdered,
   },
   {
     type: 'toggle',
     label: '折叠块',
+    labelEn: 'Toggle',
     shortLabel: '折叠',
+    shortLabelEn: 'Toggle',
     description: '收起答案或推导细节，适合主动回忆自测',
-    keywords: ['toggle', 'collapse', 'fold', '折叠', '自测', '展开', '回忆', 'zhedie'],
+    descriptionEn: 'Collapse answers or derivations for active recall',
+    keywords: ['toggle', 'collapse', 'fold', 'flashcard', 'recall', '折叠', '自测', '展开', '回忆', 'zhedie'],
     icon: ChevronRight,
   },
   {
     type: 'callout',
     label: '高亮提示框',
+    labelEn: 'Callout',
     shortLabel: '提示框',
+    shortLabelEn: 'Callout',
     description: '带图标与 5 种克制色阶的重点标注',
-    keywords: ['callout', 'tip', 'note', 'alert', '提示', '高亮', '重点', '结论', 'tishi'],
+    descriptionEn: 'Highlighted note with an icon and 5 muted tones',
+    keywords: ['callout', 'tip', 'note', 'alert', 'highlight', '提示', '高亮', '重点', '结论', 'tishi'],
     icon: Lightbulb,
   },
   {
     type: 'quote',
     label: '引用块',
+    labelEn: 'Quote',
     shortLabel: '引用',
+    shortLabelEn: 'Quote',
     description: '定理原文、金句摘录或解题思路',
+    descriptionEn: 'Theorem statements, memorable lines, or reasoning',
     shortcut: '> ',
-    keywords: ['quote', 'blockquote', '引用', '摘录', '定理', 'yinyong'],
+    keywords: ['quote', 'blockquote', 'citation', '引用', '摘录', '定理', 'yinyong'],
     icon: MessageSquareQuote,
   },
   {
     type: 'code',
     label: '代码块',
+    labelEn: 'Code',
     shortLabel: '代码',
+    shortLabelEn: 'Code',
     description: '等宽字体代码或公式片段，支持一键复制',
+    descriptionEn: 'Monospace code or formula with one-click copy',
     shortcut: '```',
     keywords: ['code', 'snippet', 'math', 'pre', '代码', '公式', '脚本', 'daima'],
     icon: Code2,
@@ -207,21 +245,40 @@ export const BLOCK_TYPE_CATALOG: BlockTypeMeta[] = [
   {
     type: 'divider',
     label: '分割线',
+    labelEn: 'Divider',
     shortLabel: '分割线',
+    shortLabelEn: 'Divider',
     description: '细腻视觉分隔线，划分逻辑段落',
+    descriptionEn: 'Subtle visual separator between sections',
     shortcut: '---',
-    keywords: ['divider', 'hr', 'line', 'div', '分割', '分隔线', '横线', 'fengexian'],
+    keywords: ['divider', 'hr', 'line', 'div', 'separator', '分割', '分隔线', '横线', 'fengexian'],
     icon: Minus,
   },
   {
     type: 'bookmark',
     label: '书签 / 时间戳',
+    labelEn: 'Bookmark / Timestamp',
     shortLabel: '书签',
+    shortLabelEn: 'Bookmark',
     description: '外部学习链接或放映室课程精准跳转卡',
-    keywords: ['bookmark', 'book', 'link', 'url', 'video', '书签', '链接', '时间戳', 'shuqian'],
+    descriptionEn: 'External study link or precise cinema jump card',
+    keywords: ['bookmark', 'book', 'link', 'url', 'video', 'timestamp', '书签', '链接', '时间戳', 'shuqian'],
     icon: Bookmark,
   },
 ];
+
+/** Returns the block-type catalog with display strings localized for the active language. */
+export function getBlockTypeCatalog(
+  lang: AppLanguage = getCurrentLanguage(),
+): BlockTypeMeta[] {
+  if (lang !== 'en') return BLOCK_TYPE_CATALOG;
+  return BLOCK_TYPE_CATALOG.map((item) => ({
+    ...item,
+    label: item.labelEn,
+    shortLabel: item.shortLabelEn,
+    description: item.descriptionEn,
+  }));
+}
 
 const CODE_LANGUAGES = [
   { id: 'text', label: 'Plain Text' },
@@ -238,6 +295,8 @@ const CALLOUT_ICONS = ['💡', '📌', '⚠️', '✅', '🧠', '📝', '🔥', 
 const CALLOUT_TONES: Array<{
   id: NoteCalloutTone;
   label: string;
+  labelEn: string;
+  shortEn: string;
   swatch: string;
   bg: string;
   border: string;
@@ -245,6 +304,8 @@ const CALLOUT_TONES: Array<{
   {
     id: 'neutral',
     label: '中性灰',
+    labelEn: 'Neutral Gray',
+    shortEn: 'Neutral',
     swatch: '#7B8494',
     bg: 'var(--surface-subtle)',
     border: 'var(--border-subtle)',
@@ -252,6 +313,8 @@ const CALLOUT_TONES: Array<{
   {
     id: 'blue',
     label: '晴雾蓝',
+    labelEn: 'Misty Blue',
+    shortEn: 'Blue',
     swatch: '#3B6FD8',
     bg: 'color-mix(in srgb, var(--accent-primary) 9%, transparent)',
     border: 'color-mix(in srgb, var(--accent-primary) 22%, transparent)',
@@ -259,6 +322,8 @@ const CALLOUT_TONES: Array<{
   {
     id: 'amber',
     label: '暖琥珀',
+    labelEn: 'Warm Amber',
+    shortEn: 'Amber',
     swatch: '#C48332',
     bg: 'color-mix(in srgb, var(--tone-ochre) 10%, transparent)',
     border: 'color-mix(in srgb, var(--tone-ochre) 24%, transparent)',
@@ -266,6 +331,8 @@ const CALLOUT_TONES: Array<{
   {
     id: 'sage',
     label: '松烟绿',
+    labelEn: 'Pine Sage',
+    shortEn: 'Sage',
     swatch: '#3D8B68',
     bg: 'color-mix(in srgb, var(--tone-sage) 10%, transparent)',
     border: 'color-mix(in srgb, var(--tone-sage) 24%, transparent)',
@@ -273,6 +340,8 @@ const CALLOUT_TONES: Array<{
   {
     id: 'rose',
     label: '浅陶红',
+    labelEn: 'Soft Terracotta',
+    shortEn: 'Rose',
     swatch: '#C25343',
     bg: 'color-mix(in srgb, var(--tone-terracotta) 9%, transparent)',
     border: 'color-mix(in srgb, var(--tone-terracotta) 22%, transparent)',
@@ -282,13 +351,21 @@ const CALLOUT_TONES: Array<{
 /**
  * 导出标准 Markdown：完整支持全部 13 种块类型
  */
-export function blocksToMarkdown(page: NotePage): string {
+export function blocksToMarkdown(
+  page: NotePage,
+  lang: AppLanguage = getCurrentLanguage(),
+): string {
+  const isEn = lang === 'en';
   const lines: string[] = [];
-  const title = (page.title || '未命名笔记').trim();
+  const title = (page.title || (isEn ? 'Untitled Note' : '未命名笔记')).trim();
   lines.push(`# ${title}`);
   if (page.tags.length > 0) {
     lines.push('');
-    lines.push(`> 标签：${page.tags.map((t) => `#${t}`).join(' ')}`);
+    lines.push(
+      isEn
+        ? `> Tags: ${page.tags.map((tag) => `#${tag}`).join(' ')}`
+        : `> 标签：${page.tags.map((tag) => `#${tag}`).join(' ')}`,
+    );
   }
   lines.push('');
 
@@ -337,7 +414,7 @@ export function blocksToMarkdown(page: NotePage): string {
         break;
       }
       case 'toggle': {
-        const summary = block.content || '折叠内容';
+        const summary = block.content || (isEn ? 'Collapsible content' : '折叠内容');
         const body = (block.childrenText || '').trim();
         lines.push('<details>');
         lines.push(`<summary>${summary}</summary>`);
@@ -382,7 +459,8 @@ export function blocksToMarkdown(page: NotePage): string {
           typeof block.timestampSec === 'number'
             ? `[${formatTimecode(block.timestampSec)}] `
             : '';
-        const label = block.content?.trim() || block.url || '书签';
+        const label =
+          block.content?.trim() || block.url || (isEn ? 'Bookmark' : '书签');
         if (block.url) {
           lines.push(`- 🔖 ${timeTag}[${label}](${block.url})`);
         } else {
@@ -567,6 +645,41 @@ const SLASH_AI_ENTRY: Extract<SlashMenuEntry, { kind: 'ai' }> = {
   ],
 };
 
+const SLASH_AI_ENTRY_EN: Extract<SlashMenuEntry, { kind: 'ai' }> = {
+  kind: 'ai',
+  id: '__notion_ai__',
+  label: 'AI writing & generation',
+  description: 'Continue writing, summarize, create recall flashcards, or draft freely',
+  shortcut: 'Space',
+  keywords: [
+    'ai',
+    'ask',
+    'write',
+    'generate',
+    'continue',
+    'draft',
+    'summary',
+    'flashcards',
+    'polish',
+    'translate',
+    '写作',
+    '生成',
+    '续写',
+    '总结',
+    '闪卡',
+    '润色',
+    '翻译',
+    'xiezuo',
+    'shengcheng',
+  ],
+};
+
+function getSlashAiEntry(
+  lang: AppLanguage = getCurrentLanguage(),
+): Extract<SlashMenuEntry, { kind: 'ai' }> {
+  return lang === 'en' ? SLASH_AI_ENTRY_EN : SLASH_AI_ENTRY;
+}
+
 interface InlineAiSession {
   key: number;
   anchorBlockId: string;
@@ -696,6 +809,8 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
   onQuickSaveAiConfig,
   externalAiRequest,
 }) => {
+  const { t, lang } = useI18n();
+
   // Always keep a ref to the latest blocks to avoid stale closures in async focus / keyboard handlers
   const blocksRef = useRef<NoteBlock[]>(blocks);
   blocksRef.current = blocks;
@@ -962,10 +1077,12 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
   }, [blocks]);
 
   // Filtered slash commands (pinned AI writing entry at top)
+  const blockCatalog = useMemo(() => getBlockTypeCatalog(lang), [lang]);
+  const slashAiEntry = useMemo(() => getSlashAiEntry(lang), [lang]);
   const filteredSlashItems = useMemo<SlashMenuEntry[]>(() => {
     if (!slashMenu) return [];
     const q = slashMenu.query.trim().toLowerCase();
-    const blockEntries: SlashMenuEntry[] = BLOCK_TYPE_CATALOG.filter(
+    const blockEntries: SlashMenuEntry[] = blockCatalog.filter(
       (item) =>
         !q ||
         item.label.toLowerCase().includes(q) ||
@@ -976,12 +1093,12 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
 
     const aiMatches =
       !q ||
-      SLASH_AI_ENTRY.label.toLowerCase().includes(q) ||
-      SLASH_AI_ENTRY.description.toLowerCase().includes(q) ||
-      SLASH_AI_ENTRY.keywords.some((k) => k.toLowerCase().includes(q));
+      slashAiEntry.label.toLowerCase().includes(q) ||
+      slashAiEntry.description.toLowerCase().includes(q) ||
+      slashAiEntry.keywords.some((k) => k.toLowerCase().includes(q));
 
-    return aiMatches ? [SLASH_AI_ENTRY, ...blockEntries] : blockEntries;
-  }, [slashMenu]);
+    return aiMatches ? [slashAiEntry, ...blockEntries] : blockEntries;
+  }, [blockCatalog, slashAiEntry, slashMenu]);
 
   // Keep slash selectedIndex in bounds
   useEffect(() => {
@@ -1397,9 +1514,9 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
         if (headingMatch) {
           const level = headingMatch[1].length;
           const rest = headingMatch[2];
-          const t: NoteBlockType =
+          const headingType: NoteBlockType =
             level === 1 ? 'heading1' : level === 2 ? 'heading2' : 'heading3';
-          convertBlockType(block.id, t, rest);
+          convertBlockType(block.id, headingType, rest);
           return;
         }
         const bulletMatch = nextVal.match(/^[-*]\s(.*)$/s);
@@ -2105,7 +2222,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                 type="button"
                 onClick={() => insertBlockBelow(block.id, true)}
                 className="pressable flex h-5 w-5 cursor-pointer items-center justify-center rounded-[5px] text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                title="在下方插入块（支持 / 命令）"
+                title={t('在下方插入块（支持 / 命令）', 'Insert block below (supports / commands)')}
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>
@@ -2123,7 +2240,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                   }
                 }}
                 className="pressable flex h-5 w-4 cursor-grab items-center justify-center rounded-[5px] text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] active:cursor-grabbing"
-                title="拖拽排序 · 点击打开块操作菜单"
+                title={t('拖拽排序 · 点击打开块操作菜单', 'Drag to reorder · Click to open block menu')}
               >
                 <GripVertical className="h-3.5 w-3.5" />
               </button>
@@ -2157,7 +2274,10 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                     }
                     placeholder={
                       isFocused || blocks.length === 1
-                        ? '输入文字，按 / 唤起命令，按 空格 唤起 AI'
+                        ? t(
+                            "输入文字，按 / 唤起命令，按 空格 唤起 AI",
+                            "Type '/' for commands, or press 'Space' for AI...",
+                          )
                         : ''
                     }
                     className="text-[14.5px] leading-[1.72] text-[var(--ink-primary)]"
@@ -2189,7 +2309,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                     onKeyUp={(e) =>
                       updateSelectionBubble(block.id, 'content', e.currentTarget)
                     }
-                    placeholder="一级标题"
+                    placeholder={t('一级标题', 'Heading 1')}
                     className="text-[28px] font-bold leading-[1.28] tracking-[-0.025em] text-[var(--ink-primary)]"
                   />
                 </div>
@@ -2219,7 +2339,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                     onKeyUp={(e) =>
                       updateSelectionBubble(block.id, 'content', e.currentTarget)
                     }
-                    placeholder="二级标题"
+                    placeholder={t('二级标题', 'Heading 2')}
                     className="text-[21px] font-semibold leading-[1.35] tracking-[-0.018em] text-[var(--ink-primary)]"
                   />
                 </div>
@@ -2249,7 +2369,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                     onKeyUp={(e) =>
                       updateSelectionBubble(block.id, 'content', e.currentTarget)
                     }
-                    placeholder="三级标题"
+                    placeholder={t('三级标题', 'Heading 3')}
                     className="text-[17px] font-semibold leading-[1.42] tracking-[-0.012em] text-[var(--ink-primary)]"
                   />
                 </div>
@@ -2271,7 +2391,11 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                         : 'transparent',
                       color: block.checked ? 'var(--surface-solid)' : 'transparent',
                     }}
-                    aria-label={block.checked ? '标记未完成' : '标记已完成'}
+                    aria-label={
+                      block.checked
+                        ? t('标记未完成', 'Mark as not done')
+                        : t('标记已完成', 'Mark as done')
+                    }
                   >
                     <Check className="h-3 w-3" strokeWidth={3} />
                   </button>
@@ -2296,7 +2420,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                     onKeyUp={(e) =>
                       updateSelectionBubble(block.id, 'content', e.currentTarget)
                     }
-                    placeholder="待办事项…"
+                    placeholder={t('待办事项…', 'To-do...')}
                     className={`text-[14.5px] leading-[1.72] transition-opacity duration-150 ${
                       block.checked
                         ? 'line-through text-[var(--ink-muted)] opacity-75'
@@ -2333,7 +2457,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                     onKeyUp={(e) =>
                       updateSelectionBubble(block.id, 'content', e.currentTarget)
                     }
-                    placeholder="列表条目…"
+                    placeholder={t('列表条目…', 'List item...')}
                     className="text-[14.5px] leading-[1.72] text-[var(--ink-primary)]"
                   />
                 </div>
@@ -2366,7 +2490,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                     onKeyUp={(e) =>
                       updateSelectionBubble(block.id, 'content', e.currentTarget)
                     }
-                    placeholder="编号条目…"
+                    placeholder={t('编号条目…', 'Numbered item...')}
                     className="text-[14.5px] leading-[1.72] text-[var(--ink-primary)]"
                   />
                 </div>
@@ -2382,7 +2506,11 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                         updateBlock(block.id, { collapsed: !block.collapsed })
                       }
                       className="pressable mt-[3px] flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[5px] text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                      aria-label={block.collapsed ? '展开折叠块' : '收起折叠块'}
+                      aria-label={
+                        block.collapsed
+                          ? t('展开折叠块', 'Expand toggle')
+                          : t('收起折叠块', 'Collapse toggle')
+                      }
                     >
                       <ChevronRight
                         className="h-3.5 w-3.5 transition-transform duration-150"
@@ -2412,7 +2540,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                       onKeyUp={(e) =>
                         updateSelectionBubble(block.id, 'content', e.currentTarget)
                       }
-                      placeholder="折叠标题（例如：输入自测问题，点击左侧三角隐藏/查看答案）"
+                      placeholder={t('折叠问题…', 'Toggle question...')}
                       className="text-[14.5px] font-medium leading-[1.7] text-[var(--ink-primary)]"
                     />
                   </div>
@@ -2457,7 +2585,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                                 e.currentTarget,
                               )
                             }
-                            placeholder="在这里写折叠内容、详细推导或自测答案（回车换行）…"
+                            placeholder={t('隐藏答案…', 'Hidden answer...')}
                             className="text-[13.5px] leading-[1.68] text-[var(--ink-secondary)]"
                           />
                         </div>
@@ -2471,7 +2599,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
               {block.type === 'callout' &&
                 (() => {
                   const toneMeta =
-                    CALLOUT_TONES.find((t) => t.id === (block.calloutTone ?? 'neutral')) ??
+                    CALLOUT_TONES.find((tone) => tone.id === (block.calloutTone ?? 'neutral')) ??
                     CALLOUT_TONES[0];
                   return (
                     <div
@@ -2492,7 +2620,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                           }
                         }}
                         className="pressable mt-[1px] flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[7px] text-[16px] hover:bg-[var(--surface-subtle)]"
-                        title="切换提示图标与色调"
+                        title={t('切换提示图标与色调', 'Change callout icon and tone')}
                       >
                         {block.icon || '💡'}
                       </button>
@@ -2518,7 +2646,10 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                         onKeyUp={(e) =>
                           updateSelectionBubble(block.id, 'content', e.currentTarget)
                         }
-                        placeholder="写下核心结论、易错提醒或公式要点…"
+                        placeholder={t(
+                          '写下核心结论、易错提醒或公式要点…',
+                          'Write the key takeaway, a common pitfall, or a formula...',
+                        )}
                         className="text-[14px] leading-[1.68] text-[var(--ink-primary)]"
                       />
 
@@ -2538,7 +2669,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                                   ? '0 0 0 2px var(--surface-solid), 0 0 0 3.2px var(--tab-underline)'
                                   : undefined,
                             }}
-                            title={tone.label}
+                            title={t(tone.label, tone.labelEn)}
                           />
                         ))}
                       </div>
@@ -2573,7 +2704,10 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                     onKeyUp={(e) =>
                       updateSelectionBubble(block.id, 'content', e.currentTarget)
                     }
-                    placeholder="输入引用、定理原文或思考摘录…"
+                    placeholder={t(
+                      '输入引用、定理原文或思考摘录…',
+                      'Enter a quote, theorem statement, or reflection...',
+                    )}
                     className="text-[14.5px] leading-[1.72] text-[var(--ink-secondary)]"
                   />
                 </div>
@@ -2610,12 +2744,12 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                       {copiedCodeId === block.id ? (
                         <>
                           <Check className="h-3 w-3 text-[var(--tone-sage)]" />
-                          <span>已复制</span>
+                          <span>{t('已复制', 'Copied')}</span>
                         </>
                       ) : (
                         <>
                           <Copy className="h-3 w-3" />
-                          <span>复制</span>
+                          <span>{t('复制', 'Copy')}</span>
                         </>
                       )}
                     </button>
@@ -2642,7 +2776,10 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                       onKeyUp={(e) =>
                         updateSelectionBubble(block.id, 'content', e.currentTarget)
                       }
-                      placeholder="输入代码、命令或数学公式（Enter 换行，Tab 缩进）…"
+                      placeholder={t(
+                        '输入代码、命令或数学公式（Enter 换行，Tab 缩进）…',
+                        'Enter code, a command, or a math formula (Enter for newline, Tab to indent)...',
+                      )}
                       className="font-mono text-[12.5px] leading-[1.68] text-[var(--ink-primary)]"
                     />
                   </div>
@@ -2682,7 +2819,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                         }}
                         className="cursor-pointer rounded px-1.5 py-0.5 text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
                       >
-                        下方插块
+                        {t('下方插块', 'Insert block below')}
                       </button>
                       <button
                         type="button"
@@ -2692,7 +2829,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                         }}
                         className="cursor-pointer rounded px-1.5 py-0.5 text-[var(--tone-terracotta)] hover:bg-[var(--surface-subtle)]"
                       >
-                        删除
+                        {t('删除', 'Delete')}
                       </button>
                     </div>
                   )}
@@ -2707,14 +2844,14 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                       <div className="flex items-center justify-between text-[11px] font-medium text-[var(--ink-muted)]">
                         <span className="inline-flex items-center gap-1.5">
                           <Bookmark className="h-3.5 w-3.5" />
-                          <span>编辑书签 / 课程链接</span>
+                          <span>{t('编辑书签 / 课程链接', 'Edit bookmark / course link')}</span>
                         </span>
                         <button
                           type="button"
                           onClick={() => setEditingBookmarkId(null)}
                           className="pressable cursor-pointer rounded-[6px] bg-[var(--cta-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--cta-fg)]"
                         >
-                          完成
+                          {t('完成', 'Done')}
                         </button>
                       </div>
                       <input
@@ -2729,7 +2866,10 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                             setEditingBookmarkId(null);
                           }
                         }}
-                        placeholder="书签标题或知识点说明…"
+                        placeholder={t(
+                          '书签标题或知识点说明…',
+                          'Bookmark title or note...',
+                        )}
                         className="selectable h-8 w-full rounded-[7px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 text-[13px] text-[var(--ink-primary)] outline-none focus:border-[var(--border-strong)]"
                       />
                       <input
@@ -2743,7 +2883,10 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                             setEditingBookmarkId(null);
                           }
                         }}
-                        placeholder="https://…（可选网页或课程链接）"
+                        placeholder={t(
+                          'https://…（可选网页或课程链接）',
+                          'https://... (optional web or course link)',
+                        )}
                         className="selectable h-8 w-full rounded-[7px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 font-mono text-[11.5px] text-[var(--ink-primary)] outline-none focus:border-[var(--border-strong)]"
                       />
                     </div>
@@ -2772,11 +2915,14 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
 
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-[13.5px] font-medium text-[var(--ink-primary)]">
-                            {block.content || block.url || '未命名书签（点击右侧编辑）'}
+                            {block.content ||
+                              block.url ||
+                              t('未命名书签（点击右侧编辑）', 'Untitled bookmark (edit on the right)')}
                           </div>
                           {(block.url || block.videoId) && (
                             <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--ink-muted)]">
-                              {block.url || `本地视频 · ${block.videoId}`}
+                              {block.url ||
+                                t(`本地视频 · ${block.videoId}`, `Local video · ${block.videoId}`)}
                             </div>
                           )}
                         </div>
@@ -2790,12 +2936,16 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                             setEditingBookmarkId(block.id);
                           }}
                           className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-muted)] opacity-0 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] group-hover/bm:opacity-100"
-                          title="编辑书签"
+                          title={t('编辑书签', 'Edit bookmark')}
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </button>
                         <span className="inline-flex h-7 items-center gap-1 rounded-[7px] bg-[var(--surface-subtle)] px-2 text-[11px] font-medium text-[var(--ink-secondary)] group-hover/bm:text-[var(--ink-primary)]">
-                          <span>{typeof block.timestampSec === 'number' ? '直达放映室' : '打开'}</span>
+                          <span>
+                            {typeof block.timestampSec === 'number'
+                              ? t('直达放映室', 'Jump to Cinema')
+                              : t('打开', 'Open')}
+                          </span>
                           <ExternalLink className="h-3 w-3" />
                         </span>
                       </div>
@@ -2867,16 +3017,21 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
             style={{ top: slashMenu.top, left: slashMenu.left }}
           >
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-2 text-[11px] text-[var(--ink-muted)]">
-              <span className="font-medium">插入或转换块</span>
+              <span className="font-medium">{t('插入或转换块', 'Insert or turn into')}</span>
               <span className="font-mono">
-                {slashMenu.query ? `/${slashMenu.query}` : '↑↓ 选 · Enter 确认'}
+                {slashMenu.query
+                  ? `/${slashMenu.query}`
+                  : t('↑↓ 选 · Enter 确认', '↑↓ to navigate · Enter to select')}
               </span>
             </div>
 
             <div className="scroll-thin max-h-[292px] p-1.5">
               {filteredSlashItems.length === 0 ? (
                 <div className="px-3 py-6 text-center text-[12px] text-[var(--ink-muted)]">
-                  没有匹配 “{slashMenu.query}” 的块类型
+                  {t(
+                    `没有匹配 “${slashMenu.query}” 的块类型`,
+                    `No block types match “${slashMenu.query}”`,
+                  )}
                 </div>
               ) : (
                 filteredSlashItems.map((entry, idx) => {
@@ -3027,10 +3182,13 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                 });
               }}
               className="cta-pill pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-[7px] px-2.5 text-[11.5px]"
-              title="原地 AI 润色、压缩、解释、翻译或改写选中内容"
+              title={t(
+                '原地 AI 润色、压缩、解释、翻译或改写选中内容',
+                'Inline AI: polish, shorten, explain, translate, or rewrite the selection',
+              )}
             >
               <Sparkles className="h-3 w-3" />
-              <span>AI 改写</span>
+              <span>{t('AI 改写', 'AI Rewrite')}</span>
             </button>
 
             <div className="mx-1 h-4 w-px bg-[var(--border-subtle)]" />
@@ -3042,7 +3200,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                 applyInlineWrap('**');
               }}
               className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)]"
-              title="加粗 (**text**)"
+              title={t('加粗 (**text**)', 'Bold (**text**)')}
             >
               <Bold className="h-3.5 w-3.5" />
             </button>
@@ -3053,7 +3211,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                 applyInlineWrap('*');
               }}
               className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)]"
-              title="斜体 (*text*)"
+              title={t('斜体 (*text*)', 'Italic (*text*)')}
             >
               <Italic className="h-3.5 w-3.5" />
             </button>
@@ -3064,7 +3222,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                 applyInlineWrap('`');
               }}
               className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)]"
-              title="行内代码 (`text`)"
+              title={t('行内代码 (`text`)', 'Inline code (`text`)')}
             >
               <Code2 className="h-3.5 w-3.5" />
             </button>
@@ -3075,7 +3233,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                 applyInlineWrap('~~');
               }}
               className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)]"
-              title="删除线 (~~text~~)"
+              title={t('删除线 (~~text~~)', 'Strikethrough (~~text~~)')}
             >
               <Strikethrough className="h-3.5 w-3.5" />
             </button>
@@ -3088,17 +3246,23 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                   onMouseDown={(e) => {
                     e.preventDefault();
                     const excerpt = selectionBubble.text.trim();
-                    const title = pageTitle?.trim() || '当前笔记';
+                    const title = pageTitle?.trim() || t('当前笔记', 'Current note');
                     setSelectionBubble(null);
                     onAskAi(
-                      `我在笔记《${title}》中选中了下面这段内容，请帮我深入讲解、补充直观理解或举一个典型例题：\n\n> ${excerpt}`,
+                      t(
+                        `我在笔记《${title}》中选中了下面这段内容，请帮我深入讲解、补充直观理解或举一个典型例题：\n\n> ${excerpt}`,
+                        `I selected the following passage in my note "${title}". Please explain it in depth, add an intuitive understanding, or walk through a typical example:\n\n> ${excerpt}`,
+                      ),
                     );
                   }}
                   className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-[7px] px-2 text-[11.5px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                  title="发送到右侧 AI 侧栏深入讨论"
+                  title={t(
+                    '发送到右侧 AI 侧栏深入讨论',
+                    'Send to the AI sidebar for deeper discussion',
+                  )}
                 >
                   <Sparkles className="h-3 w-3" />
-                  <span>问 AI</span>
+                  <span>{t('问 AI', 'Ask AI')}</span>
                 </button>
               </>
             )}
@@ -3121,10 +3285,10 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
             style={{ top: blockMenu.top, left: blockMenu.left }}
           >
             <div className="px-2 py-1 text-[10.5px] font-medium text-[var(--ink-muted)]">
-              转换为块类型
+              {t('转换为块类型', 'Turn into')}
             </div>
             <div className="grid grid-cols-3 gap-1 px-1 pb-1.5">
-              {BLOCK_TYPE_CATALOG.filter((c) => c.type !== 'divider').map((item) => {
+              {blockCatalog.filter((c) => c.type !== 'divider').map((item) => {
                 const Icon = item.icon;
                 const isCurrent = activeBlockForMenu.type === item.type;
                 return (
@@ -3154,7 +3318,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
               className="flex w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)] disabled:cursor-not-allowed disabled:opacity-35"
             >
               <ArrowUp className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-              <span>上移一块</span>
+              <span>{t('上移一块', 'Move up')}</span>
             </button>
             <button
               type="button"
@@ -3163,7 +3327,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
               className="flex w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)] disabled:cursor-not-allowed disabled:opacity-35"
             >
               <ArrowDown className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-              <span>下移一块</span>
+              <span>{t('下移一块', 'Move down')}</span>
             </button>
             <button
               type="button"
@@ -3171,7 +3335,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
               className="flex w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)]"
             >
               <CopyPlus className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-              <span>复制块</span>
+              <span>{t('复制块', 'Duplicate block')}</span>
             </button>
             <button
               type="button"
@@ -3196,7 +3360,11 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
               className="flex w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] font-medium text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)]"
             >
               <Sparkles className="h-3.5 w-3.5 text-[var(--ink-primary)]" />
-              <span>{activeBlockForMenu.content.trim() ? 'AI 改写此块' : 'AI 原地写作'}</span>
+              <span>
+                {activeBlockForMenu.content.trim()
+                  ? t('AI 改写此块', 'Rewrite block with AI')
+                  : t('AI 原地写作', 'Write in place with AI')}
+              </span>
             </button>
             {onAskAi && activeBlockForMenu.content.trim() && (
               <button
@@ -3205,13 +3373,16 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                   const snippet = activeBlockForMenu.content.trim();
                   setBlockMenu(null);
                   onAskAi(
-                    `请围绕我笔记《${pageTitle || '未命名笔记'}》里的这一块内容帮我梳理深化或举例说明：\n\n${snippet}`,
+                    t(
+                      `请围绕我笔记《${pageTitle || '未命名笔记'}》里的这一块内容帮我梳理深化或举例说明：\n\n${snippet}`,
+                      `Please help me clarify, deepen, or illustrate this block from my note "${pageTitle || 'Untitled Note'}":\n\n${snippet}`,
+                    ),
                   );
                 }}
                 className="flex w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)]"
               >
                 <Sparkles className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-                <span>问 AI 讲解</span>
+                <span>{t('问 AI 讲解', 'Ask AI to explain')}</span>
               </button>
             )}
 
@@ -3223,7 +3394,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
               className="flex w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] text-[var(--tone-terracotta)] hover:bg-[var(--surface-subtle)]"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              <span>删除块</span>
+              <span>{t('删除块', 'Delete block')}</span>
             </button>
           </motion.div>
         )}
@@ -3244,7 +3415,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
             style={{ top: calloutPopover.top, left: calloutPopover.left }}
           >
             <div className="mb-1.5 text-[10.5px] font-medium text-[var(--ink-muted)]">
-              选择图标
+              {t('选择图标', 'Choose icon')}
             </div>
             <div className="grid grid-cols-6 gap-1">
               {CALLOUT_ICONS.map((emoji) => (
@@ -3267,7 +3438,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
             <div className="my-2 h-px bg-[var(--border-subtle)]" />
 
             <div className="mb-1.5 text-[10.5px] font-medium text-[var(--ink-muted)]">
-              柔和背景色调
+              {t('柔和背景色调', 'Soft background tone')}
             </div>
             <div className="flex items-center gap-1.5">
               {CALLOUT_TONES.map((tone) => {
@@ -3287,7 +3458,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                       className="h-3.5 w-3.5 rounded-full"
                       style={{ backgroundColor: tone.swatch }}
                     />
-                    <span>{tone.label.slice(0, 2)}</span>
+                    <span>{lang === 'en' ? tone.shortEn : tone.label.slice(0, 2)}</span>
                   </button>
                 );
               })}
