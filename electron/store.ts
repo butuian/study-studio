@@ -29,10 +29,14 @@ import type {
   CustomTabIconId,
   CustomTabItem,
   DarkPaletteId,
+  DshBridgeConfig,
   LightPaletteId,
   MistakeItem,
+  NoteBlock,
+  NotePage,
+  NotesWorkspaceData,
+  PluginRuntimeConfig,
   ProgressData,
-  ResourceLinkItem,
   ScheduleData,
   StudioConfig,
   StudySceneId,
@@ -45,6 +49,8 @@ export const DATA_DIR = process.env.STUDY_STUDIO_DATA_DIR
   ? path.resolve(process.env.STUDY_STUDIO_DATA_DIR)
   : path.resolve(__dirname, '..', 'data');
 export const MISTAKES_DIR = path.join(DATA_DIR, 'mistakes');
+/** 用户插件目录：每个子目录包含 manifest.json（及可选 index.html） */
+export const PLUGINS_DIR = path.join(DATA_DIR, 'plugins');
 
 const CONFIG_FILE = 'config.json';
 const CATALOG_FILE = 'catalog.json';
@@ -54,7 +60,7 @@ const PROGRESS_FILE = 'progress.json';
 const MISTAKES_FILE = 'mistakes.json';
 const AI_CHATS_FILE = 'ai-chats.json';
 const CUSTOM_BOARDS_FILE = 'custom-tabs.json';
-const RESOURCES_FILE = 'resources.json';
+const NOTES_WORKSPACE_FILE = 'notes.json';
 const SECRET_PREFIX = 'enc:v1:';
 
 function encryptApiKeyForDisk(plain: string): string {
@@ -101,6 +107,7 @@ const lastSelfWriteAt = new Map<string, number>();
 export function ensureDataDirs(): void {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.mkdirSync(MISTAKES_DIR, { recursive: true });
+  fs.mkdirSync(PLUGINS_DIR, { recursive: true });
 }
 
 function todayIsoLocal(): string {
@@ -197,6 +204,21 @@ function normalizeCustomTabs(raw: unknown): CustomTabItem[] {
   return result.slice(0, 12);
 }
 
+function normalizeSidebarOrder(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim().slice(0, 80);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= 48) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 function cleanHex(value: unknown, fallback: string): string {
   if (typeof value !== 'string') return fallback;
   const s = value.trim();
@@ -238,6 +260,75 @@ export function createDefaultAiConfig(): AiConfig {
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     webviewUrl: 'https://chat.deepseek.com',
     preloadWebview: true,
+  };
+}
+
+export function createDefaultPluginsConfig(): PluginRuntimeConfig {
+  return {
+    enabledPlugins: {
+      'custom-boards': true,
+      'web-embeds': true,
+      'ai-assistant': true,
+      'dsh-bridge': false,
+    },
+    pluginSettings: {},
+  };
+}
+
+export function createDefaultDshBridgeConfig(): DshBridgeConfig {
+  return {
+    enabled: false,
+    mode: 'auto-detect',
+    manualUrl: '',
+    workspacePath: '',
+    enableLocalBridge: true,
+    bridgePort: 17862,
+    autoSyncContext: true,
+  };
+}
+
+function normalizePluginsConfig(raw: Partial<PluginRuntimeConfig> | null | undefined): PluginRuntimeConfig {
+  const def = createDefaultPluginsConfig();
+  if (!raw || typeof raw !== 'object') return def;
+  const enabledPlugins: Record<string, boolean> = { ...def.enabledPlugins };
+  if (raw.enabledPlugins && typeof raw.enabledPlugins === 'object' && !Array.isArray(raw.enabledPlugins)) {
+    for (const [key, value] of Object.entries(raw.enabledPlugins)) {
+      const id = key.trim();
+      if (!id || id.length > 80) continue;
+      if (typeof value === 'boolean') enabledPlugins[id] = value;
+    }
+  }
+  const pluginSettings: Record<string, Record<string, unknown>> = {};
+  if (raw.pluginSettings && typeof raw.pluginSettings === 'object' && !Array.isArray(raw.pluginSettings)) {
+    for (const [key, value] of Object.entries(raw.pluginSettings)) {
+      const id = key.trim();
+      if (!id || id.length > 80) continue;
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        pluginSettings[id] = { ...(value as Record<string, unknown>) };
+      }
+    }
+  }
+  return { enabledPlugins, pluginSettings };
+}
+
+function normalizeDshBridgeConfig(raw: Partial<DshBridgeConfig> | null | undefined): DshBridgeConfig {
+  const def = createDefaultDshBridgeConfig();
+  if (!raw || typeof raw !== 'object') return def;
+  const mode: DshBridgeConfig['mode'] =
+    raw.mode === 'manual-url' || raw.mode === 'managed' || raw.mode === 'auto-detect' ? raw.mode : def.mode;
+  const port = Number(raw.bridgePort);
+  return {
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : def.enabled,
+    mode,
+    manualUrl: typeof raw.manualUrl === 'string' ? raw.manualUrl.trim().slice(0, 500) : def.manualUrl,
+    workspacePath:
+      typeof raw.workspacePath === 'string' ? raw.workspacePath.trim().slice(0, 1000) : def.workspacePath,
+    enableLocalBridge:
+      typeof raw.enableLocalBridge === 'boolean' ? raw.enableLocalBridge : def.enableLocalBridge,
+    bridgePort:
+      Number.isFinite(port) && port >= 1024 && port <= 65535 ? Math.round(port) : def.bridgePort,
+    autoSyncContext:
+      typeof raw.autoSyncContext === 'boolean' ? raw.autoSyncContext : def.autoSyncContext,
   };
 }
 
@@ -327,6 +418,8 @@ export function createDefaultConfig(): StudioConfig {
     showExcluded: false,
     appearance: createDefaultAppearance(),
     ai: createDefaultAiConfig(),
+    plugins: createDefaultPluginsConfig(),
+    dshBridge: createDefaultDshBridgeConfig(),
   };
 }
 
@@ -417,6 +510,7 @@ function normalizeConfig(raw: Partial<StudioConfig> | null | undefined): StudioC
         ? raw.onboardingCompleted
         : defaults.onboardingCompleted,
     customTabs: normalizeCustomTabs(raw.customTabs),
+    sidebarOrder: normalizeSidebarOrder(raw.sidebarOrder),
     startDate:
       typeof raw.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.startDate)
         ? raw.startDate
@@ -452,6 +546,8 @@ function normalizeConfig(raw: Partial<StudioConfig> | null | undefined): StudioC
     showExcluded: typeof raw.showExcluded === 'boolean' ? raw.showExcluded : defaults.showExcluded,
     appearance: normalizeAppearance(raw.appearance),
     ai: normalizeAiConfig(raw.ai),
+    plugins: normalizePluginsConfig(raw.plugins),
+    dshBridge: normalizeDshBridgeConfig(raw.dshBridge),
   };
 }
 
@@ -580,14 +676,76 @@ export function saveCustomBoards(boards: CustomBoardsData): void {
   writeJsonFile(CUSTOM_BOARDS_FILE, boards);
 }
 
-export function loadResources(): ResourceLinkItem[] {
-  const raw = readJsonFile<ResourceLinkItem[]>(RESOURCES_FILE);
-  if (!Array.isArray(raw)) return [];
-  return raw;
+function createDefaultNotesWorkspace(): NotesWorkspaceData {
+  const now = new Date().toISOString();
+  const welcomeId = 'note_welcome_guide';
+  const sampleBlocks: NoteBlock[] = [
+    {
+      id: 'blk_1',
+      type: 'callout',
+      icon: '✦',
+      calloutTone: 'neutral',
+      content:
+        '欢迎来到 Notion 风格块级笔记空间：空行按空格或输入 /ai 唤起 AI 自动生成，输入 / 唤起块命令，输入 # / - / [] / > / ``` 瞬时转换块类型，选中文字即可原地 AI 改写或问 AI。',
+    },
+    { id: 'blk_2', type: 'heading2', content: '高效记笔记快捷手势' },
+    { id: 'blk_3', type: 'todo', checked: true, content: '输入 / 选择标题、待办、折叠块、提示框、代码块或课程书签' },
+    { id: 'blk_4', type: 'todo', checked: false, content: '把鼠标移到块左侧，拖动 ⋮⋮ 随时调整顺序，或点 + 插入新块' },
+    { id: 'blk_5', type: 'todo', checked: false, content: '空行按空格或选中文字点「AI 改写」，原地流式续写、提炼总结或生成折叠回忆卡' },
+    {
+      id: 'blk_6',
+      type: 'toggle',
+      collapsed: false,
+      content: '点击展开：如何用折叠块（Toggle）做主动回忆自测？',
+      childrenText: '把问题写在折叠标题里，把核心推导、公式或易错点收进折叠区。复盘时先凭记忆口述，再点开核对。',
+    },
+    { id: 'blk_7', type: 'divider', content: '' },
+    {
+      id: 'blk_8',
+      type: 'quote',
+      content: '真正留下的知识，不是抄下来的那一遍，而是用自己的话重新组织出来的那一刻。',
+    },
+  ];
+  const welcomePage: NotePage = {
+    id: welcomeId,
+    parentId: null,
+    title: '学习笔记指南',
+    icon: '📝',
+    coverTone: 'mist',
+    tags: ['指南', '高效学习'],
+    pinned: true,
+    blocks: sampleBlocks,
+    createdAt: now,
+    updatedAt: now,
+  };
+  return { pages: [welcomePage], activePageId: welcomeId };
 }
 
-export function saveResources(items: ResourceLinkItem[]): void {
-  writeJsonFile(RESOURCES_FILE, items);
+export function loadNotesWorkspace(): NotesWorkspaceData {
+  const raw = readJsonFile<Partial<NotesWorkspaceData>>(NOTES_WORKSPACE_FILE);
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.pages)) {
+    const def = createDefaultNotesWorkspace();
+    saveNotesWorkspace(def);
+    return def;
+  }
+  const pages = raw.pages.filter(
+    (p): p is NotePage =>
+      Boolean(p && typeof p === 'object' && typeof p.id === 'string' && Array.isArray(p.blocks)),
+  );
+  if (pages.length === 0) {
+    const def = createDefaultNotesWorkspace();
+    saveNotesWorkspace(def);
+    return def;
+  }
+  const activePageId =
+    typeof raw.activePageId === 'string' && pages.some((p) => p.id === raw.activePageId)
+      ? raw.activePageId
+      : pages[0].id;
+  return { pages, activePageId };
+}
+
+export function saveNotesWorkspace(data: NotesWorkspaceData): void {
+  writeJsonFile(NOTES_WORKSPACE_FILE, data);
 }
 
 export function saveMistakeImageBuffer(pngBuffer: Buffer): string {

@@ -3,28 +3,35 @@
  * [PART P13g · Custom Sidebar Tab Workspace]  src/components/CustomTabView.tsx
  * ----------------------------------------------------------------------------
  * 职责：渲染用户自己手动添加的自定义侧边栏栏目，支持两种通用形态：
- *   1. kind === 'board'：自由学习清单 / 单词卡片 / 灵感笔记工作台（持久化到 data/custom-tabs.json，
- *      支持新增/勾选/标签筛选/一键发给右侧 AI 助手展开讨论）；
+ *   1. kind === 'board'：Notion 风格自由学习清单 / 单词卡片 / 灵感笔记工作台
+ *      （持久化到 data/custom-tabs.json，支持内联快速新增、单卡展开编辑、
+ *      标签筛选胶囊、状态过滤、勾选与一键「问 AI」直接提问）；
  *   2. kind === 'web'：原生内嵌任意学习网页工具（词典 / Anki / 多邻国 / 白板 / 飞书 / Notion），
  *      自带简洁地址栏、前进后退与浏览器打开按钮。
  * ============================================================================
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
   ArrowRight,
   Check,
+  ChevronDown,
   ExternalLink,
+  Hash,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { CustomBoardCard, CustomTabItem } from '../types/studio';
 import type { ElectronWebviewElement } from '../types/webview';
 import { buildBiliAmbientScript } from '../lib/bilibiliAmbient';
+import { SPRING_PILL } from '../lib/motion';
 
 export interface CustomTabViewProps {
   tab: CustomTabItem;
@@ -33,6 +40,8 @@ export interface CustomTabViewProps {
   onAskAi: (text: string) => void;
   onRemoveTab: () => void;
 }
+
+type BoardStatusFilter = 'all' | 'active' | 'done';
 
 export const CustomTabView: React.FC<CustomTabViewProps> = ({
   tab,
@@ -96,21 +105,66 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
     };
   }, [tab.kind, tab.id, activeUrl]);
 
+  // Board states
   const [titleInput, setTitleInput] = useState('');
   const [tagInput, setTagInput] = useState('');
   const [contentInput, setContentInput] = useState('');
+  const [showAddDetail, setShowAddDetail] = useState(false);
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<BoardStatusFilter>('all');
+  const [selectedTag, setSelectedTag] = useState<string>('all');
+
+  // Inline card expand & editing
+  const [editingCardId, setEditingCardId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editTag, setEditTag] = useState('');
+  const [editContent, setEditContent] = useState('');
+
+  // Reset transient editing state when switching custom tabs
+  useEffect(() => {
+    setEditingCardId(null);
+    setSelectedTag('all');
+    setStatusFilter('all');
+    setSearch('');
+  }, [tab.id]);
+
+  const allTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of cards) {
+      const t = (c.tag || '记录').trim();
+      counts.set(t, (counts.get(t) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+  }, [cards]);
+
+  const statusCounts = useMemo(() => {
+    let done = 0;
+    for (const c of cards) {
+      if (c.done) done += 1;
+    }
+    return {
+      all: cards.length,
+      active: cards.length - done,
+      done,
+    };
+  }, [cards]);
 
   const filteredCards = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return cards;
-    return cards.filter(
-      (c) =>
+    return cards.filter((c) => {
+      if (statusFilter === 'active' && c.done) return false;
+      if (statusFilter === 'done' && !c.done) return false;
+      if (selectedTag !== 'all' && (c.tag || '记录').trim() !== selectedTag) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         c.title.toLowerCase().includes(q) ||
         c.content.toLowerCase().includes(q) ||
-        c.tag.toLowerCase().includes(q),
-    );
-  }, [cards, search]);
+        c.tag.toLowerCase().includes(q)
+      );
+    });
+  }, [cards, search, selectedTag, statusFilter]);
 
   if (tab.kind === 'web') {
     const handleNavigate = (e: React.FormEvent) => {
@@ -198,7 +252,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
     );
   }
 
-  // Board Mode: Free-form Study Cards, Checklists & Notes
+  // Board Mode: Notion-styled Minimalist Cards & Inline Quick-Edit Workspace
   const handleAddCard = (e: React.FormEvent) => {
     e.preventDefault();
     if (!titleInput.trim()) return;
@@ -206,7 +260,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
       id: `card_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       title: titleInput.trim(),
       content: contentInput.trim(),
-      tag: tagInput.trim() || '记录',
+      tag: tagInput.trim() || (selectedTag !== 'all' ? selectedTag : '记录'),
       done: false,
       createdAt: new Date().toISOString(),
     };
@@ -214,155 +268,450 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
     setTitleInput('');
     setContentInput('');
     setTagInput('');
+    setShowAddDetail(false);
   };
 
+  const startEditCard = (card: CustomBoardCard) => {
+    setEditingCardId(card.id);
+    setEditTitle(card.title);
+    setEditTag(card.tag);
+    setEditContent(card.content);
+  };
+
+  const commitEditCard = (cardId: string) => {
+    const trimmedTitle = editTitle.trim();
+    if (!trimmedTitle) {
+      setEditingCardId(null);
+      return;
+    }
+    onSaveCards(
+      cards.map((c) =>
+        c.id === cardId
+          ? {
+              ...c,
+              title: trimmedTitle,
+              tag: editTag.trim() || '记录',
+              content: editContent.trim(),
+            }
+          : c,
+      ),
+    );
+    setEditingCardId(null);
+  };
+
+  const statusTabs: Array<{ id: BoardStatusFilter; label: string; count: number }> = [
+    { id: 'all', label: '全部', count: statusCounts.all },
+    { id: 'active', label: '进行中', count: statusCounts.active },
+    { id: 'done', label: '已完成', count: statusCounts.done },
+  ];
+
   return (
-    <div className="mx-auto w-full max-w-[1120px] space-y-6 px-8 py-8 pb-14">
-      <section className="glass-panel p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[var(--ink-primary)]">
-              {tab.title}
-            </h1>
-            <p className="mt-1 text-[13px] text-[var(--ink-secondary)]">
-              {tab.description || '自定义自由笔记与学习清单板 · 数据保存在本地 data/custom-tabs.json，支持 AI 协同读写'}
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <div className="soft-pill-inset flex h-9 min-w-[200px] items-center gap-2 rounded-full px-3.5">
-              <Search className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="筛选卡片或标签…"
-                className="w-full bg-transparent text-xs text-[var(--ink-primary)] outline-none"
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={onRemoveTab}
-              className="pressable soft-pill-inset inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs text-[var(--ink-muted)] hover:text-[var(--tone-terracotta)]"
-              title="删除此栏目"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>移除栏目</span>
-            </button>
-          </div>
+    <div className="mx-auto w-full max-w-[1040px] space-y-5 px-8 py-7 pb-14">
+      {/* Header: Minimalist Notion Page Title + Search + Remove */}
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-[26px] font-bold tracking-[-0.025em] text-[var(--ink-primary)]">
+            {tab.title}
+          </h1>
+          <p className="mt-1 text-[12.5px] text-[var(--ink-secondary)]">
+            {tab.description ||
+              'Notion 风格自由卡片与快编清单板 · 本地持久化，支持随时展开编辑与一键问 AI'}
+          </p>
         </div>
 
-        {/* Quick Add Card Bar */}
-        <form onSubmit={handleAddCard} className="mt-5 space-y-2.5">
-          <div className="flex flex-wrap gap-2">
+        <div className="flex items-center gap-2">
+          <div className="notion-surface flex h-8.5 w-[210px] items-center gap-2 rounded-[9px] px-3">
+            <Search className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="搜索卡片或标签…"
+              className="selectable w-full min-w-0 bg-transparent text-[12px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]/75"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                className="cursor-pointer text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onRemoveTab}
+            className="pressable inline-flex h-8.5 cursor-pointer items-center gap-1.5 rounded-[9px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3 text-[12px] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--tone-terracotta)]"
+            title="删除此栏目"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>移除栏目</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Monochrome Underline Status Tabs + Tag Filter Capsules */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-2">
+        <div className="flex items-center gap-4">
+          {statusTabs.map((item) => {
+            const active = statusFilter === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setStatusFilter(item.id)}
+                className={`relative flex cursor-pointer items-center gap-1.5 pb-2 text-[13px] transition-colors ${
+                  active
+                    ? 'font-semibold text-[var(--ink-primary)]'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]'
+                }`}
+              >
+                <span>{item.label}</span>
+                <span className="text-[11px] tabular-nums opacity-65">{item.count}</span>
+                {active && (
+                  <motion.span
+                    layoutId={`custom-board-tab-${tab.id}`}
+                    transition={SPRING_PILL}
+                    className="tab-indicator absolute right-0 -bottom-[9px] left-0 h-[2px] rounded-full"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Tag Filter Pills */}
+        {allTags.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSelectedTag('all')}
+              className={`pressable h-6.5 cursor-pointer rounded-[7px] px-2.5 text-[11.5px] transition-colors ${
+                selectedTag === 'all'
+                  ? 'font-semibold'
+                  : 'bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+              style={
+                selectedTag === 'all'
+                  ? {
+                      backgroundColor: 'var(--tab-underline)',
+                      color: 'var(--surface-solid)',
+                    }
+                  : undefined
+              }
+            >
+              全部标签
+            </button>
+            {allTags.map(([tag, count]) => {
+              const active = selectedTag === tag;
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => setSelectedTag(active ? 'all' : tag)}
+                  className={`pressable inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-[7px] px-2 text-[11.5px] transition-colors ${
+                    active
+                      ? 'font-semibold'
+                      : 'border border-[var(--border-subtle)] bg-[var(--surface-solid)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)]'
+                  }`}
+                  style={
+                    active
+                      ? {
+                          backgroundColor: 'var(--tab-underline)',
+                          color: 'var(--surface-solid)',
+                        }
+                      : undefined
+                  }
+                >
+                  <Hash className="h-2.5 w-2.5 opacity-65" />
+                  <span>{tag}</span>
+                  <span className="text-[10px] tabular-nums opacity-65">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Inline Notion Quick-Add Row */}
+      <form
+        onSubmit={handleAddCard}
+        className="notion-surface rounded-[14px] p-3 transition-shadow"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-[220px] flex-1 items-center gap-2 px-1">
+            <Plus className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
             <input
               value={titleInput}
               onChange={(e) => setTitleInput(e.target.value)}
-              placeholder={`添加一条「${tab.title}」条目（如生词、句型、知识点、待办或灵感）…`}
-              className="soft-pill-inset h-10 min-w-[240px] flex-1 rounded-[12px] px-3.5 text-[13px] text-[var(--ink-primary)] outline-none"
+              placeholder={`快速新增一条「${tab.title}」卡片（回车立即保存）…`}
+              className="selectable h-8 w-full bg-transparent text-[13.5px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]/70"
             />
-            <input
-              value={tagInput}
-              onChange={(e) => setTagInput(e.target.value)}
-              placeholder="标签（可选）"
-              className="soft-pill-inset h-10 w-[120px] rounded-[12px] px-3 text-xs text-[var(--ink-primary)] outline-none"
-            />
-            <button
-              type="submit"
-              disabled={!titleInput.trim()}
-              className="cta-pill pressable inline-flex h-10 cursor-pointer items-center gap-1.5 px-4.5 text-xs disabled:opacity-40"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>添加</span>
-            </button>
           </div>
-          <textarea
-            rows={2}
-            value={contentInput}
-            onChange={(e) => setContentInput(e.target.value)}
-            placeholder="补充详细例句、推导步骤、链接或心得（可选）…"
-            className="soft-pill-inset w-full rounded-[12px] p-3 text-xs text-[var(--ink-primary)] outline-none"
-          />
-        </form>
-      </section>
 
+          <input
+            value={tagInput}
+            onChange={(e) => setTagInput(e.target.value)}
+            placeholder="标签"
+            className="selectable h-8 w-[104px] rounded-[8px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 text-[12px] text-[var(--ink-primary)] outline-none focus:border-[var(--border-strong)]"
+          />
+
+          <button
+            type="button"
+            onClick={() => setShowAddDetail((v) => !v)}
+            className={`pressable inline-flex h-8 cursor-pointer items-center gap-1 rounded-[8px] px-2.5 text-[11.5px] transition-colors ${
+              showAddDetail || contentInput
+                ? 'bg-[var(--surface-subtle)] font-medium text-[var(--ink-primary)]'
+                : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
+            }`}
+          >
+            <span>补充详情</span>
+            <ChevronDown
+              className="h-3 w-3 transition-transform duration-150"
+              style={{ transform: showAddDetail ? 'rotate(180deg)' : 'rotate(0deg)' }}
+            />
+          </button>
+
+          <button
+            type="submit"
+            disabled={!titleInput.trim()}
+            className="pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] px-3.5 text-[12px] font-semibold disabled:opacity-35"
+            style={{
+              backgroundColor: 'var(--tab-underline)',
+              color: 'var(--surface-solid)',
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>新增</span>
+          </button>
+        </div>
+
+        <AnimatePresence initial={false}>
+          {showAddDetail && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+              className="overflow-hidden"
+            >
+              <div className="mt-2.5 border-t border-[var(--border-subtle)] pt-2.5">
+                <textarea
+                  rows={2}
+                  value={contentInput}
+                  onChange={(e) => setContentInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && titleInput.trim()) {
+                      e.preventDefault();
+                      handleAddCard(e as unknown as React.FormEvent);
+                    }
+                  }}
+                  placeholder="补充详细例句、推导步骤、链接或灵感（Ctrl+Enter 快捷提交）…"
+                  className="selectable w-full resize-none rounded-[9px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/75 p-2.5 text-[12.5px] leading-relaxed text-[var(--ink-primary)] outline-none focus:border-[var(--border-strong)]"
+                />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </form>
+
+      {/* Cards Grid */}
       {filteredCards.length === 0 ? (
-        <section className="glass-panel flex flex-col items-center p-10 text-center">
-          <p className="text-[14.5px] font-semibold text-[var(--ink-primary)]">这里还是空的</p>
+        <section className="notion-surface flex flex-col items-center rounded-[16px] p-10 text-center">
+          <p className="text-[14.5px] font-semibold text-[var(--ink-primary)]">
+            {cards.length === 0 ? '这里还是空的' : '当前筛选下没有匹配的卡片'}
+          </p>
           <p className="mt-1 text-[12.5px] text-[var(--ink-muted)]">
-            在上方输入框随手记一条，或者让右侧 AI 助手帮你整理内容后直接归档进来。
+            {cards.length === 0
+              ? '在上方快编行输入标题按回车即可记一条，点击任意卡片可展开原位编辑。'
+              : '尝试清空搜索关键词或切换上方的状态与标签筛选。'}
           </p>
         </section>
       ) : (
         <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-          {filteredCards.map((card) => (
-            <article
-              key={card.id}
-              className="glass-panel flex flex-col gap-2.5 p-4.5"
-              style={{ opacity: card.done ? 0.68 : 1 }}
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onSaveCards(
-                        cards.map((c) => (c.id === card.id ? { ...c, done: !c.done } : c)),
-                      )
-                    }
-                    className="pressable mt-0.5 flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full border"
-                    style={{
-                      borderColor: card.done ? 'var(--tone-sage)' : 'var(--border-strong)',
-                      backgroundColor: card.done ? 'var(--tone-sage)' : 'transparent',
-                      color: card.done ? '#FFFFFF' : 'transparent',
+          {filteredCards.map((card) => {
+            const isEditing = editingCardId === card.id;
+
+            if (isEditing) {
+              return (
+                <article
+                  key={card.id}
+                  className="notion-surface flex flex-col gap-2.5 rounded-[14px] p-4 ring-1 ring-[var(--border-strong)]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <input
+                      autoFocus
+                      value={editTitle}
+                      onChange={(e) => setEditTitle(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          commitEditCard(card.id);
+                        } else if (e.key === 'Escape') {
+                          setEditingCardId(null);
+                        }
+                      }}
+                      placeholder="卡片标题"
+                      className="selectable min-w-0 flex-1 bg-transparent text-[14px] font-semibold text-[var(--ink-primary)] outline-none"
+                    />
+                    <input
+                      value={editTag}
+                      onChange={(e) => setEditTag(e.target.value)}
+                      placeholder="标签"
+                      className="selectable h-6.5 w-[88px] rounded-[6px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2 text-[11px] text-[var(--ink-primary)] outline-none"
+                    />
+                  </div>
+
+                  <textarea
+                    rows={4}
+                    value={editContent}
+                    onChange={(e) => setEditContent(e.target.value)}
+                    onKeyDown={(e) => {
+                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                        e.preventDefault();
+                        commitEditCard(card.id);
+                      } else if (e.key === 'Escape') {
+                        setEditingCardId(null);
+                      }
                     }}
-                  >
-                    <Check className="h-3 w-3" strokeWidth={3} />
-                  </button>
-                  <div className="min-w-0 flex-1">
-                    <h3
-                      className={`text-[14px] font-semibold ${
-                        card.done ? 'line-through text-[var(--ink-muted)]' : 'text-[var(--ink-primary)]'
-                      }`}
+                    placeholder="详细内容、例句、推导步骤或补充备注…"
+                    className="selectable w-full resize-none rounded-[9px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/75 p-2.5 text-[12.5px] leading-relaxed text-[var(--ink-primary)] outline-none focus:border-[var(--border-strong)]"
+                  />
+
+                  <div className="flex items-center justify-between pt-1 text-[11px]">
+                    <span className="text-[var(--ink-muted)]">Ctrl+Enter 保存 · Esc 取消</span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditingCardId(null)}
+                        className="pressable h-7 cursor-pointer rounded-[7px] px-2.5 text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)]"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => commitEditCard(card.id)}
+                        className="pressable h-7 cursor-pointer rounded-[7px] px-3 font-semibold"
+                        style={{
+                          backgroundColor: 'var(--tab-underline)',
+                          color: 'var(--surface-solid)',
+                        }}
+                      >
+                        保存修改
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            }
+
+            return (
+              <article
+                key={card.id}
+                className="notion-surface card-hover group/card flex flex-col gap-2.5 rounded-[14px] p-4 transition-opacity duration-150"
+                style={{ opacity: card.done ? 0.68 : 1 }}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSaveCards(
+                          cards.map((c) =>
+                            c.id === card.id ? { ...c, done: !c.done } : c,
+                          ),
+                        )
+                      }
+                      className="pressable mt-[3px] flex h-[17px] w-[17px] shrink-0 cursor-pointer items-center justify-center rounded-[5px] border transition-colors"
+                      style={{
+                        borderColor: card.done
+                          ? 'var(--tab-underline)'
+                          : 'var(--border-strong)',
+                        backgroundColor: card.done
+                          ? 'var(--tab-underline)'
+                          : 'transparent',
+                        color: card.done ? 'var(--surface-solid)' : 'transparent',
+                      }}
+                      aria-label={card.done ? '标记未完成' : '标记已完成'}
                     >
-                      {card.title}
-                    </h3>
-                    {card.content && (
-                      <p className="selectable mt-1 text-[12.5px] leading-relaxed whitespace-pre-wrap text-[var(--ink-secondary)]">
-                        {card.content}
-                      </p>
-                    )}
+                      <Check className="h-3 w-3" strokeWidth={3} />
+                    </button>
+
+                    <div
+                      onClick={() => startEditCard(card)}
+                      className="min-w-0 flex-1 cursor-text"
+                      title="点击展开原位编辑"
+                    >
+                      <h3
+                        className={`text-[14px] font-semibold leading-snug ${
+                          card.done
+                            ? 'line-through text-[var(--ink-muted)]'
+                            : 'text-[var(--ink-primary)]'
+                        }`}
+                      >
+                        {card.title}
+                      </h3>
+                      {card.content ? (
+                        <p className="selectable mt-1.5 text-[12.5px] leading-relaxed whitespace-pre-wrap text-[var(--ink-secondary)]">
+                          {card.content}
+                        </p>
+                      ) : (
+                        <p className="mt-1 text-[11.5px] text-[var(--ink-muted)]/60 opacity-0 transition-opacity group-hover/card:opacity-100">
+                          点击补充详细笔记…
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/card:opacity-100">
+                    <button
+                      type="button"
+                      onClick={() => startEditCard(card)}
+                      className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+                      title="编辑卡片"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSaveCards(cards.filter((c) => c.id !== card.id))}
+                      className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--tone-terracotta)]"
+                      title="删除卡片"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => onSaveCards(cards.filter((c) => c.id !== card.id))}
-                  className="pressable flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:text-[var(--tone-terracotta)]"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
+                <div className="mt-auto flex items-center justify-between border-t border-[var(--border-subtle)] pt-2.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedTag(selectedTag === card.tag ? 'all' : card.tag)
+                    }
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-[6px] bg-[var(--surface-subtle)] px-2 py-0.5 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                  >
+                    <Hash className="h-2.5 w-2.5 opacity-60" />
+                    <span>{card.tag}</span>
+                  </button>
 
-              <div className="mt-auto flex items-center justify-between border-t border-[var(--border-subtle)] pt-2.5 text-[11px]">
-                <span className="soft-pill-inset rounded-full px-2.5 py-0.5 text-[var(--ink-secondary)]">
-                  {card.tag}
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onAskAi(
-                      `请围绕我「${tab.title}」里的这条笔记帮我延展讲解或出练习：\n标题：${card.title}\n内容：${card.content || '无'}`,
-                    )
-                  }
-                  className="pressable inline-flex cursor-pointer items-center gap-1 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-                >
-                  <Sparkles className="h-3 w-3" />
-                  <span>问 AI 展开</span>
-                </button>
-              </div>
-            </article>
-          ))}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAskAi(
+                        `请围绕我「${tab.title}」里的这条笔记帮我延展讲解或出练习：\n标题：${card.title}\n内容：${card.content || '无'}`,
+                      )
+                    }
+                    className="pressable inline-flex cursor-pointer items-center gap-1 rounded-[7px] px-2 py-1 font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    <span>问 AI</span>
+                  </button>
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
     </div>

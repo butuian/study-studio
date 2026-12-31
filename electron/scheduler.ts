@@ -21,6 +21,8 @@ import type {
   ScheduleSummary,
   StageId,
   StudioConfig,
+  TaskImportCommitOptions,
+  TaskImportDraftItem,
   TaskBlock,
   TaskBlockType,
   VideoItem,
@@ -750,6 +752,12 @@ export function parseAndNormalizeAiSchedule(
         estimatedMin,
         unitId: typeof b.unitId === 'string' ? b.unitId : undefined,
         videoIds: Array.isArray(b.videoIds) ? b.videoIds.filter((x): x is string => typeof x === 'string') : undefined,
+        webUrl: typeof b.webUrl === 'string' && b.webUrl.trim() ? b.webUrl.trim() : undefined,
+        biliBvid: typeof b.biliBvid === 'string' && b.biliBvid.trim() ? b.biliBvid.trim() : undefined,
+        biliPart:
+          typeof b.biliPart === 'number' && Number.isFinite(b.biliPart)
+            ? Math.max(1, Math.round(b.biliPart))
+            : undefined,
         bookId: typeof b.bookId === 'string' ? b.bookId : undefined,
         secondaryBookId: typeof b.secondaryBookId === 'string' ? b.secondaryBookId : undefined,
         done: Boolean(b.done),
@@ -791,6 +799,258 @@ export function parseAndNormalizeAiSchedule(
     version: (existing?.version ?? 0) + 1,
     updatedAt: new Date().toISOString(),
     updatedBy: 'ai',
+    summary: computeScheduleSummary(days, config.targetDate),
+    days,
+  };
+}
+
+function cloneDay(day: DayPlan): DayPlan {
+  return {
+    ...day,
+    blocks: day.blocks.map((block) => ({
+      ...block,
+      videoIds: block.videoIds ? [...block.videoIds] : undefined,
+    })),
+  };
+}
+
+function isRawScheduleLike(raw: unknown): raw is ScheduleData {
+  if (!raw || typeof raw !== 'object') return false;
+  const candidate = raw as Partial<ScheduleData>;
+  if (!Array.isArray(candidate.days) || candidate.days.length === 0) return false;
+  return candidate.days.every(
+    (day) => day && typeof day === 'object' && Array.isArray((day as Partial<DayPlan>).blocks),
+  );
+}
+
+function mergeDayIntoMap(dayMap: Map<string, DayPlan>, incoming: DayPlan): void {
+  const existingDay = dayMap.get(incoming.date);
+  if (!existingDay) {
+    dayMap.set(incoming.date, cloneDay(incoming));
+    return;
+  }
+  const existingIds = new Set(existingDay.blocks.map((block) => block.id));
+  for (const block of incoming.blocks) {
+    if (existingIds.has(block.id)) continue;
+    existingDay.blocks.push({
+      ...block,
+      videoIds: block.videoIds ? [...block.videoIds] : undefined,
+    });
+    existingIds.add(block.id);
+  }
+  existingDay.totalEstMin = existingDay.blocks.reduce((sum, block) => sum + block.estimatedMin, 0);
+  if (!existingDay.title && incoming.title) existingDay.title = incoming.title;
+  if (incoming.editedBy) existingDay.editedBy = incoming.editedBy;
+}
+
+/**
+ * 将新计划合并进已有排期：
+ * - append  ：保留全部已有日期与完成态，再把新任务块并入同日或新增日期；
+ * - replace ：只保留「已有完成记录」的历史天中的已完成块，未完成的旧任务被新计划替换。
+ */
+function combineScheduleDays(
+  existing: ScheduleData | null | undefined,
+  incomingDays: DayPlan[],
+  mode: TaskImportCommitOptions['mode'],
+): DayPlan[] {
+  const dayMap = new Map<string, DayPlan>();
+  if (existing?.days?.length) {
+    for (const day of existing.days) {
+      if (mode === 'replace') {
+        // 替换模式：只保留历史已完成记录（已完成天里未完成的旧任务随旧计划一并被替换）
+        const doneBlocks = day.blocks.filter((block) => block.done);
+        if (doneBlocks.length === 0) continue;
+        const keptDay: DayPlan = { ...cloneDay(day), blocks: doneBlocks.map((block) => ({ ...block })) };
+        keptDay.totalEstMin = keptDay.blocks.reduce((sum, block) => sum + block.estimatedMin, 0);
+        dayMap.set(day.date, keptDay);
+        continue;
+      }
+      dayMap.set(day.date, cloneDay(day));
+    }
+  }
+  for (const incoming of incomingDays) {
+    mergeDayIntoMap(dayMap, incoming);
+  }
+  return [...dayMap.values()]
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((day) => ({
+      ...day,
+      totalEstMin: day.blocks.reduce((sum, block) => sum + Math.max(5, Math.round(block.estimatedMin || 0)), 0),
+    }));
+}
+
+function buildDraftBlock(
+  item: TaskImportDraftItem,
+  draft: TaskImportCommitOptions['draft'],
+  dateIso: string,
+  stamp: string,
+  seq: number,
+): TaskBlock {
+  const title = typeof item.title === 'string' && item.title.trim() ? item.title.trim() : `学习任务 ${seq}`;
+  const subtitle =
+    typeof item.subtitle === 'string' && item.subtitle.trim()
+      ? item.subtitle.trim()
+      : [draft.sourceLabel, draft.courseTitle].filter(Boolean).join(' · ');
+  const type: TaskBlockType =
+    item.type && VALID_BLOCK_TYPES.has(item.type) ? item.type : 'lecture';
+  const estimatedMin =
+    typeof item.estimatedMin === 'number' && Number.isFinite(item.estimatedMin) && item.estimatedMin > 0
+      ? Math.max(5, Math.round(item.estimatedMin))
+      : 30;
+  return {
+    id: `imp_${dateIso}_${stamp}_${seq}`,
+    type,
+    title,
+    subtitle,
+    estimatedMin,
+    unitId: typeof item.unitId === 'string' && item.unitId ? item.unitId : undefined,
+    videoIds:
+      Array.isArray(item.videoIds) && item.videoIds.length > 0
+        ? item.videoIds.filter((x): x is string => typeof x === 'string' && x.length > 0)
+        : undefined,
+    webUrl: typeof item.webUrl === 'string' && item.webUrl.trim() ? item.webUrl.trim() : undefined,
+    biliBvid: typeof item.biliBvid === 'string' && item.biliBvid.trim() ? item.biliBvid.trim() : undefined,
+    biliPart:
+      typeof item.biliPart === 'number' && Number.isFinite(item.biliPart)
+        ? Math.max(1, Math.round(item.biliPart))
+        : undefined,
+    bookId: typeof item.bookId === 'string' && item.bookId ? item.bookId : undefined,
+    done: false,
+  };
+}
+
+/**
+ * 把任务导入草稿落盘为学习排期：
+ * 1. 草稿自带合法 rawSchedule（ScheduleData）时直接规范化合并/覆盖；
+ * 2. 否则按 selectedIndices（0-based，缺省全选）过滤 items，按 startDate / dailyMinutes /
+ *    config.bufferWeekday 均匀装箱到每日 DayPlan，并完整保留 B 站/本地视频/书籍引用字段；
+ * 3. append 保留已有完成态并合并；replace 仅保留历史已完成块，其余替换为新计划。
+ */
+export function buildScheduleFromTaskDraft(
+  options: TaskImportCommitOptions,
+  config: StudioConfig,
+  existing: ScheduleData,
+): ScheduleData {
+  const draft = options.draft;
+  const mode: TaskImportCommitOptions['mode'] = options.mode === 'replace' ? 'replace' : 'append';
+  const base = existing ?? createEmptySchedule(config);
+  const nowIso = new Date().toISOString();
+
+  if (isRawScheduleLike(draft?.rawSchedule)) {
+    let normalized: ScheduleData | null = null;
+    try {
+      normalized = parseAndNormalizeAiSchedule(JSON.stringify(draft.rawSchedule), config, base);
+    } catch {
+      normalized = null;
+    }
+    if (normalized) {
+      const days = combineScheduleDays(base, normalized.days, mode);
+      return {
+        version: (base.version ?? 0) + 1,
+        updatedAt: nowIso,
+        updatedBy: 'ai',
+        summary: computeScheduleSummary(days, config.targetDate),
+        days,
+      };
+    }
+  }
+
+  const rawItems = Array.isArray(draft?.items) ? draft.items : [];
+  const pickedSet =
+    Array.isArray(options.selectedIndices) && options.selectedIndices.length > 0
+      ? new Set(options.selectedIndices)
+      : null;
+  const items = rawItems.filter((_item, idx) => !pickedSet || pickedSet.has(idx));
+  if (items.length === 0) {
+    throw new Error('没有可排期的任务项，请至少勾选 1 项');
+  }
+
+  const dailyBudget = Math.max(20, Math.round(options.dailyMinutes || config.dailyMinutes || 120));
+  const startIso =
+    typeof options.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(options.startDate)
+      ? options.startDate
+      : config.startDate;
+  const bufferWeekday =
+    typeof config.bufferWeekday === 'number' && config.bufferWeekday >= 0 && config.bufferWeekday <= 6
+      ? config.bufferWeekday
+      : -1;
+
+  // 预算占用：append 看全部已有日；replace 仅看被保留的「有完成记录」历史天
+  const occupancy = new Map<string, number>();
+  if (base.days) {
+    for (const day of base.days) {
+      if (mode === 'replace' && !day.blocks.some((block) => block.done)) continue;
+      const countedBlocks =
+        mode === 'replace' ? day.blocks.filter((block) => block.done) : day.blocks;
+      occupancy.set(
+        day.date,
+        countedBlocks.reduce((sum, block) => sum + Math.max(5, Math.round(block.estimatedMin || 0)), 0),
+      );
+    }
+  }
+
+  const dayTitle = draft.courseTitle?.trim() || draft.sourceLabel?.trim() || '导入的学习计划';
+  const stamp = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+  const incomingDays: DayPlan[] = [];
+  let cursor = parseIsoDate(startIso);
+  let itemIdx = 0;
+  let seq = 0;
+  let guard = 0;
+
+  while (itemIdx < items.length && guard < 3650) {
+    guard += 1;
+    const weekdayIdx = cursor.getUTCDay();
+    if (weekdayIdx === bufferWeekday) {
+      cursor = addDays(cursor, 1);
+      continue;
+    }
+
+    const dateIso = formatIsoDate(cursor);
+    const used = occupancy.get(dateIso) ?? 0;
+    let remaining = dailyBudget - used;
+    if (remaining <= 0) {
+      cursor = addDays(cursor, 1);
+      continue;
+    }
+
+    const blocks: TaskBlock[] = [];
+    while (itemIdx < items.length) {
+      const item = items[itemIdx];
+      const block = buildDraftBlock(item, draft, dateIso, stamp, seq + 1);
+      if (blocks.length > 0 && block.estimatedMin > remaining) break;
+      blocks.push(block);
+      remaining = Math.max(0, remaining - block.estimatedMin);
+      itemIdx += 1;
+      seq += 1;
+      if (remaining <= 0) break;
+    }
+
+    if (blocks.length > 0) {
+      const dt = parseIsoDate(dateIso);
+      incomingDays.push({
+        date: dateIso,
+        weekday: WEEKDAY_NAMES[dt.getUTCDay()],
+        phase: incomingDays.length === 0 ? 'warmup' : 'foundation',
+        title: dayTitle,
+        isBufferDay: false,
+        isLowEnergy: false,
+        totalEstMin: blocks.reduce((sum, block) => sum + block.estimatedMin, 0),
+        blocks,
+        editedBy: 'user',
+      });
+    }
+    cursor = addDays(cursor, 1);
+  }
+
+  if (itemIdx < items.length) {
+    throw new Error('任务项过多，超出可排期天数上限');
+  }
+
+  const days = combineScheduleDays(base, incomingDays, mode);
+  return {
+    version: (base.version ?? 0) + 1,
+    updatedAt: nowIso,
+    updatedBy: 'user',
     summary: computeScheduleSummary(days, config.targetDate),
     days,
   };

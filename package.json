@@ -1,7 +1,7 @@
 {
   "name": "study-studio",
   "version": "1.0.0",
-  "description": "Study Studio — Local-first, AI-extensible desktop self-study workbench (Video Screening Room + Dual-Pane PDF Reader + Auto-Scheduler + Universal AI Assistant)",
+  "description": "Study Studio — Local-first desktop self-study workbench (Notion-style Plans & Block Notes + Inline AI + Ambient Screening Room + Dual-Pane PDF Reader)",
   "license": "MIT",
   "author": "Study Studio Contributors",
   "keywords": [
@@ -9,6 +9,8 @@
     "electron",
     "react",
     "ai",
+    "notion",
+    "notes",
     "bilibili",
     "ambient-light",
     "pdf-reader",
@@ -21,16 +23,18 @@
   "main": "dist-electron/main.cjs",
   "scripts": {
     "dev:renderer": "vite",
-    "build:renderer": "vite build",
+    "build:renderer": "node scripts/build-renderer.mjs",
     "build:electron": "node scripts/build-electron.mjs",
     "build": "npm run build:renderer && npm run build:electron",
-    "start": "electron .",
+    "start": "node scripts/start.mjs",
     "dev": "node scripts/dev.mjs",
     "icon": "electron scripts/build-icon.mjs --no-sandbox",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "test": "node scripts/run-tests.mjs",
     "dist:dir": "npm run build && npx --yes electron-builder --dir --config electron-builder.json",
-    "dist:win": "npm run build && npx --yes electron-builder --win --config electron-builder.json"
+    "dist:win": "npm run build && npx --yes electron-builder --win --config electron-builder.json",
+    "dist:mac": "npm run build && npx --yes electron-builder --mac --config electron-builder.json",
+    "dist:linux": "npm run build && npx --yes electron-builder --linux --config electron-builder.json"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",

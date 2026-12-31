@@ -20,11 +20,10 @@ export interface SceneMeta {
   defaultWorkspaceName: string;
   defaultGoalTitle: string;
   navLabels: {
-    today: string;
+    plan: string;
+    notes: string;
     video: string;
     study: string;
-    resources: string;
-    roadmap: string;
     mistakes: string;
   };
   blockLabels: Record<TaskBlockType, { label: string; actionLabel: string }>;
@@ -41,11 +40,10 @@ export const STUDY_SCENES: Record<StudySceneId, SceneMeta> = {
     defaultWorkspaceName: 'Study Studio',
     defaultGoalTitle: '阶段目标',
     navLabels: {
-      today: '今日',
+      plan: '计划',
+      notes: '笔记',
       video: '放映室',
       study: '资料与文档',
-      resources: '搜索与网盘',
-      roadmap: '计划',
       mistakes: '复盘库',
     },
     blockLabels: {
@@ -68,11 +66,10 @@ export const STUDY_SCENES: Record<StudySceneId, SceneMeta> = {
     defaultWorkspaceName: 'Language Studio',
     defaultGoalTitle: '语言里程碑',
     navLabels: {
-      today: '今日',
+      plan: '计划',
+      notes: '语料笔记',
       video: '视听放映室',
       study: '精读材料',
-      resources: '搜索与网盘',
-      roadmap: '计划',
       mistakes: '生词与句型',
     },
     blockLabels: {
@@ -95,11 +92,10 @@ export const STUDY_SCENES: Record<StudySceneId, SceneMeta> = {
     defaultWorkspaceName: 'Dev & Skill Studio',
     defaultGoalTitle: '项目交付',
     navLabels: {
-      today: '今日',
+      plan: '计划',
+      notes: '技术笔记',
       video: '教程放映室',
       study: '文档手册',
-      resources: '搜索与网盘',
-      roadmap: '计划',
       mistakes: '踩坑笔记',
     },
     blockLabels: {
@@ -122,11 +118,10 @@ export const STUDY_SCENES: Record<StudySceneId, SceneMeta> = {
     defaultWorkspaceName: 'Exam Studio',
     defaultGoalTitle: '目标考试',
     navLabels: {
-      today: '今日',
+      plan: '计划',
+      notes: '考点笔记',
       video: '放映室',
       study: '讲义与习题',
-      resources: '搜索与网盘',
-      roadmap: '计划',
       mistakes: '错题本',
     },
     blockLabels: {
@@ -148,11 +143,10 @@ export const STUDY_SCENES: Record<StudySceneId, SceneMeta> = {
     defaultWorkspaceName: 'Research Studio',
     defaultGoalTitle: '论文/成稿',
     navLabels: {
-      today: '今日',
+      plan: '计划',
+      notes: '研究笔记',
       video: '讲座放映室',
       study: '文献书库',
-      resources: '搜索与网盘',
-      roadmap: '计划',
       mistakes: '摘录与灵感',
     },
     blockLabels: {

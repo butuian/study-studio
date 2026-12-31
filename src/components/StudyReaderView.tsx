@@ -13,9 +13,9 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Bookmark,
   BookOpen,
-  Cloud,
   Columns2,
   ExternalLink,
+  FilePlus2,
   FolderPlus,
   PlayCircle,
   Scissors,
@@ -31,6 +31,7 @@ import type {
   StudySubTab,
 } from '../types/studio';
 import { pdfFileUrl } from '../lib/format';
+import { useStudyContext } from '../core/studyContext';
 import { RegionCaptureOverlay } from './RegionCaptureOverlay';
 
 export interface StudyReaderViewProps {
@@ -41,7 +42,8 @@ export interface StudyReaderViewProps {
   target: FocusTarget | null;
   activeSubTab: StudySubTab;
   onChangeTarget: (next: FocusTarget) => void;
-  onOpenResources: () => void;
+  /** 打开统一导入 / 直接选择 PDF 资料文件 */
+  onOpenImportFiles: () => void;
   onJumpToVideo: (unitId: string) => void;
   onSavePdfPage?: (bookId: string, page: number) => void;
   onAskAi: (payload: AskAiPayload) => void;
@@ -59,19 +61,21 @@ const SUBTAB_TO_CAT: Record<StudySubTab, BookCategory | 'all'> = {
 };
 
 export function StudyReaderView({
+  isVisible,
   mediaOrigin,
   catalog,
   progress,
   target,
   activeSubTab,
   onChangeTarget,
-  onOpenResources,
+  onOpenImportFiles,
   onJumpToVideo,
   onSavePdfPage,
   onAskAi,
   onOpenExternal,
   onPickFolders,
 }: StudyReaderViewProps) {
+  const { setActivePdf } = useStudyContext();
   const [splitMode, setSplitMode] = useState(false);
   const [captureActive, setCaptureActive] = useState(false);
   const [pageInput, setPageInput] = useState('1');
@@ -98,6 +102,17 @@ export function StudyReaderView({
     setPageInput(String(saved));
   }, [primaryBook?.id, progress.pdfPages]);
 
+  /** 把「此刻在读哪本书、第几页」上报给全局学习上下文（供插件与 DSH 联动感知） */
+  const primaryPage = primaryBook ? (progress.pdfPages[primaryBook.id] ?? 1) : 1;
+  useEffect(() => {
+    if (!isVisible || !primaryBook) return;
+    setActivePdf({
+      bookId: primaryBook.id,
+      title: primaryBook.title,
+      page: primaryPage,
+    });
+  }, [isVisible, primaryBook, primaryPage, setActivePdf]);
+
   const secondaryBook: PdfBook | undefined = useMemo(() => {
     if (target?.secondaryBookId) {
       const exact = catalog.books.find((b) => b.id === target.secondaryBookId);
@@ -116,16 +131,16 @@ export function StudyReaderView({
           <BookOpen className="mb-3 h-8 w-8 text-[var(--ink-muted)]" />
           <h2 className="text-[17px] font-semibold text-[var(--ink-primary)]">暂无本地 PDF 资料</h2>
           <p className="mt-1.5 text-[13px] text-[var(--ink-secondary)]">
-            你可以导入本地 PDF 文件夹开启双栏对照与框选截题，也可以直接搜索全网资料或粘贴百度/夸克/阿里云盘分享链接入库。
+            你可以直接导入 PDF 文件或选择本地资料文件夹，开启双栏对照与框选截题；导入的资料只保存在本机。
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
-              onClick={onOpenResources}
+              onClick={onOpenImportFiles}
               className="cta-pill pressable inline-flex h-10 cursor-pointer items-center gap-2 px-5 text-[13px]"
             >
-              <Cloud className="h-4 w-4" />
-              <span>搜索资料 / 导入网盘链接</span>
+              <FilePlus2 className="h-4 w-4" />
+              <span>导入 PDF</span>
             </button>
             <button
               type="button"
@@ -221,6 +236,16 @@ export function StudyReaderView({
               <span>回放映室</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={onOpenImportFiles}
+            className="pressable soft-pill-inset inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs"
+            title="导入 PDF / 计划 / 图片等学习资料"
+          >
+            <FilePlus2 className="h-3.5 w-3.5" />
+            <span>导入 PDF</span>
+          </button>
 
           <button
             type="button"

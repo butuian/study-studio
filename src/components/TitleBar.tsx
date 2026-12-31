@@ -105,8 +105,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                     <motion.span
                       layoutId="topbar-underline"
                       transition={SPRING_PILL}
-                      className="absolute right-0 bottom-[4px] left-0 h-[2px] rounded-full"
-                      style={{ backgroundColor: 'var(--accent-primary)' }}
+                      className="tab-indicator absolute right-0 bottom-[3px] left-0 h-[2px] rounded-full"
                     />
                   )}
                 </button>

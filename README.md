@@ -1,148 +1,113 @@
 # Study Studio
 
-> **Universal, Local-First, AI-Extensible Desktop Learning Workbench** — built with Electron, React 19, TypeScript, Tailwind CSS v4, and Motion.  
-> **不只是应试——面向语言学习、技能编程、学术科研、考试考证与个人成长的通用 AI 桌面学习工作台。开箱支持豆包、WorkBuddy、DeepSeek、Kimi、通义千问、腾讯元宝与 Ollama，支持自由加栏目或让 AI 自主定制新窗口。**
+> **纯本地优先、开源、Notion 风格的一体化桌面学习工作台。**
+>
+> Electron 36 · React 19 · TypeScript · Tailwind CSS v4 · Motion · 零遥测、开箱即用。
 
-![Study Studio 4 步交互式新手引导与通用多场景工作台](./docs/screenshots/onboarding.png)
-
-![Study Studio 豆包/国内主流 AI 侧栏与自定义栏目工作台](./docs/screenshots/ai-drawer.png)
+Study Studio 把「计划排期、块级笔记、防分心看课、PDF 精读、错题复盘与通用 AI 伴学」收进同一个极简、高一体感的桌面窗口里：
+粘贴 B 站课程链接、选一个本地文件夹或贴一份大纲，自动拆成 Notion 风格每日数据库排期；在块编辑器里敲空格就能原地流式 AI 写作与生成主动回忆折叠卡；进放映室带实时环境光防分心看课，按 `N` 记下可回跳的时间戳笔记；左侧边栏每一项都能自由上下拖动排序。
 
 ---
 
-## 核心特性 / Highlights
+## 五大核心栏目
 
-### 1. 通用多场景工作台（不限于应试）
-内置 **5 套学习场景预设**，在首次新手引导或设置中随时切换，侧边栏名称、任务标签、复盘库文案与 7 天示例日程自动贴合你的学习方式：
-- **语言学习（Language Studio）**：视听放映室 / 精读材料 / 生词与句型复盘库 + 推荐「词句速记板」与内嵌「剑桥词典」
-- **技能与编程实战（Dev & Skill Studio）**：教程放映室 / 文档手册 / 踩坑笔记 + 推荐「项目任务看板」与内嵌「MDN 文档」
-- **阅读与学术科研（Research Studio）**：讲座放映室 / 文献书库 / 摘录与灵感 + 推荐「论文大纲与灵感」与内嵌「Google Scholar」
-- **考试与考证冲刺（Exam Studio）**：放映室 / 讲义与习题 / 错题本 + 艾宾浩斯 3→7→14→30 天二刷提醒
-- **通用自驱学习（Study Studio）**：跨学科自学、副业技能与个人成长管理
-
-### 2. 5 步交互式新手引导 + AI 一键上传/创建计划
-首次打开自动弹出 **5 步引导向导**（默认沉浸纯黑界面，随时可点左下角指南针图标重新打开）：
-1. **选学习场景** → 工作台瞬间切换到对应领域术语；
-2. **核心功能一览** → 30 秒看懂任务顺延、双模放映室、网盘导入、复盘库与外观工坊；
-3. **接入顺手的 AI & Agent 部署指南** → 保留豆包网页版 / WorkBuddy 等推荐，并内置 **DeepSeek Harness (DSH) / Claude Code / Codex** 一键复制部署与协同指令；
-4. **通过 AI 上传 / 创建你的第一份计划**：
-   - **① 一键复制标准提示词**（自动带好你的场景、日期与 JSON 格式约定）；
-   - **② 发给豆包 / Kimi / DeepSeek / 通义千问 / WorkBuddy**，顺手把你的课表截图、PDF 教材目录或书单直接上传给 AI；
-   - **③ 上传计划文件（支持 `.json` / `.md` / `.txt`）或直接整段粘贴 AI 回复**，客户端自动提取 ```` ```study-plan-json ```` 并导入日程（支持一键撤销）；
-   - 同时也支持**导入本地视频/PDF 文件夹自动排期**或**载入自带 12 秒演示视频的 7 天示例**立即体验。
-5. **常驻网页端勾选 & 自由定制** → 默认可一键勾选 **B 站学习区（后台 Keep-Alive 常驻不重载）**、剑桥词典、AnkiWeb、Excalidraw、飞书、Notion、中国大学 MOOC 等常驻侧栏，并可复制指令让 AI 替你开发专属新窗口。
-
-### 3. 全面适配中国常用 AI（豆包 / WorkBuddy / DeepSeek / Kimi / 通义 / 元宝）
-右侧可拖拽调宽的 **通用三模 AI 侧栏** 零厂商锁定，支持三种最顺手的接入方式：
-
-| 接入方式 | 适合哪些 AI | 核心体验 |
+| 栏目 | 一句话 | 里面有什么 |
 |---|---|---|
-| **网页内嵌（零配置免 API Key）** | **豆包网页版**、**DeepSeek 网页版**、**Kimi**、**通义千问**、**腾讯元宝**、智谱清言、ChatGPT、Claude、Open WebUI | 右侧栏顶部一键切换国内常用网页 AI，免费登录、可直接上传大纲 PDF/截图，配「复制计划提示词」+「上传计划文件」快捷条 |
-| **原生 OpenAI 兼容 API** | **豆包（火山方舟 Ark）**、**DeepSeek**、**通义千问（百炼）**、**Kimi（月之暗面）**、**智谱 GLM**、**硅基流动**、**Ollama 本地离线**、OpenAI、OpenRouter | 原生流式对话 + 截题图多模态识图 + 自动识别 AI 回复里的学习计划**一键写入日程** |
-| **本地 Agent 协同（直改文件 + 写新功能）** | **腾讯 WorkBuddy（国产小龙虾）**、**DeepSeek Harness**、**Claude Code**、**Codex**、**Cursor** | 内置标准技能文件 [`skills/study-studio-assistant/SKILL.md`](./skills/study-studio-assistant/SKILL.md)，支持直接读写 `data/schedule.json` 自动热重载，甚至可在微信里给 WorkBuddy 发消息改电脑上的学习计划 |
+| **计划** | Notion 风格数据库排期工作台 | 今日执行（内联编辑、底部 `+ 新建任务`、`COUNT/SUM` 汇总）、计划总览（表格 / 看板 / 课程分组三视图）、计划月历与右侧 **Side-Peek 详情面板**；顺延改期与一键撤销 |
+| **笔记** | Notion 级块编辑器知识库 + 原地 AI | 多层级嵌套页面树、13 种内容块（三级标题 / 待办 / 列表 / **Toggle 折叠回忆卡** / 5 色 Callout / 引用 / 代码块 / 视频时间戳书签）、`/` 斜杠菜单、Markdown 瞬时触发、拖拽排序、50 步撤销重做、导出 `.md`；**空行按空格或 `/ai` 或划词原地流式 AI 生成** |
+| **放映室** | 本地视频 + B 站双模，防分心看课 | 实时边缘环境光、专注净化、倍速与断点续播、时间戳笔记（快捷键 `N`，点击秒级回跳）、配套 PDF 直达、截帧问 AI |
+| **资料与文档** | 本地 PDF 学习阅读器 | 按讲义 / 习题 / 题库 / 解析 / 速查分类浏览；单栏 / 双栏对照、页码记忆、框选截题，一键发给 AI 或收进复盘本 |
+| **复盘库** | 错题、生词、难点不再「看过就忘」 | 记录、搜索、标签筛选；按 3 → 7 → 14 → 30 天艾宾浩斯节奏提醒复盘；一键让 AI 再讲一遍 |
 
-### 4. 像搭积木一样扩展工作台（手动加栏目 + AI 自主定制窗口）
-- **自己手动添加栏目（3 秒搞定）**：点击左侧导航栏 **「+ 添加栏目」**，随时新增两种通用形态：
-  - **自由清单 / 笔记板**：单词速记、口语打卡、项目任务看板、论文灵感卡片（持久化到 `data/custom-tabs.json`，支持一键「问 AI 展开」）；
-  - **内嵌任意网页工具**：内置一键预设（剑桥词典、AnkiWeb 闪卡、多邻国、Excalidraw 白板、B 站学习区、飞书文档、Notion、GitHub），也可填任意网址常驻侧栏。
-- **让 AI 自主开发专属新窗口**：每个源文件都标好了 `[PART P01..P17]` 并配有 [AGENTS.md](./AGENTS.md) 与 [ARCHITECTURE.md](./ARCHITECTURE.md)。点击新手引导、侧栏或设置里的 **「复制 AI 定制窗口指令」** 发给 WorkBuddy / DeepSeek Harness / Claude Code / Codex / Cursor，AI 就能按统一液态玻璃视觉体系直接替你开发「背单词翻卡机」「番茄统计图表」「代码练习沙盒」等全新原生窗口！
-
-### 5. 双模放映室（本地 + bilibili）、资料搜索与网盘导入、任务顺延修改
-- **双模放映室 + bilibili 原生多层环境光、专注净化与一键打卡闭环**：最顶层 TitleBar 一键切换 **`本地视频` | `bilibili`**（后台常驻不重载）。本地视频自带 **7 天示例演示视频** `assets/sample-lesson.webm` 与实时边缘氛围光；**bilibili 视频页**原生注入 **3 层同心实时投影动态环境光（含黑边检测与暗色透明适配）** + 一键 **「专注净化」**；从「今日」或「计划」点入任意课程任务后，放映室顶部会出现 **「当前任务：看完打卡 ✓ / 完成并看下一项 →」** 闭环条。
-- **bilibili 链接解析 + 当前网页提取排期（同步进「今日」与「计划」）**：支持粘贴 bilibili 多 P/合集或 `b23.tv` 短链自动解析，也支持在放映室点 **「提取本页排期」** 从当前网页抓取；全部同步展示在 **「今日」** 与 **「计划（总览/月历）」**，点「直达播放」绕过首页推荐直接空降该集。
-- **双栏 PDF 阅读（含页码记忆）+ 独立「搜索与网盘」侧栏**：支持 PDF 单/双栏对照、**「第 N 页 · 记页」断点续读**与框选截题；左侧独立 **「搜索与网盘」** 常驻栏支持一键内嵌搜索并收藏当前页，粘贴百度/夸克/阿里云盘/115/蓝奏云分享口令可**自动提取链接与提取码**（保存在 `data/resources.json`）。
-- **安全加密与一键档案迁移**：设置里的 AI API Key 通过 Electron 原生 **`safeStorage`**（Windows DPAPI / macOS Keychain）加密落盘；支持在「设置 → 本地资料库」一键**导出/恢复学习档案备份**（自动剔除 API Key）。
-- **任务修改与推后顺延面板**：点击今日页「调整/顺延」或左下角日程图标，可一键将今日未完成任务推后 1/2/3/7 天或移至指定日期、整体计划向后顺延 N 天、或对单条任务改期/编辑/新增/删除（全程支持一键撤销）。
-- **默认纯黑界面 + 悬浮外观工坊（`Ctrl+,`）**：开箱即默认纯黑深色模式（`obsidian`），同时支持浅/深各 5 套配色、自定义调色盘、玻璃质感、字号密度与「按住预览」透视。
+> 左侧边栏所有导航项、自定义栏目、用户插件与底部工具均支持**直接按住上下拖动调整顺序**，自动持久化保存。
 
 ---
 
-## 快速启动 / Quick Start
+## 30 秒快速开始
 
-要求：**Node.js >= 20**（Windows / macOS / Linux 均可）
+环境只需 **Node.js >= 20**，不需要安装数据库、Python 或本地大模型环境：
 
 ```bash
-# 1. 克隆仓库
-git clone https://github.com/<your-username>/study-studio.git
+git clone <你的仓库地址> study-studio
 cd study-studio
-
-# 2. 安装依赖
 npm install
-
-# 3. 编译并启动桌面端
-npm run build
 npm start
 ```
 
-开发热更新模式（前端 Vite HMR + Electron）：
+> `npm start` 会自动检测首次构建状态（缺产物时自动编译），并自动规避 Windows 中文用户名目录与终端环境变量冲突，开箱直起。
+
+### 首次接入 AI（推荐 API 密钥，零环境门槛）
+
+在笔记中空行按 **`Space`（空格）**、打开右侧 **AI 侧栏**（`Ctrl+J`），或进入 **设置（`Ctrl+,`）→ AI 助手**：
+
+1. **添加云端 API 密钥（推荐 · 方便稳定 · 零部署）**：内置 DeepSeek、豆包火山方舟、通义千问百炼、Kimi、智谱 GLM、硅基流动、OpenAI、OpenRouter 等一键预设，粘贴密钥即可同时启用「笔记原地流式 AI 生成」与「右侧 AI 伴学对话」，内置 **测试连接** 一秒验通；密钥通过 Electron `safeStorage` 加密存在本机，绝不上传。
+2. **免 Key 网页版**：右侧 AI 侧栏可直接内嵌豆包、DeepSeek、Kimi、通义千问、腾讯元宝等网页版，后台常驻零延迟展开。
+3. **本地 AI（Ollama · 可选）**：如本机已安装并运行 Ollama，可在 AI 设置里一键切换至本地地址（默认 `http://127.0.0.1:11434/v1`）纯离线使用。
+
+---
+
+## 核心亮点
+
+### 1. Notion 风格任务计划与统一导入
+- **多源一键排课**：粘贴 B 站视频 / 多 P / 合集链接、选择本地视频与 PDF 文件夹、或粘贴 Markdown / 文本清单 / JSON，一键按每日学习时长自动拆分到未来排期，并直接绑定每集的直达链接或本地文件。
+- **丝滑内联操作**：直接在表格行内修改任务名、切换类型胶囊、调整预计分钟或回车新建任务；点击「打开」从右侧滑出 **Side-Peek 详情面板**，支持改期、改链接、一键新建/打开该任务的专属笔记页。
+- **无痛顺延与撤销**：支持今日未完成任务推后 1 / 2 / 3 / 7 天、整体计划顺延与单条调整，所有排期改动自动保留撤销快照。
+
+### 2. Notion 块级笔记 + 原地流式 AI 自动生成
+- **完整块级编辑体验**：`/` 斜杠菜单中英文检索、`# ` / `- ` / `[] ` / `> ` / `---` / `` ``` `` 行首瞬时转换、块左侧 `+` 与 `⋮⋮` 拖拽排序、大纲目录（TOC）、放映室时间戳笔记一键插入当前文档。
+- **原地 AI 写作**：空段落按 `Space`、输入 `/ai`、划词点「AI 改写」或点顶部「AI 写作」，原地流式生成续写、核心总结、行动待办、学术润色，以及**自动解析为可折叠 Toggle 块的主动回忆闪卡**；一键替换原文或插入下方，支持 `Ctrl+Z` 一步撤回与原地追改。
+
+### 3. 防分心放映室与双栏 PDF 精读
+- **双模常驻**：本地视频与 B 站后台常驻切换不中断；内置 7 天示例计划与 12 秒本地演示视频 `assets/sample-lesson.webm`。
+- **实时环境光 + 专注净化**：本地视频双层 Canvas 动态边缘环境光、B 站 3 层同心动态环境光与黑边检测，一键弱化推荐流干扰。
+- **时间戳与截题联动**：看课按 `N` 冻结当前秒数记笔记，点击时间戳精准回跳；PDF 阅读器支持双栏对照与框选截题，一键发给 AI 或收入复盘库。
+
+### 4. 可扩展工作台工坊
+- **内置扩展按需开关**：自由笔记清单板、常驻网页工具栏（剑桥词典 / DeepL / AnkiWeb / Excalidraw 等后台常驻）、通用 AI 伴学抽屉、放映室时间戳笔记均可一秒启停。
+- **零编译用户小工具**：在 `data/plugins/<id>/` 下放 `manifest.json` + 单文件 `index.html`，保存后自动热加载进侧边栏，并自动接收宿主明暗主题 CSS 变量与学习上下文。
+
+---
+
+## 开发、测试与打包
+
+开发模式（热更新渲染进程 + 自动编译 Electron 主进程，探测端口就绪后拉起窗口）：
 
 ```bash
 npm run dev
 ```
 
-类型检查、单元测试、打包独立安装包与重绘图标：
+校验、测试与多平台安装包构建：
 
 ```bash
-npm run typecheck
-npm test            # 运行核心排期、顺延、bilibili 与网盘解析单元测试
-npm run dist:win    # 使用 electron-builder 构建独立 Windows 安装包与便携压缩包到 release/
-npm run icon
+npm run typecheck   # 前端 + Electron 主进程双 TypeScript 检查
+npm test            # Node 原生测试：排期、顺延、B 站排课、AI 计划提取、Notion 块解析等
+npm run build       # 生产构建（内置 Windows 中文临时目录自动规避）
+npm run dist:win    # 构建 Windows 安装包与便携版到 release/
+npm run dist:mac    # 构建 macOS DMG 到 release/
+npm run dist:linux  # 构建 Linux AppImage 到 release/
 ```
 
 ---
 
-## WorkBuddy / 本地 Agent 技能接入指南
+## 快捷键速查
 
-如果你正在使用 **腾讯 WorkBuddy（国产小龙虾）**、OpenClaw、DeepSeek Harness 或 Claude Code：
-1. 将本仓库中的 [`skills/study-studio-assistant/SKILL.md`](./skills/study-studio-assistant/SKILL.md) 导入或放到 Agent 的技能目录；
-2. 告诉 Agent 你的 `study-studio` 项目路径（软件里的「复制提示词」和「复制 AI 定制窗口指令」已自动附带路径）；
-3. 此后你可以直接对 WorkBuddy 说：
-   - *“把这份雅思阅读大纲排成未来 14 天的学习计划写入 Study Studio”*
-   - *“今天有点累，帮我把 Study Studio 今天的任务砍掉一半并顺延到明天”*
-   - *“帮我往 Study Studio 左侧新增一个带翻转卡片和发音按钮的「英语单词本」窗口”*
-
----
-
-## 项目零件地图 / Modular Parts Map
-
-| 零件编号 | 文件路径 | 核心职责 |
-|---|---|---|
-| **P01** | `src/types/studio.ts` | 前后端共享的领域数据结构（多场景/自定义栏目/排期/复盘库/外观/AI） |
-| **P02** | `src/types/ipc.ts` | `window.study.*` 安全通信接口契约 |
-| **P03** | `electron/main.ts` | Electron 主进程、本地流媒体 HTTP 服务、系统选目录/上传计划文件、文件热更新 |
-| **P04** | `electron/preload.ts` | `contextBridge` 隔离安全桥接层 |
-| **P05** | `electron/store.ts` | 本地 `data/*.json`（含 `custom-tabs.json`）原子持久化与外部修改监听 |
-| **P06** | `electron/scanner.ts` & `electron/bilibili.ts` | 本地视频/PDF 递归扫描 + B 站多 P/合集链接解析与自动排期引擎 |
-| **P07** | `electron/scheduler.ts` | 自动排期、5 场景差异化示例计划、AI JSON 计划校验导入 |
-| **P08** | `src/lib/appearance.ts`, `bilibiliAmbient.ts` & `src/index.css` | 实时外观引擎 + B 站 3 层实时投影动态环境光与专注净化注入器 |
-| **P09** | `src/lib/aiProviders.ts` | 国内外 AI 预设（豆包/DeepSeek/通义/Kimi/智谱/元宝/Ollama）、SSE 流式客户端与提示词生成器 |
-| **P10** | `src/lib/scenes.ts`, `format.ts`, `motion.ts` | 5 大学习场景预设、常用网页学习工具预设、格式化与动效参数 |
-| **P11** | `src/hooks/useStudioData.ts` | 前端单一状态中枢（乐观更新、自定义栏目、热重载、撤销） |
-| **P12** | `src/App.tsx`, `TitleBar.tsx`, `SidebarRail.tsx` | 无边框桌面外壳、可折叠动态侧栏（含「+ 添加栏目」与新手引导入口） |
-| **P13** | `TodayView` / `VideoCinemaView` / `StudyReaderView` / `ResourceHubPanel` / `RoadmapView` / `MistakesView` / `CustomTabView` | 核心学习页面 + 资料搜索与网盘导入 + 自定义栏目工作台（笔记板/网页常驻） |
-| **P14** | `src/components/AiDrawer.tsx` | 三模通用 AI 助手右侧抽屉（含国内网页 AI 快捷切换条与一键上传计划） |
-| **P15** | `src/components/SettingsView.tsx` | 悬浮毛玻璃偏好设置窗口（含场景切换、外观工坊与多 AI 接入） |
-| **P16** | `src/components/OnboardingWizard.tsx` | 首次启动 5 步交互式新手引导弹窗（含功能导览、Agent 部署指南与 B 站等常驻勾选） |
-| **P17** | `src/components/AddTabModal.tsx` | 「+ 添加栏目」弹窗（笔记板 / 网页工具预设 / AI 定制窗口指令） |
-| **P18** | `src/components/TaskRescheduleModal.tsx` | 可推后延迟的任务修改与顺延弹窗（支持整体顺延、单条改期与增删改任务） |
-| **P19** | `src/components/BiliImportModal.tsx` | B 站课程/合集链接解析与自动拆解排期弹窗 |
+| 快捷键 | 作用 |
+|---|---|
+| `Ctrl + J` | 展开 / 收起右侧 AI 伴学侧栏 |
+| `Ctrl + ,` | 打开 / 关闭悬浮外观与系统设置 |
+| `Space`（笔记空行） | 原地唤起 Notion AI 写作浮条 |
+| `/`（笔记任意行） | 唤起斜杠块命令菜单 |
+| `Ctrl + Z` / `Ctrl + Shift + Z` | 笔记块级 50 步撤销 / 重做 |
+| `N`（放映室） | 冻结当前秒数记录时间戳笔记 |
 
 ---
 
-## 进阶文档 / Documentation
+## 隐私、安全与第三方声明
 
-- **[ARCHITECTURE.md](./ARCHITECTURE.md)**：给新手看的客户端理论入门与代码拆解地图（彻底告别黑箱）。
-- **[AGENTS.md](./AGENTS.md)**：给 AI Agent（WorkBuddy / DeepSeek Harness / Claude Code / Codex / Cursor）看的一键部署与自主二次改造手册。
-- **[skills/study-studio-assistant/SKILL.md](./skills/study-studio-assistant/SKILL.md)**：可直接导入 WorkBuddy / OpenClaw 等桌面智能体的标准 Skill 文件。
-- **[docs/SCHEDULE_SCHEMA.md](./docs/SCHEDULE_SCHEMA.md)**：AI 定制学习计划的标准 JSON 协议与示例（见 `templates/schedule.example.json`）。
-
----
-
-## 隐私、安全与第三方服务声明 / Privacy & Disclaimer
-
-- **纯本地优先、零遥测**：所有学习计划、笔记、复盘库、网盘收藏与配置仅保存在本机 `data/` 目录，Study Studio 不收集也不上传任何用户数据。
-- **凭证保护**：用户在设置中填写的 AI API Key 仅通过操作系统安全存储（Electron `safeStorage`）加密存于本地 `data/config.json`，且导出学习档案备份时会自动剔除。
-- **网络权限收口**：内嵌网页（`<webview>`）仅允许 `http://` / `https://` 协议导航，默认拒绝定位、通知、摄像头、麦克风等非必要权限请求。
-- **第三方平台说明**：本项目为独立开源学习工具，与 bilibili、豆包、DeepSeek、Kimi、通义千问、腾讯元宝、WorkBuddy 等第三方平台均无隶属或合作关系；「专注净化」仅作为个人学习时的页面视觉简化辅助选项，请遵守各平台用户协议与当地法律法规。
+- **纯本地优先、零遥测**：计划、笔记、错题、进度、自定义栏目与设置均只保存在本机 `data/` 目录（可通过环境变量 `STUDY_STUDIO_DATA_DIR` 自定义位置），不收集、不上传任何数据。
+- **凭证安全**：API Key 经 Electron `safeStorage`（系统密钥链）加密落盘；一键备份导出时自动剔除密钥。
+- **安全边界**：内嵌网页 `<webview>` 仅允许 `http://` / `https://` 导航并默认拒绝非必要系统权限；用户 HTML 插件运行在受限沙箱 iframe 中，无 Node / 文件系统权限。
+- **第三方声明**：本项目为独立开源学习工具，与 bilibili、Notion、豆包、DeepSeek、Kimi、通义千问等平台无任何隶属关系，请遵守各平台用户协议。
 
 ---
 

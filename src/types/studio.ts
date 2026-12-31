@@ -8,8 +8,13 @@
  *   - 新增学科/阶段：可直接扩展 StageId，或在 config.workspaceName / 自定义分类里修改显示名。
  *   - 接入新 AI 厂商：在 AiConfig.providerPreset 增加预设项即可，底层走标准 OpenAI 兼容协议。
  *   - AI 自动生成排期：遵循 DayPlan / TaskBlock / ScheduleData 结构（见 docs/SCHEDULE_SCHEMA.md）。
+ *   - 插件与 DSH Bridge：类型定义见 ./plugin.ts，本文件统一转出供各模块引用。
  * ============================================================================
  */
+
+import type { DshBridgeConfig, DshBridgeStatus, PluginRuntimeConfig, UserPluginRecord } from './plugin';
+
+export type * from './plugin';
 
 export type StageId =
   | 'warmup'
@@ -203,27 +208,65 @@ export interface CustomBoardCard {
 
 export type CustomBoardsData = Record<string, CustomBoardCard[]>;
 
-export type ResourceLinkProvider =
-  | 'baidu'
-  | 'quark'
-  | 'aliyun'
-  | '115'
-  | 'lanzou'
-  | 'bilibili'
-  | 'github'
-  | 'feishu'
-  | 'notion'
-  | 'web';
+/** Notion 风格块级笔记系统类型（持久化在 data/notes.json） */
+export type NoteBlockType =
+  | 'paragraph'
+  | 'heading1'
+  | 'heading2'
+  | 'heading3'
+  | 'todo'
+  | 'bullet'
+  | 'numbered'
+  | 'toggle'
+  | 'callout'
+  | 'quote'
+  | 'code'
+  | 'divider'
+  | 'bookmark';
 
-export interface ResourceLinkItem {
+export type NoteCalloutTone = 'neutral' | 'blue' | 'amber' | 'sage' | 'rose';
+
+export interface NoteBlock {
   id: string;
+  type: NoteBlockType;
+  content: string;
+  checked?: boolean;
+  collapsed?: boolean;
+  /** toggle 折叠块展开后的隐藏细节内容 */
+  childrenText?: string;
+  /** code 代码块语言 */
+  language?: string;
+  /** callout 图标与柔和色调 */
+  icon?: string;
+  calloutTone?: NoteCalloutTone;
+  /** bookmark 书签链接或时间戳视频定位 */
+  url?: string;
+  videoId?: string;
+  timestampSec?: number;
+  /** 列表与待办缩进层级 (0..3) */
+  indent?: number;
+}
+
+export type NoteCoverTone = 'none' | 'mist' | 'sand' | 'sage' | 'slate' | 'ink';
+
+export interface NotePage {
+  id: string;
+  parentId: string | null;
   title: string;
-  url: string;
-  provider: ResourceLinkProvider;
-  extractCode?: string;
-  category: string;
-  note?: string;
+  icon: string;
+  coverTone?: NoteCoverTone;
+  tags: string[];
+  pinned?: boolean;
+  linkedTaskDate?: string;
+  linkedTaskBlockId?: string;
+  blocks: NoteBlock[];
   createdAt: string;
+  updatedAt: string;
+}
+
+export interface NotesWorkspaceData {
+  pages: NotePage[];
+  activePageId?: string;
 }
 
 export interface BiliEpisodeItem {
@@ -312,6 +355,8 @@ export interface StudioConfig {
   scene: StudySceneId; // 学习场景预设（决定默认文案、示例日程与推荐栏目）
   onboardingCompleted: boolean; // 是否已完成首次新手引导
   customTabs: CustomTabItem[]; // 用户手动添加的自定义栏目
+  /** 左侧边栏项目自定义顺序（存储 NavTab 标识与底部系统项标识，支持上下拖动持久化） */
+  sidebarOrder?: string[];
   startDate: string; // YYYY-MM-DD
   targetDate: string; // YYYY-MM-DD
   dailyMinutes: number; // default 180 (3h)
@@ -328,12 +373,21 @@ export interface StudioConfig {
   showExcluded: boolean;
   appearance: AppearanceConfig;
   ai: AiConfig;
+  /** 插件运行时开关与插件私有设置 */
+  plugins: PluginRuntimeConfig;
+  /** 独立 DSH Bridge 配置（默认关闭，非 DSH 用户无感） */
+  dshBridge: DshBridgeConfig;
 }
 
-export type StudioConfigPatch = Omit<Partial<StudioConfig>, 'ratios' | 'appearance' | 'ai'> & {
+export type StudioConfigPatch = Omit<
+  Partial<StudioConfig>,
+  'ratios' | 'appearance' | 'ai' | 'plugins' | 'dshBridge'
+> & {
   ratios?: Partial<StudioConfig['ratios']>;
   appearance?: Partial<AppearanceConfig>;
   ai?: Partial<AiConfig>;
+  plugins?: Partial<PluginRuntimeConfig>;
+  dshBridge?: Partial<DshBridgeConfig>;
 };
 
 export type TaskBlockType = 'lecture' | 'exercise' | 'drill' | 'review';
@@ -397,6 +451,9 @@ export interface VideoNote {
   timestampSec: number;
   text: string;
   createdAt: string;
+  source?: 'local' | 'bilibili';
+  webUrl?: string;
+  lessonTitle?: string;
 }
 
 export interface ProgressData {
@@ -435,7 +492,9 @@ export interface StudioBootstrap {
   mistakes: MistakeItem[];
   aiMessages: AiChatMessage[];
   customBoards: CustomBoardsData;
-  resources: ResourceLinkItem[];
+  notesWorkspace: NotesWorkspaceData;
+  userPlugins: UserPluginRecord[];
+  dshStatus: DshBridgeStatus;
 }
 
 export interface CaptureRect {
@@ -445,14 +504,15 @@ export interface CaptureRect {
   height: number;
 }
 
-export type CoreNavTab = 'today' | 'video' | 'study' | 'resources' | 'roadmap' | 'mistakes';
-export type NavTab = CoreNavTab | `custom:${string}`;
+export type CoreNavTab = 'plan' | 'notes' | 'video' | 'study' | 'mistakes';
+export type NavTab = CoreNavTab | `custom:${string}` | `plugin:${string}`;
+
+/** 「计划」合并原今日/路线图：今日任务、总览与日历 */
+export type PlanSubTab = 'today' | 'overview' | 'calendar';
 
 export type VideoSubTab = 'local' | 'bilibili';
 
 export type StudySubTab = 'textbook' | 'workbook' | 'drill' | 'answer' | 'reference' | 'all';
-
-export type RoadmapSubTab = 'map' | 'calendar';
 
 export type MistakesFilterTab = 'all' | 'due' | 'unmastered' | 'mastered';
 
@@ -466,6 +526,7 @@ export interface FocusTarget {
   unitId?: string;
   videoId?: string;
   webUrl?: string;
+  seekSec?: number;
   primaryBookId?: string;
   secondaryBookId?: string;
   studySubTab?: StudySubTab;

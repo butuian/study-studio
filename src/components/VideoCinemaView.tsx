@@ -6,23 +6,31 @@
  *   1. 本地视频放映室（支持倍速、快捷键 Space / ← → / [ ]、自动断点续播）；
  *   2. 双层 64×36 Canvas 实时抽帧实现边缘投影扩散氛围光（requestVideoFrameCallback 节流）；
  *   3. 支持「截当前帧问 AI」，直接将高清画面帧与课程上下文发给右侧通用 AI 助手。
+ *   4. B 站 3 层动态环境光 + 专注净化 + 网页课程提取（常驻 Keep-Alive webview）；
+ *   5. 统一时间戳笔记抽屉（本地视频 + B 站双支持，快捷键 N，点击时间戳精准跳回）；
+ *   6. target.seekSec 精准空降（配合时间戳笔记与 DSH Bridge jump-lesson）；
+ *   7. 本地视频临近播完（≥92% / ended）时的克制打卡提示条（勾选并播下一集 / 稍后）；
+ *   8. 本地课程配套讲义一键直达；播放中节流上报 ActiveStudyContext（useStudyContext）。
  * ============================================================================
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   Check,
   CalendarPlus,
   Camera,
   CheckCircle2,
+  Clock3,
   ExternalLink,
   EyeOff,
   Film,
   FolderPlus,
   Globe,
   ListVideo,
+  NotebookPen,
   PanelRightClose,
   PanelRightOpen,
   Pause,
@@ -30,8 +38,10 @@ import {
   RefreshCw,
   SkipForward,
   Sparkles,
+  Trash2,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import type {
   AskAiPayload,
@@ -44,6 +54,7 @@ import type {
   StudioConfig,
   StudySubTab,
   VideoItem,
+  VideoNote,
   VideoSubTab,
 } from '../types/studio';
 import type { ElectronWebviewElement } from '../types/webview';
@@ -54,6 +65,8 @@ import {
   mediaFileUrl,
 } from '../lib/format';
 import { PAGE_COURSE_EXTRACT_SCRIPT, buildBiliAmbientScript } from '../lib/bilibiliAmbient';
+import { studyEventBus } from '../core/eventBus';
+import { useStudyContext } from '../core/studyContext';
 
 export interface VideoCinemaViewProps {
   isVisible: boolean;
@@ -79,6 +92,17 @@ export interface VideoCinemaViewProps {
   onPickFolders: () => void;
   onLoadSampleSchedule?: () => void;
   onOpenBiliImport?: (initialUrl?: string, initialPreview?: BiliCoursePreview | null) => void;
+  /** 统一时间戳笔记：新增一条（本地视频 / B 站 / 通用网页均可） */
+  onAddVideoNote?: (
+    videoId: string,
+    timestampSec: number,
+    text: string,
+    meta?: { source?: 'local' | 'bilibili'; webUrl?: string; lessonTitle?: string },
+  ) => Promise<void> | void;
+  /** 统一时间戳笔记：按 noteId 删除 */
+  onDeleteVideoNote?: (noteId: string) => Promise<void> | void;
+  /** 预留 player-toolbar 插件插槽：渲染在放映室顶部工具栏 */
+  extraToolbarActions?: ReactNode;
 }
 
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -86,6 +110,100 @@ const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 const WEB_SUBTAB_URLS: Record<Exclude<VideoSubTab, 'local'>, string> = {
   bilibili: 'https://www.bilibili.com/',
 };
+
+/** 抓取到的「此刻时间码」快照：在打开笔记面板时冻结，避免输入时漂移 */
+interface CapturedNoteTarget {
+  source: 'local' | 'bilibili';
+  videoId: string;
+  lessonTitle: string;
+  webUrl?: string;
+  timestampSec: number;
+}
+
+/** 去掉 B 站标题常见的后缀噪声（_哔哩哔哩_bilibili 等） */
+function cleanWebTitle(raw: string): string {
+  return raw
+    .replace(/\s*[_\-|]\s*哔哩哔哩.*$/i, '')
+    .replace(/\s*[-|]\s*bilibili.*$/i, '')
+    .trim();
+}
+
+/** 规范化 URL：去掉 hash，仅用于非 BV 网页的稳定笔记归属键 */
+function normalizeWebUrl(raw: string): string {
+  try {
+    const u = new URL(raw.trim());
+    u.hash = '';
+    return u.toString();
+  } catch {
+    return raw.trim();
+  }
+}
+
+/**
+ * 把当前网页地址归一到「课程 / 分集键」：
+ * - B 站视频页：BV 号（第 2 P 起追加 #pN，如 BV1xx411c7mD#p2）；
+ * - 其他网页：规范化 URL。
+ * 同一函数同时用于「写笔记的 videoId」与「读取当前节笔记」，保证读写一致。
+ */
+function deriveWebVideoId(rawUrl: string): string {
+  const url = (rawUrl ?? '').trim();
+  if (!url) return '';
+  const bvMatch =
+    url.match(/\/video\/(BV[0-9A-Za-z]{8,})/i) ?? url.match(/\b(BV[0-9A-Za-z]{8,})\b/);
+  let page = 1;
+  try {
+    const p = Number(new URL(url).searchParams.get('p') ?? '1');
+    if (Number.isFinite(p) && p > 1) page = p;
+  } catch {
+    // 非法 URL 忽略分 P
+  }
+  if (bvMatch) {
+    const bvid = bvMatch[1];
+    return page > 1 ? `${bvid}#p${page}` : bvid;
+  }
+  return normalizeWebUrl(url);
+}
+
+/** 判断两个网页地址是否指向同一视频页（忽略追踪参数与末尾斜杠差异） */
+function isSameWebLocation(a: string, b: string): boolean {
+  try {
+    const ua = new URL(a);
+    const ub = new URL(b);
+    const normPath = (p: string) => p.replace(/\/+$/, '') || '/';
+    if (ua.host !== ub.host || normPath(ua.pathname) !== normPath(ub.pathname)) return false;
+    const pa = ua.searchParams.get('p') ?? '1';
+    const pb = ub.searchParams.get('p') ?? '1';
+    return pa === pb;
+  } catch {
+    return normalizeWebUrl(a) === normalizeWebUrl(b);
+  }
+}
+
+/** 给 webview.executeJavaScript 之类可能悬而未决的 Promise 加上超时兜底 */
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(fallback);
+    }, ms);
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(fallback);
+      },
+    );
+  });
+}
 
 export function VideoCinemaView({
   isVisible,
@@ -106,7 +224,12 @@ export function VideoCinemaView({
   onPickFolders,
   onLoadSampleSchedule,
   onOpenBiliImport,
+  onAddVideoNote,
+  onDeleteVideoNote,
+  extraToolbarActions,
 }: VideoCinemaViewProps) {
+  const { setActiveLesson } = useStudyContext();
+
   const videoMap = useMemo(() => {
     const map = new Map<string, VideoItem>();
     for (const v of catalog.videos) map.set(v.id, v);
@@ -169,6 +292,17 @@ export function VideoCinemaView({
   const webDomReadyRef = useRef(false);
   const lastAmbientDrawRef = useRef(0);
   const lastSavedAtRef = useRef(0);
+  // —— 统一时间戳笔记 / 精准空降 / 播完联动 / 学习上下文上报 ——
+  const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const appliedSeekKeyRef = useRef<string | null>(null);
+  const pendingWebSeekRef = useRef<{ url: string; sec: number; play: boolean } | null>(null);
+  const webSeekTokenRef = useRef(0);
+  const notesPanelOpenRef = useRef(false);
+  const lastContextReportRef = useRef(0);
+  const lastContextKeyRef = useRef('');
+  const webReportAtRef = useRef(0);
+  const webReportKeyRef = useRef('');
+  const completedEventKeyRef = useRef('');
 
   const [webMounted, setWebMounted] = useState(false);
   const [webUrlDraft, setWebUrlDraft] = useState('https://www.bilibili.com/');
@@ -181,9 +315,46 @@ export function VideoCinemaView({
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [currentSec, setCurrentSec] = useState(0);
+  const [sidePanelTab, setSidePanelTab] = useState<'queue' | 'notes'>('queue');
+  const [showSidePanel, setShowSidePanel] = useState(true);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [noteTarget, setNoteTarget] = useState<CapturedNoteTarget | null>(null);
+  const [noteSaving, setNoteSaving] = useState(false);
+  const [nearComplete, setNearComplete] = useState(false);
+  const [completionDismissed, setCompletionDismissed] = useState(false);
+  const [durationSec, setDurationSec] = useState(activeVideo?.durationSec ?? 0);
+  const [playbackRate, setPlaybackRate] = useState<number>(config.playbackSpeed || 1.25);
+  const [ambientEnabled, setAmbientEnabled] = useState<boolean>(
+    () => config.appearance?.cinemaAmbient ?? true,
+  );
+  const [videoError, setVideoError] = useState<string | null>(null);
 
   const isWebMode = activeSubTab !== 'local';
   const biliAmbientStrength = config.appearance?.cinemaAmbientStrength ?? 'standard';
+
+  // 当前 B 站 / 网页课程的稳定归属键（BV 号或规范化 URL），与写入笔记时的 videoId 完全一致
+  const activeWebVideoId = useMemo(() => deriveWebVideoId(webActiveUrl), [webActiveUrl]);
+  const currentNoteKey = isWebMode ? activeWebVideoId : activeVideo?.id ?? '';
+  const lessonNotes = useMemo(() => {
+    const all = progress.notes ?? [];
+    return all
+      .filter((n) => n.videoId === currentNoteKey)
+      .sort(
+        (a, b) =>
+          a.timestampSec - b.timestampSec || (a.createdAt ?? '').localeCompare(b.createdAt ?? ''),
+      );
+  }, [progress.notes, currentNoteKey]);
+
+  // 本地课程单元的配套讲义（优先教材，其次练习册），供工具栏「配套讲义」一键直达
+  const companionBookId = isWebMode
+    ? undefined
+    : activeUnit?.textbookId ?? activeUnit?.workbookId;
+  const companionBookTitle = companionBookId
+    ? catalog.books.find((b) => b.id === companionBookId)?.title
+    : undefined;
+
+  // 侧栏是否正停留在「笔记」页（供切集时自动刷新时间码）
+  notesPanelOpenRef.current = showSidePanel && sidePanelTab === 'notes';
 
   const injectBiliEnhance = useCallback(() => {
     const el = webviewRef.current;
@@ -248,10 +419,14 @@ export function VideoCinemaView({
       if (!webMounted) {
         initialWebSrcRef.current = url;
         pendingWebUrlRef.current = null;
+        webDomReadyRef.current = false;
         setWebMounted(true);
         return;
       }
-      if (webDomReadyRef.current && webviewRef.current) {
+      const wasReady = webDomReadyRef.current && Boolean(webviewRef.current);
+      // 新页面加载完成前标记为未就绪：避免精准 seek / 时间码探针误落到旧页面
+      webDomReadyRef.current = false;
+      if (wasReady && webviewRef.current) {
         pendingWebUrlRef.current = null;
         try {
           void webviewRef.current.loadURL(url).catch(() => {});
@@ -263,6 +438,314 @@ export function VideoCinemaView({
       }
     },
     [webMounted],
+  );
+
+  // ===========================================================================
+  // 统一时间戳笔记 / 精准 seek / 学习上下文上报
+  // ===========================================================================
+
+  /** 读取 B 站 / 网页课程 <video> 的当前秒数、总时长与页面标题 */
+  const probeWebVideo = useCallback(async (): Promise<{
+    sec: number;
+    dur: number;
+    title: string;
+    hasVideo: boolean;
+  }> => {
+    const el = webviewRef.current;
+    if (!el || !webDomReadyRef.current) return { sec: 0, dur: 0, title: '', hasVideo: false };
+    try {
+      const res = await withTimeout(
+        el.executeJavaScript(
+          "(() => { const v = document.querySelector('video'); return { sec: v ? Math.floor(v.currentTime || 0) : 0, dur: v && isFinite(v.duration) ? Math.floor(v.duration || 0) : 0, title: document.title || '', hasVideo: Boolean(v) }; })()",
+          false,
+        ) as Promise<{ sec?: number; dur?: number; title?: string; hasVideo?: boolean } | null>,
+        1600,
+        null,
+      );
+      const secNum = Number(res?.sec ?? 0);
+      const durNum = Number(res?.dur ?? 0);
+      return {
+        sec: Number.isFinite(secNum) && secNum > 0 ? Math.floor(secNum) : 0,
+        dur: Number.isFinite(durNum) && durNum > 0 ? Math.floor(durNum) : 0,
+        title: cleanWebTitle(String(res?.title ?? '')),
+        hasVideo: Boolean(res?.hasVideo),
+      };
+    } catch {
+      return { sec: 0, dur: 0, title: '', hasVideo: false };
+    }
+  }, []);
+
+  /**
+   * 在 B 站 / 网页课程的 webview 内直接定位 <video>.currentTime 并按需播放。
+   * 页面 / 播放器异步就绪时自动重试（约 5.4s 窗口）；新请求会取消旧的重试循环。
+   */
+  const seekWebVideo = useCallback(async (sec: number, play: boolean): Promise<boolean> => {
+    const el = webviewRef.current;
+    if (!el) return false;
+    const safeSec = Math.max(0, Math.floor(Number.isFinite(sec) ? sec : 0));
+    const token = ++webSeekTokenRef.current;
+    const script = `(() => { const v = document.querySelector('video'); if (!v) return false; try { const target = ${safeSec}; if (isFinite(v.duration) && v.duration > 0) { v.currentTime = Math.min(target, Math.max(0, v.duration - 0.3)); } else { v.currentTime = target; } ${
+      play
+        ? "const __p = v.play(); if (__p && typeof __p.catch === 'function') __p.catch(() => {});"
+        : ''
+    } return true; } catch (e) { return false; } })()`;
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      if (token !== webSeekTokenRef.current) return false;
+      if (webDomReadyRef.current) {
+        try {
+          const ok = await withTimeout(
+            el.executeJavaScript(script, play) as Promise<unknown>,
+            1600,
+            false,
+          );
+          if (ok) return true;
+        } catch {
+          // guest 正在跳转，稍后重试
+        }
+      }
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 450));
+    }
+    return false;
+  }, []);
+
+  /** 页面加载完成（或同页空降）后，消费一次待执行的精准 seek（target.seekSec / 跨页笔记） */
+  const flushPendingWebSeek = useCallback(() => {
+    const pending = pendingWebSeekRef.current;
+    if (!pending) return;
+    const el = webviewRef.current;
+    if (!el || !webDomReadyRef.current) return;
+    let cur = '';
+    try {
+      cur = el.getURL();
+    } catch {
+      return;
+    }
+    if (!cur || !isSameWebLocation(cur, pending.url)) return;
+    pendingWebSeekRef.current = null;
+    void seekWebVideo(pending.sec, pending.play);
+  }, [seekWebVideo]);
+
+  /** 打开笔记面板 / 点时间码时：抓取此刻播放秒数并冻结为本次笔记时间戳 */
+  const refreshNoteTarget = useCallback(async () => {
+    if (isWebMode) {
+      let curUrl = webActiveUrl;
+      try {
+        const u = webviewRef.current?.getURL();
+        if (u) curUrl = u;
+      } catch {
+        // keep webActiveUrl fallback
+      }
+      const probe = await probeWebVideo();
+      const id = deriveWebVideoId(curUrl);
+      setNoteTarget({
+        source: 'bilibili',
+        videoId: id || 'web',
+        lessonTitle: probe.title || id || '网页课程',
+        webUrl: curUrl,
+        timestampSec: probe.sec,
+      });
+      return;
+    }
+    if (!activeVideo) {
+      setNoteTarget(null);
+      return;
+    }
+    const v = videoRef.current;
+    setNoteTarget({
+      source: 'local',
+      videoId: activeVideo.id,
+      lessonTitle: activeVideo.title,
+      timestampSec: Math.max(0, Math.floor(v?.currentTime ?? 0)),
+    });
+  }, [isWebMode, webActiveUrl, probeWebVideo, activeVideo]);
+
+  /** 顶部「笔记（N）」按钮与快捷键 N：展开侧栏、切到笔记页并抓取时间码 */
+  const openNotesPanel = useCallback(() => {
+    setShowSidePanel(true);
+    setSidePanelTab('notes');
+    void refreshNoteTarget();
+  }, [refreshNoteTarget]);
+
+  /** 回车 / 点击保存笔记：写入 ProgressData.notes（带来源、URL、课程标题），并发 note:added */
+  const handleSaveNote = useCallback(async () => {
+    const text = noteDraft.trim();
+    if (!text || !noteTarget || noteSaving || !onAddVideoNote) return;
+    setNoteSaving(true);
+    try {
+      await onAddVideoNote(noteTarget.videoId, noteTarget.timestampSec, text, {
+        source: noteTarget.source,
+        webUrl: noteTarget.webUrl,
+        lessonTitle: noteTarget.lessonTitle,
+      });
+      studyEventBus.emit('note:added', {
+        videoId: noteTarget.videoId,
+        timestampSec: noteTarget.timestampSec,
+        text,
+      });
+      setNoteDraft('');
+      // 为下一条笔记重新抓取此刻时间码，输入框保持聚焦
+      void refreshNoteTarget();
+      window.setTimeout(() => noteInputRef.current?.focus(), 0);
+    } catch (error) {
+      console.warn('[VideoCinemaView] 保存时间戳笔记失败：', error);
+    } finally {
+      setNoteSaving(false);
+    }
+  }, [noteDraft, noteTarget, noteSaving, onAddVideoNote, refreshNoteTarget]);
+
+  const handleDeleteNote = useCallback(
+    async (noteId: string) => {
+      if (!onDeleteVideoNote) return;
+      try {
+        await onDeleteVideoNote(noteId);
+      } catch (error) {
+        console.warn('[VideoCinemaView] 删除时间戳笔记失败：', error);
+      }
+    },
+    [onDeleteVideoNote],
+  );
+
+  /** 本地视频精准跳转（设置 currentTime，可选立即播放） */
+  const seekLocalVideo = useCallback(
+    (sec: number, play: boolean) => {
+      const v = videoRef.current;
+      if (!v) return;
+      const rawDur = v.duration;
+      const dur = Number.isFinite(rawDur) && rawDur > 0 ? rawDur : durationSec;
+      const safe = Math.max(0, dur > 0 ? Math.min(sec, Math.max(0, dur - 0.05)) : sec);
+      try {
+        v.currentTime = safe;
+      } catch {
+        // 元数据尚未就绪时忽略，onLoadedMetadata 会再处理 seekSec
+      }
+      setCurrentSec(safe);
+      if (play) void v.play().catch(() => undefined);
+    },
+    [durationSec],
+  );
+
+  /** 点击任意一条时间戳笔记：立刻精准跳回那一秒并播放（本地 / B 站统一） */
+  const seekToNote = useCallback(
+    (note: VideoNote) => {
+      const safeSec = Math.max(0, Math.floor(note.timestampSec || 0));
+      if (isWebMode) {
+        let curUrl = webActiveUrl;
+        try {
+          const u = webviewRef.current?.getURL();
+          if (u) curUrl = u;
+        } catch {
+          // ignore
+        }
+        if (note.webUrl && (!curUrl || !isSameWebLocation(note.webUrl, curUrl))) {
+          // 笔记来自另一页 / 另一分 P：先导航，等 did-finish-load 后再精准定位
+          pendingWebSeekRef.current = { url: note.webUrl, sec: safeSec, play: true };
+          navigateWebview(note.webUrl);
+        } else {
+          void seekWebVideo(safeSec, true);
+        }
+        studyEventBus.emit('lesson:seek', { source: 'bilibili', id: note.videoId, sec: safeSec });
+        return;
+      }
+      if (activeVideo && note.videoId !== activeVideo.id) {
+        const owner = catalog.units.find(
+          (u) =>
+            u.lectureVideoIds.includes(note.videoId) ||
+            u.exerciseVideoIds.includes(note.videoId) ||
+            u.drillVideoIds.includes(note.videoId),
+        );
+        onChangeTarget({
+          mode: 'video',
+          unitId: owner?.id ?? target?.unitId,
+          videoId: note.videoId,
+          seekSec: safeSec,
+          taskDate: target?.taskDate,
+          taskBlockId: target?.taskBlockId,
+        });
+      } else {
+        seekLocalVideo(safeSec, true);
+      }
+      studyEventBus.emit('lesson:seek', { source: 'local', id: note.videoId, sec: safeSec });
+    },
+    [
+      isWebMode,
+      webActiveUrl,
+      navigateWebview,
+      seekWebVideo,
+      activeVideo,
+      catalog.units,
+      onChangeTarget,
+      target,
+      seekLocalVideo,
+    ],
+  );
+
+  /** 本地视频实时上报 ActiveStudyContext（约 2 秒节流；切集 / 播放 / 暂停时强制上报） */
+  const reportLocalLesson = useCallback(
+    (force = false) => {
+      if (isWebMode || !activeVideo) return;
+      const key = `local:${activeVideo.id}`;
+      const now = Date.now();
+      if (
+        !force &&
+        lastContextKeyRef.current === key &&
+        now - lastContextReportRef.current < 2000
+      ) {
+        return;
+      }
+      lastContextKeyRef.current = key;
+      lastContextReportRef.current = now;
+      const v = videoRef.current;
+      const rawDur = v?.duration;
+      const dur =
+        Number.isFinite(rawDur) && rawDur && rawDur > 0 ? rawDur : durationSec || activeVideo.durationSec || 0;
+      setActiveLesson({
+        source: 'local',
+        id: activeVideo.id,
+        title: activeVideo.title,
+        // 本地视频没有公开网址：上报本地文件路径，便于插件 / DSH 定位正在学习的素材
+        url: activeVideo.path,
+        currentSec: Math.max(0, Math.floor(v?.currentTime ?? currentSec ?? 0)),
+        durationSec: Math.max(0, Math.floor(dur)),
+      });
+    },
+    [isWebMode, activeVideo, currentSec, durationSec, setActiveLesson],
+  );
+
+  /** B 站 / 网页课程实时上报 ActiveStudyContext（约 2 秒节流；切集时因 key 变化立即上报） */
+  const reportWebLesson = useCallback(
+    async (force = false) => {
+      if (!isWebMode) return;
+      const el = webviewRef.current;
+      if (!el || !webDomReadyRef.current) return;
+      let curUrl = '';
+      try {
+        curUrl = el.getURL();
+      } catch {
+        return;
+      }
+      if (!curUrl) return;
+      const key = `web:${curUrl}`;
+      const now = Date.now();
+      if (!force && webReportKeyRef.current === key && now - webReportAtRef.current < 2000) {
+        return;
+      }
+      webReportKeyRef.current = key;
+      webReportAtRef.current = now;
+      const probe = await probeWebVideo();
+      // 探针返回时页面已切走：丢弃过期结果
+      if (webReportKeyRef.current !== key) return;
+      if (!probe.hasVideo && probe.dur <= 0) return;
+      const id = deriveWebVideoId(curUrl);
+      setActiveLesson({
+        source: 'bilibili',
+        id,
+        title: probe.title || `B 站 · ${id}`,
+        url: curUrl,
+        currentSec: probe.sec,
+        durationSec: probe.dur,
+      });
+    },
+    [isWebMode, probeWebVideo, setActiveLesson],
   );
 
   // Direct episode jump when clicking a Bilibili/web-linked task from TodayView or Plan!
@@ -315,6 +798,8 @@ export function VideoCinemaView({
       }
       injectBiliEnhance();
       window.setTimeout(() => injectBiliEnhance(), 700);
+      // 页面（重新）加载完成：消费一次 target.seekSec / 跨页笔记带来的精准空降
+      flushPendingWebSeek();
     };
     el.addEventListener('dom-ready', handleReady);
     el.addEventListener('did-finish-load', handleReady);
@@ -326,7 +811,7 @@ export function VideoCinemaView({
       el.removeEventListener('did-navigate', handleNav);
       el.removeEventListener('did-navigate-in-page', handleNav);
     };
-  }, [webMounted, injectBiliEnhance]);
+  }, [webMounted, injectBiliEnhance, flushPendingWebSeek]);
 
   // Live hot-toggle ambient light & focus mode without reloading Bilibili
   useEffect(() => {
@@ -339,13 +824,6 @@ export function VideoCinemaView({
       onSelectSubTab('local');
     }
   }, [target?.videoId, target?.webUrl, onSelectSubTab]);
-  const [durationSec, setDurationSec] = useState(activeVideo?.durationSec ?? 0);
-  const [playbackRate, setPlaybackRate] = useState<number>(config.playbackSpeed || 1.25);
-  const [showQueue, setShowQueue] = useState(true);
-  const [ambientEnabled, setAmbientEnabled] = useState<boolean>(
-    () => config.appearance?.cinemaAmbient ?? true,
-  );
-  const [videoError, setVideoError] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof config.appearance?.cinemaAmbient === 'boolean') {
@@ -359,6 +837,81 @@ export function VideoCinemaView({
       videoRef.current.pause();
     }
   }, [isVisible]);
+
+  // —— target.seekSec 精准空降（B 站 / 网页课程）：同页立即 seek；跨页等 handleReady 后 flush ——
+  useEffect(() => {
+    if (!target?.webUrl) return;
+    const sec = target.seekSec;
+    if (sec === undefined || !Number.isFinite(sec)) {
+      pendingWebSeekRef.current = null;
+      return;
+    }
+    pendingWebSeekRef.current = {
+      url: target.webUrl.trim(),
+      sec: Math.max(0, sec),
+      play: false,
+    };
+    flushPendingWebSeek();
+  }, [target?.webUrl, target?.seekSec, flushPendingWebSeek]);
+
+  // —— target.seekSec 精准空降（本地视频）：已就绪时立即 seek；否则交给 onLoadedMetadata ——
+  useEffect(() => {
+    if (isWebMode || !activeVideo) return;
+    const sec = target?.seekSec;
+    if (sec === undefined || !Number.isFinite(sec)) {
+      appliedSeekKeyRef.current = null;
+      return;
+    }
+    const key = `${activeVideo.id}|${sec}`;
+    if (appliedSeekKeyRef.current === key) return;
+    const v = videoRef.current;
+    if (v && v.readyState >= 1) {
+      appliedSeekKeyRef.current = key;
+      const safe = Math.max(0, sec);
+      try {
+        v.currentTime = safe;
+      } catch {
+        // ignore
+      }
+      setCurrentSec(safe);
+    }
+  }, [isWebMode, activeVideo, target?.seekSec]);
+
+  // —— 切集 / 切任务时重置笔记草稿、播完提示与完成事件去重 ——
+  useEffect(() => {
+    setNoteTarget(null);
+    setNoteDraft('');
+    setNearComplete(false);
+    setCompletionDismissed(false);
+    completedEventKeyRef.current = '';
+    appliedSeekKeyRef.current = null;
+  }, [activeVideo?.id, isWebMode, activeWebVideoId, target?.taskDate, target?.taskBlockId]);
+
+  // 若笔记面板正打开：切集后自动重新抓取新一集的当前时间码
+  useEffect(() => {
+    if (!notesPanelOpenRef.current) return;
+    const timer1 = window.setTimeout(() => {
+      if (notesPanelOpenRef.current) void refreshNoteTarget();
+    }, 150);
+    // B 站站内切集是 SPA 异步换源：视频就绪后再补抓一次，避免停留在旧的秒数
+    const timer2 = window.setTimeout(() => {
+      if (notesPanelOpenRef.current) void refreshNoteTarget();
+    }, 1300);
+    return () => {
+      window.clearTimeout(timer1);
+      window.clearTimeout(timer2);
+    };
+  }, [activeVideo?.id, isWebMode, activeWebVideoId, refreshNoteTarget]);
+
+  // —— B 站 / 网页课程：可见期间约每 2 秒节流上报 ActiveStudyContext ——
+  useEffect(() => {
+    if (!isVisible || !isWebMode || !webMounted) return;
+    void reportWebLesson(false);
+    const timer = window.setInterval(() => {
+      void reportWebLesson(false);
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [isVisible, isWebMode, webMounted, reportWebLesson]);
 
   const drawAmbientFrame = useCallback(
     (force = false) => {
@@ -419,11 +972,29 @@ export function VideoCinemaView({
   }, []);
 
   // Keyboard shortcuts when Screening Room is active
+  // 本地：Space 播放/暂停、← → 快退/快进 5s；本地 + B 站/网页：N 打开时间戳笔记
   useEffect(() => {
     if (!isVisible) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const targetEl = e.target as HTMLElement | null;
+      const tag = targetEl?.tagName;
+      const isEditable =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(targetEl?.isContentEditable);
+      if (isEditable) return;
+      if (
+        (e.key === 'n' || e.key === 'N') &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.isComposing
+      ) {
+        e.preventDefault();
+        openNotesPanel();
+        return;
+      }
       const v = videoRef.current;
       if (!v) return;
       if (e.code === 'Space') {
@@ -439,7 +1010,7 @@ export function VideoCinemaView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isVisible, handleTogglePlay]);
+  }, [isVisible, handleTogglePlay, openNotesPanel]);
 
   const handleCaptureFrameToAi = () => {
     const video = videoRef.current;
@@ -524,8 +1095,364 @@ export function VideoCinemaView({
     };
   }, [schedule.days, target?.taskDate, target?.taskBlockId]);
 
+  /** 播完提示条主按钮：勾选当前任务（若未完成）并切到下一项；没有下一项时仅勾选 */
+  const handleCompleteAndNext = useCallback(() => {
+    if (!activeTaskContext) return;
+    if (!activeTaskContext.block.done) {
+      onToggleTaskDone?.(activeTaskContext.date, activeTaskContext.block.id, true);
+    }
+    setCompletionDismissed(true);
+    if (nextTaskTarget) onChangeTarget(nextTaskTarget);
+  }, [activeTaskContext, nextTaskTarget, onToggleTaskDone, onChangeTarget]);
+
+  const showCompletionPrompt =
+    !isWebMode &&
+    Boolean(activeVideo) &&
+    nearComplete &&
+    Boolean(activeTaskContext) &&
+    !activeTaskContext?.block.done &&
+    !completionDismissed;
+
+  // ---------------------------------------------------------------------------
+  // 本地视频事件处理器（续播 / 精准 seek / 播完联动 / 上下文上报）
+  // ---------------------------------------------------------------------------
+  const handleLocalLoadedMetadata = (v: HTMLVideoElement) => {
+    if (!activeVideo) return;
+    setVideoError(null);
+    const safeDur =
+      Number.isFinite(v.duration) && v.duration > 0 ? v.duration : activeVideo.durationSec || 0;
+    setDurationSec(safeDur);
+    v.playbackRate = playbackRate;
+
+    const seekSec = target?.seekSec;
+    if (seekSec !== undefined && Number.isFinite(seekSec)) {
+      // 精准空降优先于断点续播（时间戳笔记 / DSH Bridge jump-lesson）
+      const safe = Math.max(0, Math.min(seekSec, safeDur > 0 ? Math.max(0, safeDur - 0.05) : seekSec));
+      appliedSeekKeyRef.current = `${activeVideo.id}|${seekSec}`;
+      try {
+        v.currentTime = safe;
+        setCurrentSec(safe);
+      } catch {
+        // ignore
+      }
+    } else {
+      const saved = progress.videoPositions[activeVideo.id];
+      if (saved && saved.currentSec > 3 && saved.currentSec < (safeDur || Infinity) - 8) {
+        v.currentTime = saved.currentSec;
+      }
+    }
+    reportLocalLesson(true);
+  };
+
+  const handleLocalPlay = () => {
+    setIsPlaying(true);
+    drawAmbientFrame(true);
+    reportLocalLesson(true);
+  };
+
+  const handleLocalPause = (v: HTMLVideoElement) => {
+    if (!activeVideo) return;
+    setIsPlaying(false);
+    drawAmbientFrame(true);
+    const rawDur = v.duration;
+    onSaveVideoProgress(
+      activeVideo.id,
+      v.currentTime,
+      Number.isFinite(rawDur) && rawDur > 0 ? rawDur : durationSec,
+    );
+    reportLocalLesson(true);
+  };
+
+  const handleLocalTimeUpdate = (v: HTMLVideoElement) => {
+    if (!activeVideo) return;
+    const cur = v.currentTime;
+    const rawDur = v.duration;
+    const dur = Number.isFinite(rawDur) && rawDur > 0 ? rawDur : durationSec;
+    setCurrentSec(cur);
+    const now = Date.now();
+    if (now - lastSavedAtRef.current > 8000) {
+      lastSavedAtRef.current = now;
+      onSaveVideoProgress(activeVideo.id, cur, dur);
+    }
+    // 约 2 秒节流上报 ActiveStudyContext
+    reportLocalLesson(false);
+
+    // 播完联动：进度 ≥ 92% 时进入「即将看完」状态（只显示克制提示条，绝不自动跳转）
+    const ratio = dur > 0 ? cur / dur : 0;
+    const reachedEnd = ratio >= 0.92 || v.ended;
+    setNearComplete((prev) => (prev === reachedEnd ? prev : reachedEnd));
+    if (reachedEnd) {
+      const eventKey = `${activeVideo.id}|${target?.taskDate ?? ''}|${target?.taskBlockId ?? ''}`;
+      if (completedEventKeyRef.current !== eventKey) {
+        completedEventKeyRef.current = eventKey;
+        studyEventBus.emit('lesson:completed', {
+          source: 'local',
+          id: activeVideo.id,
+          title: activeVideo.title,
+          taskDate: target?.taskDate,
+          taskBlockId: target?.taskBlockId,
+        });
+      }
+    }
+  };
+
+  const handleLocalEnded = (v: HTMLVideoElement) => {
+    if (!activeVideo) return;
+    setIsPlaying(false);
+    setNearComplete(true);
+    const rawDur = v.duration;
+    const dur = Number.isFinite(rawDur) && rawDur > 0 ? rawDur : durationSec;
+    onSaveVideoProgress(activeVideo.id, dur, dur, true);
+    reportLocalLesson(true);
+    const eventKey = `${activeVideo.id}|${target?.taskDate ?? ''}|${target?.taskBlockId ?? ''}`;
+    if (completedEventKeyRef.current !== eventKey) {
+      completedEventKeyRef.current = eventKey;
+      studyEventBus.emit('lesson:completed', {
+        source: 'local',
+        id: activeVideo.id,
+        title: activeVideo.title,
+        taskDate: target?.taskDate,
+        taskBlockId: target?.taskBlockId,
+      });
+    }
+  };
+
   const pct = durationSec > 0 ? Math.min(100, (currentSec / durationSec) * 100) : 0;
   const showAmbient = ambientEnabled && !isWebMode && Boolean(activeVideo);
+
+  /** 右侧轻侧栏：本地模式 = 选集 / 时间戳笔记；B 站 / 网页模式 = 时间戳笔记 */
+  const renderSideAside = (withQueue: boolean) => {
+    const effectiveTab: 'queue' | 'notes' = withQueue ? sidePanelTab : 'notes';
+    const glassClass = ambientEnabled && !isWebMode ? 'cinema-glass' : 'glass-panel';
+    const currentLocalId = activeVideo?.id;
+    return (
+      <aside
+        className={`relative z-10 flex w-76 shrink-0 flex-col overflow-hidden rounded-[16px] ${glassClass}`}
+      >
+        {/* Panel header: queue / notes tabs + close */}
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2.5">
+          <div className="soft-pill-inset inline-flex items-center gap-0.5 rounded-full p-0.5">
+            {withQueue && (
+              <button
+                type="button"
+                onClick={() => setSidePanelTab('queue')}
+                aria-pressed={effectiveTab === 'queue'}
+                className={`pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] ${
+                  effectiveTab === 'queue'
+                    ? 'soft-pill-raised font-semibold'
+                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                <ListVideo className="h-3 w-3" />
+                <span>选集</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setSidePanelTab('notes');
+                void refreshNoteTarget();
+              }}
+              aria-pressed={effectiveTab === 'notes'}
+              className={`pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] tabular-nums ${
+                effectiveTab === 'notes'
+                  ? 'soft-pill-raised font-semibold'
+                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              <NotebookPen className="h-3 w-3" />
+              <span>笔记 {lessonNotes.length}</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (isWebMode) setSidePanelTab('queue');
+              else setShowSidePanel(false);
+            }}
+            className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+            title="收起侧栏"
+            aria-label="收起侧栏"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {effectiveTab === 'queue' && withQueue ? (
+          <>
+            <div className="flex items-center justify-between px-4 pb-1 pt-3 text-[11px] text-[var(--ink-muted)]">
+              <span>本单元视频队列</span>
+              <span className="tabular-nums">{queueItems.length} 节</span>
+            </div>
+            <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
+              {queueItems.map(({ video, badge, toneBg, toneFg }) => {
+                const isCurrent = video.id === currentLocalId;
+                const vp = progress.videoPositions[video.id];
+                const vPct =
+                  vp && vp.durationSec > 0
+                    ? Math.min(100, Math.round((vp.currentSec / vp.durationSec) * 100))
+                    : 0;
+                return (
+                  <button
+                    key={video.id}
+                    type="button"
+                    onClick={() =>
+                      onChangeTarget({
+                        mode: 'video',
+                        unitId: activeUnit?.id,
+                        videoId: video.id,
+                        primaryBookId: target?.primaryBookId,
+                        studySubTab: target?.studySubTab,
+                        taskDate: target?.taskDate,
+                        taskBlockId: target?.taskBlockId,
+                      })
+                    }
+                    className="pressable flex w-full cursor-pointer flex-col gap-1.5 rounded-[12px] p-2.5 text-left"
+                    style={{
+                      backgroundColor: isCurrent ? 'var(--sidebar-active)' : 'transparent',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="rounded-full px-2 py-0.5 text-[10.5px] font-medium"
+                        style={{ backgroundColor: toneBg, color: toneFg }}
+                      >
+                        {badge}
+                      </span>
+                      <span className="tabular-nums text-[11px] text-[var(--ink-muted)]">
+                        {video.durationSec > 0 ? formatDurationLabel(video.durationSec) : ''}
+                        {vp?.completed ? ' ✓' : vPct > 0 ? ` · ${vPct}%` : ''}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {vp?.completed && (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--tone-sage)]" />
+                      )}
+                      <p className="truncate text-[12.5px] font-medium text-[var(--ink-primary)]">
+                        {video.title}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col">
+            {/* Timestamp composer */}
+            <div className="shrink-0 space-y-2 border-b border-[var(--border-subtle)] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[var(--ink-muted)]">抓取此刻时间码</span>
+                <button
+                  type="button"
+                  onClick={() => void refreshNoteTarget()}
+                  className="pressable inline-flex cursor-pointer items-center gap-1 rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--ink-primary)] hover:bg-[var(--sidebar-active)]"
+                  title="重新抓取当前播放时间"
+                >
+                  <Clock3 className="h-3 w-3" />
+                  <span>{noteTarget ? formatTimecode(noteTarget.timestampSec) : '抓取时间'}</span>
+                </button>
+              </div>
+              <textarea
+                ref={noteInputRef}
+                value={noteDraft}
+                onChange={(e) => setNoteDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void handleSaveNote();
+                  }
+                }}
+                rows={2}
+                placeholder={
+                  noteTarget
+                    ? `在 ${formatTimecode(noteTarget.timestampSec)} 记下重点…（Enter 保存，Shift+Enter 换行）`
+                    : '点击右上角时间码，抓取当前播放位置…'
+                }
+                className="soft-pill-inset w-full resize-none px-3 py-2 text-[12.5px] leading-relaxed text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]"
+                style={{ borderRadius: 12 }}
+                aria-label="时间戳笔记内容"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className="min-w-0 flex-1 truncate text-[11px] text-[var(--ink-muted)]"
+                  title={noteTarget?.lessonTitle}
+                >
+                  {noteTarget ? noteTarget.lessonTitle : '等待视频就绪…'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveNote()}
+                  disabled={!noteDraft.trim() || !noteTarget || noteSaving || !onAddVideoNote}
+                  className="cta-pill pressable inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 px-3 text-[11.5px] disabled:cursor-not-allowed disabled:opacity-40"
+                  title={onAddVideoNote ? '保存笔记（Enter）' : '笔记保存回调尚未接入'}
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  <span>{noteSaving ? '保存中…' : '保存笔记'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Timestamp notes of current lesson */}
+            <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
+              {lessonNotes.length === 0 ? (
+                <div className="flex h-full min-h-[140px] flex-col items-center justify-center gap-2 px-4 text-center">
+                  <NotebookPen className="h-5 w-5 text-[var(--ink-muted)]" />
+                  <p className="text-[12px] leading-relaxed text-[var(--ink-muted)]">
+                    这一节还没有笔记。
+                    <br />
+                    按 N 或点上方时间码，把重点钉在这一秒。
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {lessonNotes.map((note) => (
+                    <div
+                      key={note.id}
+                      className="group soft-pill-inset flex items-start gap-2 px-2.5 py-2"
+                      style={{ borderRadius: 12 }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => seekToNote(note)}
+                        className="pressable soft-pill-raised inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 px-2 text-[10.5px] font-semibold tabular-nums"
+                        title="跳回这一秒并播放"
+                      >
+                        <Play className="h-2.5 w-2.5 translate-x-[0.5px]" />
+                        {formatTimecode(note.timestampSec)}
+                      </button>
+                      <p
+                        className="min-w-0 flex-1 whitespace-pre-wrap break-words pt-0.5 text-[12px] leading-relaxed text-[var(--ink-primary)]"
+                        title={note.createdAt ? new Date(note.createdAt).toLocaleString() : undefined}
+                      >
+                        {note.text}
+                      </p>
+                      {onDeleteVideoNote && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteNote(note.id)}
+                          className="pressable mt-0.5 flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] opacity-0 transition-opacity hover:bg-[var(--surface-subtle)] hover:text-[var(--tone-terracotta)] focus:opacity-100 group-hover:opacity-100"
+                          title="删除笔记"
+                          aria-label="删除笔记"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="shrink-0 border-t border-[var(--border-subtle)] px-3 py-2 text-[10.5px] text-[var(--ink-muted)]">
+              仅显示本节（{isWebMode ? 'B 站 / 网页' : '本地视频'}）的时间戳笔记 · 共{' '}
+              {lessonNotes.length} 条
+            </div>
+          </div>
+        )}
+      </aside>
+    );
+  };
 
   return (
     <div className="relative flex h-full min-h-0 flex-1 flex-col gap-3 overflow-hidden p-4">
@@ -623,13 +1550,16 @@ export function VideoCinemaView({
                   const nextUnit = catalog.units.find((u) => u.id === e.target.value);
                   if (!nextUnit) return;
                   onChangeTarget({
-                    ...target,
                     mode: 'video',
                     unitId: nextUnit.id,
                     videoId:
                       nextUnit.lectureVideoIds[0] ??
                       nextUnit.exerciseVideoIds[0] ??
                       nextUnit.drillVideoIds[0],
+                    primaryBookId: target?.primaryBookId,
+                    studySubTab: target?.studySubTab,
+                    taskDate: target?.taskDate,
+                    taskBlockId: target?.taskBlockId,
                   });
                 }}
                 className="soft-pill-inset max-w-[340px] cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-semibold outline-none"
@@ -647,14 +1577,66 @@ export function VideoCinemaView({
             )}
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {extraToolbarActions && (
+              <span className="inline-flex shrink-0 items-center gap-1.5">{extraToolbarActions}</span>
+            )}
+
+            {companionBookId ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onJumpToStudy(
+                      activeUnit?.id,
+                      activeUnit?.textbookId ? 'textbook' : 'workbook',
+                      companionBookId,
+                    )
+                  }
+                  className="cta-secondary pressable inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 px-3 text-xs"
+                  title={
+                    companionBookTitle
+                      ? `一键打开配套讲义：${companionBookTitle}`
+                      : '一键打开配套讲义'
+                  }
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  <span>配套讲义</span>
+                  <ArrowRight className="h-3 w-3" />
+                </button>
+                {activeUnit?.textbookId && activeUnit?.workbookId && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onJumpToStudy(activeUnit.id, 'workbook', activeUnit.workbookId)
+                    }
+                    className="pressable inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                    title="打开本单元配套练习册"
+                  >
+                    <span>练习册</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onJumpToStudy(activeUnit?.id, 'textbook')}
+                className="pressable inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              >
+                <span>去配套资料</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={() => onJumpToStudy(activeUnit?.id, 'textbook')}
-              className="pressable inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              onClick={openNotesPanel}
+              className="pressable soft-pill-inset inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium text-[var(--ink-primary)]"
+              title="打开本节时间戳笔记（快捷键 N）"
+              aria-label={`打开时间戳笔记，当前 ${lessonNotes.length} 条`}
             >
-              <span>去配套资料</span>
-              <ArrowRight className="h-3.5 w-3.5" />
+              <NotebookPen className="h-3.5 w-3.5" />
+              <span className="tabular-nums">笔记（{lessonNotes.length}）</span>
             </button>
 
             <span className="h-3.5 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
@@ -679,11 +1661,16 @@ export function VideoCinemaView({
 
             <button
               type="button"
-              onClick={() => setShowQueue((v) => !v)}
+              onClick={() => setShowSidePanel((v) => !v)}
               className="pressable btn-ghost flex h-8 w-8 cursor-pointer items-center justify-center rounded-full"
-              title={showQueue ? '收起视频队列' : '展开视频队列'}
+              title={showSidePanel ? '收起侧栏（选集 / 笔记）' : '展开侧栏（选集 / 笔记）'}
+              aria-pressed={showSidePanel}
             >
-              {showQueue ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
+              {showSidePanel ? (
+                <PanelRightClose className="h-4 w-4" />
+              ) : (
+                <PanelRightOpen className="h-4 w-4" />
+              )}
             </button>
           </div>
         </header>
@@ -692,11 +1679,12 @@ export function VideoCinemaView({
       {/* Keep-Alive Web Player Stage (bilibili — stays alive across page switches!) */}
       {webMounted && (
         <div
-          className={`relative z-10 min-h-0 flex-1 flex-col gap-2.5 overflow-hidden ${
+          className={`relative z-10 min-h-0 flex-1 gap-2.5 overflow-hidden ${
             isWebMode ? 'flex' : 'hidden'
           }`}
         >
-          <header className="glass-panel flex shrink-0 items-center gap-1.5 rounded-[14px] px-3 py-2">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5">
+          <header className="glass-panel flex shrink-0 flex-wrap items-center gap-1.5 rounded-[14px] px-3 py-2">
             <button
               type="button"
               onClick={() => webviewRef.current?.goBack()}
@@ -781,6 +1769,19 @@ export function VideoCinemaView({
             )}
             <button
               type="button"
+              onClick={openNotesPanel}
+              className="pressable soft-pill-inset inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] text-[var(--ink-primary)]"
+              title="记录当前 B 站 / 网页播放时间戳笔记（快捷键 N）"
+              aria-label={`打开时间戳笔记，当前 ${lessonNotes.length} 条`}
+            >
+              <NotebookPen className="h-3 w-3" />
+              <span className="tabular-nums">笔记（{lessonNotes.length}）</span>
+            </button>
+            {extraToolbarActions && (
+              <span className="inline-flex shrink-0 items-center gap-1.5">{extraToolbarActions}</span>
+            )}
+            <button
+              type="button"
               onClick={handleCaptureWebFrame}
               className="cta-pill pressable inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1.5 px-3 text-xs"
             >
@@ -808,6 +1809,8 @@ export function VideoCinemaView({
               className="h-full w-full border-0"
             />
           </div>
+          </div>
+          {isWebMode && showSidePanel && sidePanelTab === 'notes' && renderSideAside(false)}
         </div>
       )}
 
@@ -885,51 +1888,52 @@ export function VideoCinemaView({
                 onClick={handleTogglePlay}
                 onLoadedData={() => drawAmbientFrame(true)}
                 onSeeked={() => drawAmbientFrame(true)}
-                onLoadedMetadata={(e) => {
-                  const v = e.currentTarget;
-                  setVideoError(null);
-                  const safeDur =
-                    Number.isFinite(v.duration) && v.duration > 0
-                      ? v.duration
-                      : activeVideo.durationSec || 0;
-                  setDurationSec(safeDur);
-                  v.playbackRate = playbackRate;
-                  const saved = progress.videoPositions[activeVideo.id];
-                  if (saved && saved.currentSec > 3 && saved.currentSec < (safeDur || Infinity) - 8) {
-                    v.currentTime = saved.currentSec;
-                  }
-                }}
-                onPlay={() => {
-                  setIsPlaying(true);
-                  drawAmbientFrame(true);
-                }}
-                onPause={(e) => {
-                  setIsPlaying(false);
-                  drawAmbientFrame(true);
-                  const rawDur = e.currentTarget.duration;
-                  onSaveVideoProgress(
-                    activeVideo.id,
-                    e.currentTarget.currentTime,
-                    Number.isFinite(rawDur) && rawDur > 0 ? rawDur : durationSec,
-                  );
-                }}
-                onTimeUpdate={(e) => {
-                  const cur = e.currentTarget.currentTime;
-                  const rawDur = e.currentTarget.duration;
-                  const dur = Number.isFinite(rawDur) && rawDur > 0 ? rawDur : durationSec;
-                  setCurrentSec(cur);
-                  const now = Date.now();
-                  if (now - lastSavedAtRef.current > 8000) {
-                    lastSavedAtRef.current = now;
-                    onSaveVideoProgress(activeVideo.id, cur, dur);
-                  }
-                }}
+                onLoadedMetadata={(e) => handleLocalLoadedMetadata(e.currentTarget)}
+                onPlay={handleLocalPlay}
+                onPause={(e) => handleLocalPause(e.currentTarget)}
+                onTimeUpdate={(e) => handleLocalTimeUpdate(e.currentTarget)}
+                onEnded={(e) => handleLocalEnded(e.currentTarget)}
                 onError={() => setVideoError('无法播放该本地视频文件，请确认路径有效且编码受支持。')}
               />
 
               <div className="pointer-events-none absolute top-3 left-3 rounded-full bg-black/60 px-3 py-1 text-[11.5px] font-medium text-white/90 backdrop-blur-md">
                 {activeVideo.title}
               </div>
+
+              {/* 播完联动：≥92% / ended 时在画面底部浮出的克制提示条（绝不自动强制跳转） */}
+              {showCompletionPrompt && activeTaskContext && (
+                <div
+                  role="status"
+                  className="cinema-glass absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 flex-wrap items-center justify-center gap-x-2 gap-y-1.5 rounded-full px-3.5 py-2 text-[12px]"
+                >
+                  <span className="font-semibold text-[var(--ink-primary)]">本节即将看完</span>
+                  <span className="text-[var(--ink-muted)]" aria-hidden="true">
+                    ·
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCompleteAndNext}
+                    className="cta-pill pressable inline-flex h-7.5 cursor-pointer items-center gap-1.5 px-3.5 text-[11.5px]"
+                    title={
+                      nextTaskTarget
+                        ? '勾选当前任务完成，并直接播放下一项计划视频'
+                        : '勾选当前任务完成'
+                    }
+                  >
+                    <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+                    <span>{nextTaskTarget ? '勾选任务并播下一集' : '勾选任务完成'}</span>
+                    {nextTaskTarget && <SkipForward className="h-3 w-3" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCompletionDismissed(true)}
+                    className="pressable inline-flex h-7.5 cursor-pointer items-center rounded-full px-2.5 text-[11.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                    title="先不打卡，继续按自己的节奏学习"
+                  >
+                    稍后
+                  </button>
+                </div>
+              )}
 
               {videoError && (
                 <div className="absolute inset-0 flex items-center justify-center bg-black/75 p-6 text-center text-sm text-white/90">
@@ -1029,69 +2033,8 @@ export function VideoCinemaView({
           </div>
         </div>
 
-        {/* Right Queue */}
-        {showQueue && (
-          <aside
-            className={`relative z-10 flex w-76 shrink-0 flex-col overflow-hidden rounded-[16px] ${
-              ambientEnabled ? 'cinema-glass' : 'glass-panel'
-            }`}
-          >
-            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
-              <span className="flex items-center gap-2 text-xs font-semibold text-[var(--ink-primary)]">
-                <ListVideo className="h-3.5 w-3.5" />
-                <span>本单元视频队列</span>
-              </span>
-              <span className="tabular-nums text-[11px] text-[var(--ink-muted)]">
-                {queueItems.length} 节
-              </span>
-            </div>
-
-            <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
-              {queueItems.map(({ video, badge, toneBg, toneFg }) => {
-                const isCurrent = video.id === activeVideo.id;
-                const vp = progress.videoPositions[video.id];
-                const vPct =
-                  vp && vp.durationSec > 0
-                    ? Math.min(100, Math.round((vp.currentSec / vp.durationSec) * 100))
-                    : 0;
-                return (
-                  <button
-                    key={video.id}
-                    type="button"
-                    onClick={() =>
-                      onChangeTarget({ ...target, mode: 'video', unitId: activeUnit?.id, videoId: video.id })
-                    }
-                    className="pressable flex w-full cursor-pointer flex-col gap-1.5 rounded-[12px] p-2.5 text-left"
-                    style={{
-                      backgroundColor: isCurrent ? 'var(--sidebar-active)' : 'transparent',
-                    }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className="rounded-full px-2 py-0.5 text-[10.5px] font-medium"
-                        style={{ backgroundColor: toneBg, color: toneFg }}
-                      >
-                        {badge}
-                      </span>
-                      <span className="tabular-nums text-[11px] text-[var(--ink-muted)]">
-                        {video.durationSec > 0 ? formatDurationLabel(video.durationSec) : ''}
-                        {vp?.completed ? ' ✓' : vPct > 0 ? ` · ${vPct}%` : ''}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {vp?.completed && (
-                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--tone-sage)]" />
-                      )}
-                      <p className="truncate text-[12.5px] font-medium text-[var(--ink-primary)]">
-                        {video.title}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </aside>
-        )}
+        {/* Right Side Panel: Queue + Timestamp Notes (tabbed) */}
+        {showSidePanel && renderSideAside(true)}
       </div>
       )}
     </div>

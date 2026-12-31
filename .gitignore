@@ -9,6 +9,7 @@ release/
 # Local user data & personal study progress (NEVER commit!)
 data/
 .tmp/
+.tmp-build/
 .electron-cache/
 .electron-userdata/
 .npm-cache/

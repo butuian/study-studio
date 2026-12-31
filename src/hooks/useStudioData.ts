@@ -18,18 +18,24 @@ import type {
   CustomBoardCard,
   CustomBoardsData,
   CustomTabItem,
+  DshBridgeConfig,
+  DshBridgeStatus,
+  FileImportSummary,
   MistakeItem,
+  NotesWorkspaceData,
   ProgressData,
-  ResourceLinkItem,
   ScheduleData,
   ScheduleMutationAction,
   StudioConfig,
   StudioConfigPatch,
   StudySceneId,
+  TaskImportCommitOptions,
   ThemeMode,
+  UserPluginRecord,
 } from '../types/studio';
 import { applyAppearanceToDocument, DEFAULT_APPEARANCE } from '../lib/appearance';
 import { getSceneMeta } from '../lib/scenes';
+import { pluginRegistry } from '../core/pluginRegistry';
 
 export type ResolvedTheme = 'paper' | 'ink';
 
@@ -58,24 +64,40 @@ export interface StudioDataState {
   mistakes: MistakeItem[];
   aiMessages: AiChatMessage[];
   customBoards: CustomBoardsData;
-  resources: ResourceLinkItem[];
+  notesWorkspace: NotesWorkspaceData;
+  userPlugins: UserPluginRecord[];
+  dshStatus: DshBridgeStatus | null;
   resolvedTheme: ResolvedTheme;
   schedulePulseKey: number;
-  pickAndAddFolders: () => Promise<void>;
+  pickAndAddFolders: () => Promise<CatalogData | null>;
   pickAndImportScheduleFile: () => Promise<boolean>;
   removeFolder: (folderPath: string) => Promise<void>;
   rescan: () => Promise<void>;
   loadSampleSchedule: () => Promise<void>;
   importScheduleJson: (rawJson: string) => Promise<boolean>;
   importBiliCourseSchedule: (options: BiliScheduleImportOptions) => Promise<boolean>;
+  importTaskDraft: (options: TaskImportCommitOptions) => Promise<boolean>;
+  importFiles: (filePaths: string[]) => Promise<FileImportSummary | null>;
+  pickAndImportFiles: (
+    filterKind?: 'any' | 'pdf' | 'plan' | 'image',
+  ) => Promise<FileImportSummary | null>;
   reloadAll: () => Promise<void>;
+  refreshProgressAndMistakes: () => Promise<void>;
   mutateSchedule: (action: ScheduleMutationAction, toastLabel?: string) => Promise<void>;
   updateConfig: (patch: StudioConfigPatch, regenerateSchedule?: boolean) => Promise<void>;
   applyScenePreset: (scene: StudySceneId, includeRecommendedTabs?: boolean) => Promise<void>;
   addCustomTab: (tab: Omit<CustomTabItem, 'id'>) => Promise<CustomTabItem | null>;
   removeCustomTab: (tabId: string) => Promise<void>;
   saveCustomBoard: (tabId: string, cards: CustomBoardCard[]) => Promise<void>;
-  saveResources: (items: ResourceLinkItem[]) => Promise<void>;
+  saveNotesWorkspace: (data: NotesWorkspaceData) => Promise<void>;
+  exportNoteMarkdown: (title: string, markdown: string) => Promise<string | null>;
+  setPluginEnabled: (pluginId: string, enabled: boolean) => Promise<void>;
+  reloadUserPlugins: () => Promise<void>;
+  deleteUserPlugin: (pluginId: string) => Promise<void>;
+  refreshDshStatus: () => Promise<DshBridgeStatus | null>;
+  updateDshBridge: (patch: Partial<DshBridgeConfig>) => Promise<void>;
+  installDshSkill: () => Promise<{ installed: boolean; skillPath: string; mcpScriptPath: string }>;
+  uninstallDshSkill: () => Promise<{ removed: boolean }>;
   toggleBlockDone: (date: string, blockId: string, done: boolean, actualMin?: number) => Promise<void>;
   toggleLowEnergy: (date: string, enable: boolean) => Promise<void>;
   undoSchedule: () => Promise<void>;
@@ -86,7 +108,12 @@ export interface StudioDataState {
     completed?: boolean,
   ) => Promise<void>;
   savePdfPage: (bookId: string, page: number) => Promise<void>;
-  addVideoNote: (videoId: string, timestampSec: number, text: string) => Promise<void>;
+  addVideoNote: (
+    videoId: string,
+    timestampSec: number,
+    text: string,
+    meta?: { source?: 'local' | 'bilibili'; webUrl?: string; lessonTitle?: string },
+  ) => Promise<void>;
   deleteVideoNote: (noteId: string) => Promise<void>;
   addFocusSeconds: (date: string, deltaSec: number) => Promise<void>;
   addMistake: (item: NewMistakeInput) => Promise<void>;
@@ -115,9 +142,20 @@ export function useStudioData(): StudioDataState {
   const [mistakes, setMistakes] = useState<MistakeItem[]>([]);
   const [aiMessages, setAiMessages] = useState<AiChatMessage[]>([]);
   const [customBoards, setCustomBoards] = useState<CustomBoardsData>({});
-  const [resources, setResources] = useState<ResourceLinkItem[]>([]);
+  const [notesWorkspace, setNotesWorkspace] = useState<NotesWorkspaceData>({ pages: [] });
+  const [userPlugins, setUserPlugins] = useState<UserPluginRecord[]>([]);
+  const [dshStatus, setDshStatus] = useState<DshBridgeStatus | null>(null);
   const [schedulePulseKey, setSchedulePulseKey] = useState(0);
   const [clockTick, setClockTick] = useState(0);
+  /** 供外部事件 / 回调同步读取最新的用户插件快照，保证注册表始终与主进程一致 */
+  const userPluginsRef = useRef<UserPluginRecord[]>([]);
+
+  const applyUserPlugins = useCallback((records: UserPluginRecord[]) => {
+    const list = Array.isArray(records) ? records : [];
+    userPluginsRef.current = list;
+    setUserPlugins(list);
+    pluginRegistry.syncUserPlugins(list);
+  }, []);
 
   const themeMode: ThemeMode = config?.theme ?? 'ink';
 
@@ -169,7 +207,9 @@ export function useStudioData(): StudioDataState {
         setMistakes(boot.mistakes);
         setAiMessages(boot.aiMessages ?? []);
         setCustomBoards(boot.customBoards ?? {});
-        setResources(boot.resources ?? []);
+        setNotesWorkspace(boot.notesWorkspace ?? { pages: [] });
+        applyUserPlugins(boot.userPlugins ?? []);
+        setDshStatus(boot.dshStatus ?? null);
         setLoading(false);
       })
       .catch((err) => {
@@ -181,6 +221,7 @@ export function useStudioData(): StudioDataState {
     const unsubSchedule = window.study.onScheduleExternalUpdate((payload) => {
       if (!active) return;
       setConfig(payload.config);
+      pluginRegistry.syncUserPlugins(userPluginsRef.current);
       setSchedule((prev) => {
         const changed = !prev || prev.updatedAt !== payload.schedule.updatedAt;
         if (changed) {
@@ -196,11 +237,26 @@ export function useStudioData(): StudioDataState {
       });
     });
 
+    let unsubPlugins: (() => void) | undefined;
+    try {
+      unsubPlugins = window.study.onPluginsChanged((records) => {
+        if (!active) return;
+        applyUserPlugins(records);
+      });
+    } catch {
+      unsubPlugins = undefined;
+    }
+
     return () => {
       active = false;
       unsubSchedule();
+      try {
+        unsubPlugins?.();
+      } catch {
+        // ignore
+      }
     };
-  }, []);
+  }, [applyUserPlugins]);
 
   const updateConfig = useCallback(
     async (patch: StudioConfigPatch, regenerateSchedule = false) => {
@@ -214,6 +270,21 @@ export function useStudioData(): StudioDataState {
             ? { ...DEFAULT_APPEARANCE, ...prev.appearance, ...patch.appearance }
             : prev.appearance,
           ai: patch.ai ? { ...prev.ai, ...patch.ai } : prev.ai,
+          plugins: patch.plugins
+            ? {
+                ...prev.plugins,
+                ...patch.plugins,
+                enabledPlugins: patch.plugins.enabledPlugins
+                  ? { ...prev.plugins.enabledPlugins, ...patch.plugins.enabledPlugins }
+                  : prev.plugins.enabledPlugins,
+                pluginSettings: patch.plugins.pluginSettings
+                  ? { ...prev.plugins.pluginSettings, ...patch.plugins.pluginSettings }
+                  : prev.plugins.pluginSettings,
+              }
+            : prev.plugins,
+          dshBridge: patch.dshBridge
+            ? { ...prev.dshBridge, ...patch.dshBridge }
+            : prev.dshBridge,
         };
       });
       const res = await window.study.updateConfig(patch, regenerateSchedule);
@@ -228,9 +299,9 @@ export function useStudioData(): StudioDataState {
     [],
   );
 
-  const pickAndAddFolders = useCallback(async () => {
+  const pickAndAddFolders = useCallback(async (): Promise<CatalogData | null> => {
     const picked = await window.study.pickStudyFolders();
-    if (!picked.length) return;
+    if (!picked.length) return null;
     const prevRoots = config?.roots ?? [];
     const merged = Array.from(new Set([...prevRoots, ...picked]));
     const res = await window.study.updateConfig({ roots: merged }, true);
@@ -242,6 +313,7 @@ export function useStudioData(): StudioDataState {
     toast.success(
       `已导入：${boot.catalog.stats.videoCount} 节视频 · ${boot.catalog.stats.bookCount} 份 PDF`,
     );
+    return boot.catalog;
   }, [config?.roots]);
 
   const removeFolder = useCallback(
@@ -279,8 +351,16 @@ export function useStudioData(): StudioDataState {
     setMistakes(boot.mistakes);
     setAiMessages(boot.aiMessages ?? []);
     setCustomBoards(boot.customBoards ?? {});
-    setResources(boot.resources ?? []);
+    applyUserPlugins(boot.userPlugins ?? []);
+    setDshStatus(boot.dshStatus ?? null);
     setSchedulePulseKey((k) => k + 1);
+  }, [applyUserPlugins]);
+
+  /** 轻量刷新进度与错题（供 Bridge / 外部写入后保持列表同步） */
+  const refreshProgressAndMistakes = useCallback(async () => {
+    const boot = await window.study.bootstrap();
+    setProgress(boot.progress);
+    setMistakes(boot.mistakes);
   }, []);
 
   const loadSampleSchedule = useCallback(async () => {
@@ -328,11 +408,69 @@ export function useStudioData(): StudioDataState {
     [],
   );
 
-  const saveResources = useCallback(async (items: ResourceLinkItem[]) => {
-    setResources(items);
-    const updated = await window.study.saveResources(items);
-    setResources(updated);
-  }, []);
+  const importTaskDraft = useCallback(
+    async (options: TaskImportCommitOptions): Promise<boolean> => {
+      try {
+        const next = await window.study.importTaskDraft(options);
+        setSchedule(next);
+        setSchedulePulseKey((k) => k + 1);
+        const title = options.draft?.courseTitle?.trim() || options.draft?.sourceLabel?.trim() || '导入任务';
+        toast.success(`已排入学习计划：《${title.slice(0, 20)}》（共 ${next.days.length} 天）`, {
+          action: {
+            label: '撤销',
+            onClick: () => void undoScheduleRef.current(),
+          },
+        });
+        return true;
+      } catch (err) {
+        toast.error(`写入排期失败：${err instanceof Error ? err.message : String(err)}`);
+        return false;
+      }
+    },
+    [],
+  );
+
+  /** 按文件导入摘要刷新最新配置 / 目录 / 排期（仅刷新真正发生变化的部分） */
+  const refreshAfterFileImport = useCallback(
+    async (summary: FileImportSummary): Promise<void> => {
+      const catalogChanged =
+        Boolean(summary.catalogUpdated) || (summary.addedBooks?.length ?? 0) > 0;
+      const scheduleChanged = Boolean(summary.scheduleUpdated);
+      if (!catalogChanged && !scheduleChanged) return;
+      const boot = await window.study.bootstrap();
+      setConfig(boot.config);
+      if (catalogChanged) setCatalog(boot.catalog);
+      if (scheduleChanged) {
+        setSchedule(boot.schedule);
+        setSchedulePulseKey((k) => k + 1);
+      }
+      applyUserPlugins(boot.userPlugins ?? []);
+      setDshStatus(boot.dshStatus ?? null);
+    },
+    [applyUserPlugins],
+  );
+
+  const importFiles = useCallback(
+    async (filePaths: string[]): Promise<FileImportSummary | null> => {
+      if (!Array.isArray(filePaths) || filePaths.length === 0) return null;
+      const summary = await window.study.importFiles(filePaths);
+      await refreshAfterFileImport(summary);
+      return summary;
+    },
+    [refreshAfterFileImport],
+  );
+
+  const pickAndImportFiles = useCallback(
+    async (
+      filterKind?: 'any' | 'pdf' | 'plan' | 'image',
+    ): Promise<FileImportSummary | null> => {
+      const summary = await window.study.pickAndImportFiles(filterKind);
+      if (!summary) return null;
+      await refreshAfterFileImport(summary);
+      return summary;
+    },
+    [refreshAfterFileImport],
+  );
 
   const importScheduleJson = useCallback(async (rawJson: string): Promise<boolean> => {
     try {
@@ -423,6 +561,90 @@ export function useStudioData(): StudioDataState {
     setCustomBoards(updated);
   }, []);
 
+  const notesSaveTimerRef = useRef<number | null>(null);
+  const saveNotesWorkspace = useCallback(async (data: NotesWorkspaceData) => {
+    setNotesWorkspace(data);
+    if (notesSaveTimerRef.current !== null) {
+      window.clearTimeout(notesSaveTimerRef.current);
+    }
+    notesSaveTimerRef.current = window.setTimeout(() => {
+      notesSaveTimerRef.current = null;
+      void window.study.saveNotesWorkspace(data).catch((err) => {
+        console.warn('[useStudioData] 保存笔记失败：', err);
+      });
+    }, 240);
+  }, []);
+
+  const exportNoteMarkdown = useCallback(async (title: string, markdown: string): Promise<string | null> => {
+    try {
+      const res = await window.study.exportNoteMarkdown(title, markdown);
+      if (res?.savedPath) {
+        toast.success(`已导出 Markdown：${res.savedPath}`);
+        return res.savedPath;
+      }
+      return null;
+    } catch (err) {
+      toast.error(`导出失败：${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+  }, []);
+
+  /* ----------------------------- 插件与 DSH Bridge ----------------------------- */
+
+  const refreshDshStatus = useCallback(async (): Promise<DshBridgeStatus | null> => {
+    try {
+      const status = await window.study.getDshStatus();
+      setDshStatus(status);
+      return status;
+    } catch (err) {
+      console.warn('[useStudioData] 刷新 DSH 状态失败：', err);
+      return null;
+    }
+  }, []);
+
+  const updateDshBridge = useCallback(async (patch: Partial<DshBridgeConfig>) => {
+    const res = await window.study.updateDshBridge(patch);
+    setConfig(res.config);
+    setDshStatus(res.status);
+  }, []);
+
+  const setPluginEnabled = useCallback(
+    async (pluginId: string, enabled: boolean) => {
+      const prevEnabled = config?.plugins?.enabledPlugins ?? {};
+      const nextMap = { ...prevEnabled, [pluginId]: enabled };
+      await updateConfig({ plugins: { enabledPlugins: nextMap } }, false);
+      if (pluginId === 'dsh-bridge') {
+        await updateDshBridge({ enabled });
+      }
+    },
+    [config?.plugins?.enabledPlugins, updateConfig, updateDshBridge],
+  );
+
+  const reloadUserPlugins = useCallback(async () => {
+    const list = await window.study.listUserPlugins();
+    applyUserPlugins(list);
+  }, [applyUserPlugins]);
+
+  const deleteUserPlugin = useCallback(
+    async (pluginId: string) => {
+      const list = await window.study.deleteUserPlugin(pluginId);
+      applyUserPlugins(list);
+    },
+    [applyUserPlugins],
+  );
+
+  const installDshSkill = useCallback(async () => {
+    const result = await window.study.installDshSkill();
+    await refreshDshStatus();
+    return result;
+  }, [refreshDshStatus]);
+
+  const uninstallDshSkill = useCallback(async () => {
+    const result = await window.study.uninstallDshSkill();
+    await refreshDshStatus();
+    return result;
+  }, [refreshDshStatus]);
+
   const toggleBlockDone = useCallback(
     async (date: string, blockId: string, done: boolean, actualMin?: number) => {
       let previous: ScheduleData | null = null;
@@ -485,10 +707,18 @@ export function useStudioData(): StudioDataState {
     setProgress(updated);
   }, []);
 
-  const addVideoNote = useCallback(async (videoId: string, timestampSec: number, text: string) => {
-    const notes = await window.study.addVideoNote(videoId, timestampSec, text);
-    setProgress((prev) => (prev ? { ...prev, notes } : prev));
-  }, []);
+  const addVideoNote = useCallback(
+    async (
+      videoId: string,
+      timestampSec: number,
+      text: string,
+      meta?: { source?: 'local' | 'bilibili'; webUrl?: string; lessonTitle?: string },
+    ) => {
+      const notes = await window.study.addVideoNote(videoId, timestampSec, text, meta);
+      setProgress((prev) => (prev ? { ...prev, notes } : prev));
+    },
+    [],
+  );
 
   const deleteVideoNote = useCallback(async (noteId: string) => {
     const notes = await window.study.deleteVideoNote(noteId);
@@ -546,7 +776,9 @@ export function useStudioData(): StudioDataState {
       mistakes,
       aiMessages,
       customBoards,
-      resources,
+      notesWorkspace,
+      userPlugins,
+      dshStatus,
       resolvedTheme,
       schedulePulseKey,
       pickAndAddFolders,
@@ -556,14 +788,26 @@ export function useStudioData(): StudioDataState {
       loadSampleSchedule,
       importScheduleJson,
       importBiliCourseSchedule,
+      importTaskDraft,
+      importFiles,
+      pickAndImportFiles,
       reloadAll,
+      refreshProgressAndMistakes,
       mutateSchedule,
       updateConfig,
       applyScenePreset,
       addCustomTab,
       removeCustomTab,
       saveCustomBoard,
-      saveResources,
+      saveNotesWorkspace,
+      exportNoteMarkdown,
+      setPluginEnabled,
+      reloadUserPlugins,
+      deleteUserPlugin,
+      refreshDshStatus,
+      updateDshBridge,
+      installDshSkill,
+      uninstallDshSkill,
       toggleBlockDone,
       toggleLowEnergy,
       undoSchedule,
@@ -590,7 +834,9 @@ export function useStudioData(): StudioDataState {
       mistakes,
       aiMessages,
       customBoards,
-      resources,
+      notesWorkspace,
+      userPlugins,
+      dshStatus,
       resolvedTheme,
       schedulePulseKey,
       pickAndAddFolders,
@@ -600,14 +846,26 @@ export function useStudioData(): StudioDataState {
       loadSampleSchedule,
       importScheduleJson,
       importBiliCourseSchedule,
+      importTaskDraft,
+      importFiles,
+      pickAndImportFiles,
       reloadAll,
+      refreshProgressAndMistakes,
       mutateSchedule,
       updateConfig,
       applyScenePreset,
       addCustomTab,
       removeCustomTab,
       saveCustomBoard,
-      saveResources,
+      saveNotesWorkspace,
+      exportNoteMarkdown,
+      setPluginEnabled,
+      reloadUserPlugins,
+      deleteUserPlugin,
+      refreshDshStatus,
+      updateDshBridge,
+      installDshSkill,
+      uninstallDshSkill,
       toggleBlockDone,
       toggleLowEnergy,
       undoSchedule,

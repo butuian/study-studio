@@ -3,10 +3,14 @@
  * [PART P12 · Root Application Shell]  src/App.tsx
  * ----------------------------------------------------------------------------
  * 职责：
- *   1. 组装整个 Study Studio 桌面客户端外壳（TitleBar + SidebarRail + 主工作区 +
- *      右侧通用 AiDrawer + 悬浮 SettingsModal + 精简 Toaster）；
- *   2. 对「放映室」与「资料与文档」采用 Keep-Alive 常驻层，切换页面时不丢视频进度与 PDF 滚动位；
- *   3. 统一处理快捷键（Ctrl+, 打开/关闭悬浮设置）、专注计时与截题问 AI 联动。
+ *   1. 在启动早期幂等注册内置导入器与内置插件，并用 <StudyContextProvider>
+ *      包裹主应用（仅在启用 DSH Bridge 且开启上下文同步时才向 DSH 推送）；
+ *   2. 组装 v2.0 桌面客户端外壳：TitleBar + SidebarRail + Keep-Alive 主工作区 +
+ *      右侧 AiDrawer + 工作台工坊 / 统一导入 / 新手引导 / 顺延 / 设置模态框；
+ *   3. 核心导航收口为「计划 / 放映室 / 资料与文档 / 复盘库」，自定义栏目与
+ *      用户插件由插件注册表驱动挂载，任意插件异常都被 PluginErrorBoundary 隔离；
+ *   4. 处理快捷键、专注计时、DSH Bridge 指令（jump-lesson / open-tab / add-note /
+ *      toast）与全局拖拽文件导入。
  * ============================================================================
  */
 
@@ -16,39 +20,60 @@ import { Toaster, toast } from 'sonner';
 import type {
   AskAiPayload,
   BiliCoursePreview,
+  DayPlan,
+  DshBridgeStatus,
   FocusTarget,
   MistakesFilterTab,
   NavTab,
-  RoadmapSubTab,
+  PlanSubTab,
+  StudioConfigPatch,
   StudySubTab,
+  TaskBlock,
   TopBarTabItem,
   VideoSubTab,
 } from './types/studio';
 import { todayIso } from './lib/format';
-import { buildPlanCustomizationPrompt } from './lib/aiProviders';
 import { getSceneMeta } from './lib/scenes';
 import { VIEW_SWAP_TRANSITION } from './lib/motion';
-import { useStudioData } from './hooks/useStudioData';
+import { useStudioData, type StudioDataState } from './hooks/useStudioData';
 import { useGestureDrawer } from './hooks/useGestureDrawer';
+import {
+  PluginErrorBoundary,
+  StudyContextProvider,
+  pluginRegistry,
+  useStudyContext,
+} from './core';
+import { registerBuiltinImporters } from './importers';
+import { registerBuiltinPlugins } from './plugins/builtinPlugins';
 import { TitleBar } from './components/TitleBar';
 import {
   SIDEBAR_WIDTH_COLLAPSED,
   SIDEBAR_WIDTH_EXPANDED,
   SidebarRail,
 } from './components/SidebarRail';
-import { TodayView } from './components/TodayView';
+import { PlanWorkspaceView } from './components/PlanWorkspaceView';
+import { NotionNotesView } from './components/NotionNotesView';
 import { VideoCinemaView } from './components/VideoCinemaView';
 import { StudyReaderView } from './components/StudyReaderView';
-import { ResourceHubPanel } from './components/ResourceHubPanel';
-import { RoadmapView } from './components/RoadmapView';
 import { MistakesView } from './components/MistakesView';
 import { CustomTabView } from './components/CustomTabView';
-import { AddTabModal } from './components/AddTabModal';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { TaskRescheduleModal } from './components/TaskRescheduleModal';
-import { BiliImportModal } from './components/BiliImportModal';
+import { UnifiedImportModal, type UnifiedImportTabId } from './components/UnifiedImportModal';
+import { WorkshopModal, type WorkshopTabId } from './components/WorkshopModal';
 import { SettingsModal, type SettingsSectionId } from './components/SettingsView';
 import { AiDrawer, type AiAutoInjection } from './components/AiDrawer';
+import { UserPluginView } from './plugins/UserPluginView';
+
+// 内置导入器与内置插件清单在模块加载时幂等注册一次（重复调用安全）
+registerBuiltinImporters();
+registerBuiltinPlugins();
+
+const PLAN_TABS: TopBarTabItem[] = [
+  { id: 'today', label: '今日执行' },
+  { id: 'overview', label: '计划总览' },
+  { id: 'calendar', label: '计划月历' },
+];
 
 const VIDEO_TABS: TopBarTabItem[] = [
   { id: 'local', label: '本地视频' },
@@ -64,11 +89,6 @@ const STUDY_TABS: TopBarTabItem[] = [
   { id: 'all', label: '全部' },
 ];
 
-const ROADMAP_TABS: TopBarTabItem[] = [
-  { id: 'map', label: '计划总览' },
-  { id: 'calendar', label: '计划月历' },
-];
-
 const MISTAKES_TABS: TopBarTabItem[] = [
   { id: 'all', label: '全部错题' },
   { id: 'due', label: '今日待复盘' },
@@ -76,31 +96,66 @@ const MISTAKES_TABS: TopBarTabItem[] = [
   { id: 'mastered', label: '已掌握' },
 ];
 
+const EMPTY_DSH_STATUS: DshBridgeStatus = {
+  enabled: false,
+  dshInstalled: false,
+  localBridgeRunning: false,
+  skillInstalled: false,
+};
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export const App: React.FC = () => {
   const studio = useStudioData();
-  const [activeTab, setActiveTab] = useState<NavTab>('today');
+  const dshAutoSync = Boolean(
+    studio.config?.dshBridge?.enabled && studio.config?.dshBridge?.autoSyncContext,
+  );
+  return (
+    <StudyContextProvider dshAutoSync={dshAutoSync}>
+      <AppShell studio={studio} />
+    </StudyContextProvider>
+  );
+};
+
+const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
+  const { activeContext, setActiveNav } = useStudyContext();
+
+  const [activeTab, setActiveTab] = useState<NavTab>('plan');
   const [railExpanded, setRailExpanded] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('appearance');
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [onboardingAutoChecked, setOnboardingAutoChecked] = useState(false);
-  const [addTabOpen, setAddTabOpen] = useState(false);
+  const [workshopOpen, setWorkshopOpen] = useState(false);
+  const [workshopInitialTab, setWorkshopInitialTab] = useState<WorkshopTabId>('plugins');
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
-  const [biliImportOpen, setBiliImportOpen] = useState(false);
-  const [biliImportUrl, setBiliImportUrl] = useState('');
-  const [biliImportPreview, setBiliImportPreview] = useState<BiliCoursePreview | null>(null);
+  const [unifiedImportOpen, setUnifiedImportOpen] = useState(false);
+  const [unifiedImportTab, setUnifiedImportTab] = useState<UnifiedImportTabId>('bilibili');
+  const [unifiedImportUrl, setUnifiedImportUrl] = useState('');
+  const [unifiedImportPreview, setUnifiedImportPreview] = useState<BiliCoursePreview | null>(null);
   const [mountedWebTabIds, setMountedWebTabIds] = useState<string[]>([]);
+  const [mountedPluginIds, setMountedPluginIds] = useState<string[]>([]);
   const [isMaximized, setIsMaximized] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string>(() => todayIso());
 
+  const [planSubTab, setPlanSubTab] = useState<PlanSubTab>('today');
   const [videoSubTab, setVideoSubTab] = useState<VideoSubTab>('local');
   const [studySubTab, setStudySubTab] = useState<StudySubTab>('textbook');
-  const [roadmapSubTab, setRoadmapSubTab] = useState<RoadmapSubTab>('map');
   const [mistakesFilter, setMistakesFilter] = useState<MistakesFilterTab>('all');
 
   const [videoTarget, setVideoTarget] = useState<FocusTarget | null>(null);
   const [studyTarget, setStudyTarget] = useState<FocusTarget | null>(null);
   const [pendingInjection, setPendingInjection] = useState<AiAutoInjection | null>(null);
+  /** 从任务计划一键跳转到 Notion 笔记对应页面的信号 */
+  const [focusTaskNoteSignal, setFocusTaskNoteSignal] = useState<{
+    id: number;
+    date: string;
+    blockId: string;
+    title: string;
+    subtitle?: string;
+  } | null>(null);
   const [focusTimerRunning, setFocusTimerRunning] = useState(false);
 
   const drawer = useGestureDrawer({
@@ -109,6 +164,32 @@ export const App: React.FC = () => {
     defaultWidth: 420,
     initialOpen: false,
   });
+
+  /* --------------------------- 插件 / 自定义栏目可见性 --------------------------- */
+
+  const enabledPluginMap = studio.config?.plugins?.enabledPlugins ?? {};
+  const registeredPlugins = pluginRegistry.listAll(enabledPluginMap);
+  const isPluginOn = useCallback(
+    (pluginId: string) => registeredPlugins.some((p) => p.manifest.id === pluginId && p.enabled),
+    [registeredPlugins],
+  );
+  const enabledCustomTabs = {
+    boards: isPluginOn('custom-boards'),
+    webEmbeds: isPluginOn('web-embeds'),
+  };
+  const userSidebarPlugins = pluginRegistry
+    .getBySlot('sidebar', enabledPluginMap)
+    .filter((entry) => entry.origin === 'user');
+
+  const activePluginId = activeTab.startsWith('plugin:') ? activeTab.slice('plugin:'.length) : null;
+  const activePluginRecord = activePluginId
+    ? studio.userPlugins.find((record) => record.manifest.id === activePluginId)
+    : undefined;
+  const activePluginEnabled = activePluginId
+    ? registeredPlugins.some((p) => p.manifest.id === activePluginId && p.enabled)
+    : true;
+
+  /* --------------------------------- Effects --------------------------------- */
 
   useEffect(() => {
     let active = true;
@@ -138,7 +219,7 @@ export const App: React.FC = () => {
       void studio.addFocusSeconds(todayIso(), 15);
     }, 15000);
     return () => clearInterval(interval);
-  }, [focusTimerRunning, studio]);
+  }, [focusTimerRunning, studio.addFocusSeconds]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -146,13 +227,16 @@ export const App: React.FC = () => {
         e.preventDefault();
         setSettingsSection('appearance');
         setSettingsOpen((v) => !v);
+      } else if ((e.ctrlKey || e.metaKey) && (e.key === 'j' || e.key === 'J')) {
+        e.preventDefault();
+        drawer.toggle();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [drawer]);
 
-  // Auto-open the 4-step Onboarding Wizard on first launch when onboardingCompleted is false
+  // 首次启动自动弹出一屏极简新手引导
   useEffect(() => {
     if (onboardingAutoChecked || studio.loading || !studio.config) return;
     setOnboardingAutoChecked(true);
@@ -160,6 +244,224 @@ export const App: React.FC = () => {
       setOnboardingOpen(true);
     }
   }, [onboardingAutoChecked, studio.loading, studio.config]);
+
+  // 把当前主导航同步进全局学习上下文（插件与 DSH Bridge 可实时感知）
+  useEffect(() => {
+    setActiveNav(activeTab);
+  }, [activeTab, setActiveNav]);
+
+  // 当前用户插件被禁用或删除后，自动回落到「计划」
+  useEffect(() => {
+    if (!activePluginId) return;
+    if (studio.loading) return;
+    if (!activePluginRecord || !activePluginEnabled) {
+      setActiveTab('plan');
+    }
+  }, [activePluginId, activePluginRecord, activePluginEnabled, studio.loading]);
+
+  // 自定义栏目被删除、或对应内置插件（custom-boards / web-embeds）被关闭后自动回落
+  useEffect(() => {
+    if (!activeTab.startsWith('custom:')) return;
+    const tabId = activeTab.slice('custom:'.length);
+    const tab = (studio.config?.customTabs ?? []).find((t) => t.id === tabId);
+    if (!tab) {
+      setActiveTab('plan');
+      return;
+    }
+    if (tab.kind === 'web' && !enabledCustomTabs.webEmbeds) {
+      setActiveTab('plan');
+    }
+  }, [activeTab, studio.config?.customTabs, enabledCustomTabs.webEmbeds]);
+
+  // 记录访问过的自定义网页栏目，保持后台常驻不重载
+  useEffect(() => {
+    if (!activeTab.startsWith('custom:') || !studio.config) return;
+    const tabId = activeTab.slice('custom:'.length);
+    const tab = (studio.config.customTabs ?? []).find((t) => t.id === tabId);
+    if (tab && tab.kind === 'web') {
+      setMountedWebTabIds((prev) => (prev.includes(tabId) ? prev : [...prev, tabId]));
+    }
+  }, [activeTab, studio.config]);
+
+  // 记录访问过的用户插件，保持 Keep-Alive
+  useEffect(() => {
+    if (!activePluginId) return;
+    setMountedPluginIds((prev) => (prev.includes(activePluginId) ? prev : [...prev, activePluginId]));
+  }, [activePluginId]);
+
+  const openUnifiedImport = useCallback(
+    (tab?: UnifiedImportTabId, url?: string, preview?: BiliCoursePreview | null) => {
+      setUnifiedImportTab(tab ?? 'bilibili');
+      setUnifiedImportUrl(url ?? '');
+      setUnifiedImportPreview(preview ?? null);
+      setUnifiedImportOpen(true);
+    },
+    [],
+  );
+
+  // DSH Bridge / 本地桥接下发给渲染进程的指令
+  useEffect(() => {
+    let unsub: (() => void) | undefined;
+    try {
+      unsub = window.study.onBridgeCommand((cmd) => {
+        switch (cmd.type) {
+          case 'jump-lesson': {
+            const { videoId, webUrl, seekSec } = cmd.payload;
+            const target: FocusTarget = { mode: 'video' };
+            if (videoId) target.videoId = videoId;
+            if (webUrl) target.webUrl = webUrl;
+            if (typeof seekSec === 'number' && Number.isFinite(seekSec)) {
+              target.seekSec = Math.max(0, seekSec);
+            }
+            setVideoTarget(target);
+            if (webUrl) setVideoSubTab('bilibili');
+            else if (videoId) setVideoSubTab('local');
+            setActiveTab('video');
+            break;
+          }
+          case 'open-tab': {
+            const raw = (cmd.payload.tab || '').trim();
+            if (raw === 'plan' || raw === 'video' || raw === 'study' || raw === 'mistakes') {
+              setActiveTab(raw);
+            } else if (raw.startsWith('custom:') || raw.startsWith('plugin:')) {
+              setActiveTab(raw as NavTab);
+            } else if (raw === 'today') {
+              setPlanSubTab('today');
+              setActiveTab('plan');
+            } else if (raw === 'roadmap') {
+              setPlanSubTab('overview');
+              setActiveTab('plan');
+            } else if (raw === 'resources') {
+              setActiveTab('study');
+            }
+            break;
+          }
+          case 'add-note': {
+            const p = cmd.payload;
+            if (p.text && p.text.trim()) {
+              void studio
+                .addVideoNote(p.videoId, p.timestampSec, p.text, {
+                  source: p.source,
+                  webUrl: p.webUrl,
+                  lessonTitle: p.lessonTitle,
+                })
+                .catch(() => {
+                  void studio.refreshProgressAndMistakes().catch(() => undefined);
+                });
+            } else {
+              void studio.refreshProgressAndMistakes().catch(() => undefined);
+            }
+            break;
+          }
+          case 'toast': {
+            const { level, message } = cmd.payload;
+            if (level === 'success') toast.success(message);
+            else if (level === 'error') toast.error(message);
+            else toast(message);
+            // 笔记 / 错题可能已由 Bridge 直接写盘：顺手刷新进度与错题列表
+            if (
+              message &&
+              (message.includes('笔记') || message.includes('错题') || message.includes('复盘本'))
+            ) {
+              void studio.refreshProgressAndMistakes().catch(() => undefined);
+            }
+            break;
+          }
+          case 'open-import': {
+            // DSH 侧栏插件 / 专属终端通过本地 Bridge 请求「导入课程」：打开统一导入弹窗并自动解析
+            const tab = cmd.payload.tab;
+            if (tab === 'bilibili' || !tab) {
+              openUnifiedImport('bilibili', cmd.payload.url ?? '');
+            } else {
+              openUnifiedImport(tab);
+            }
+            break;
+          }
+          case 'files-imported': {
+            // 主进程已通过本地 Bridge 直接完成文件导入：提示结果并刷新目录 / 排期 / 配置
+            const { summary } = cmd.payload;
+            if (summary) {
+              if (summary.importedCount > 0) toast.success(summary.message);
+              else toast.error(summary.message);
+            }
+            void studio.reloadAll().catch(() => undefined);
+            break;
+          }
+          default:
+            break;
+        }
+      });
+    } catch {
+      unsub = undefined;
+    }
+    return () => {
+      try {
+        unsub?.();
+      } catch {
+        // ignore
+      }
+    };
+  }, [studio.addVideoNote, studio.refreshProgressAndMistakes, studio.reloadAll, openUnifiedImport]);
+
+  // 全局拖拽导入：把文件拖进窗口即可导入（目录 / 视频 / PDF / 计划 / 图片）
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) =>
+      Array.from(e.dataTransfer?.types ?? []).includes('Files');
+    const onDragOver = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      const files = Array.from(e.dataTransfer?.files ?? []);
+      const paths = files
+        .map((file) => (file as File & { path?: string }).path)
+        .filter((p): p is string => typeof p === 'string' && p.trim().length > 0);
+      if (paths.length === 0) {
+        toast('未能读取拖入内容的本地路径，请使用「统一导入 / 导入资料」选择文件');
+        return;
+      }
+      void studio
+        .importFiles(paths)
+        .then((summary) => {
+          if (!summary) return;
+          if (summary.importedCount > 0) toast.success(summary.message);
+          else toast.error(summary.message);
+        })
+        .catch((err) => {
+          toast.error(`导入失败：${errorText(err)}`);
+        });
+    };
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, [studio.importFiles]);
+
+  /* -------------------------------- Callbacks -------------------------------- */
+
+  const closeUnifiedImport = useCallback(() => {
+    setUnifiedImportOpen(false);
+    setUnifiedImportPreview(null);
+    setUnifiedImportUrl('');
+  }, []);
+
+  const handleQuickImportPdf = useCallback(() => {
+    void (async () => {
+      try {
+        const summary = await studio.pickAndImportFiles('pdf');
+        if (!summary) return;
+        if (summary.importedCount > 0) toast.success(summary.message);
+        else toast.error(summary.message);
+      } catch (err) {
+        toast.error(`导入 PDF 失败：${errorText(err)}`);
+      }
+    })();
+  }, [studio.pickAndImportFiles]);
 
   const handleOpenFocus = useCallback((target: FocusTarget) => {
     if (target.mode === 'video') {
@@ -171,15 +473,6 @@ export const App: React.FC = () => {
       setActiveTab('study');
     }
   }, []);
-
-  const openBiliImportModal = useCallback(
-    (url?: string, preview?: BiliCoursePreview | null) => {
-      setBiliImportUrl(url ?? '');
-      setBiliImportPreview(preview ?? null);
-      setBiliImportOpen(true);
-    },
-    [],
-  );
 
   const handleJumpToStudy = useCallback(
     (unitId: string | undefined, subTab: StudySubTab, bookId?: string) => {
@@ -212,36 +505,23 @@ export const App: React.FC = () => {
           toast.success('已收入错题本');
         }
       } catch (err) {
-        toast.error(`唤起 AI 助手失败：${err instanceof Error ? err.message : String(err)}`);
+        toast.error(`唤起 AI 助手失败：${errorText(err)}`);
       }
     },
     [drawer, studio],
   );
 
-  const handleAskAiCustomizePlan = useCallback(
-    (focusDay?: string) => {
-      if (!studio.config || !studio.catalog || !studio.schedule) return;
-      const prompt = buildPlanCustomizationPrompt(
-        studio.config,
-        studio.catalog,
-        studio.schedule,
-        studio.dataDir,
-        focusDay ?? selectedDate,
-      );
-      void handleAskAi({ contextText: prompt });
-    },
-    [handleAskAi, selectedDate, studio.catalog, studio.config, studio.dataDir, studio.schedule],
-  );
-
-  // Track visited custom web tabs (e.g. Bilibili) so they stay Keep-Alive without reloading
-  useEffect(() => {
-    if (!activeTab.startsWith('custom:') || !studio.config) return;
-    const tabId = activeTab.slice('custom:'.length);
-    const tab = (studio.config.customTabs ?? []).find((t) => t.id === tabId);
-    if (tab && tab.kind === 'web') {
-      setMountedWebTabIds((prev) => (prev.includes(tabId) ? prev : [...prev, tabId]));
-    }
-  }, [activeTab, studio.config]);
+  /** 从任务计划一键打开或新建对应 Notion 笔记页 */
+  const handleOpenTaskNote = useCallback((day: DayPlan, block: TaskBlock) => {
+    setFocusTaskNoteSignal({
+      id: Date.now(),
+      date: day.date,
+      blockId: block.id,
+      title: block.title,
+      subtitle: block.subtitle,
+    });
+    setActiveTab('notes');
+  }, []);
 
   const mistakeDueCount = useMemo(() => {
     const today = todayIso();
@@ -263,9 +543,25 @@ export const App: React.FC = () => {
       const found = (studio.config?.customTabs ?? []).find((t) => t.id === tabId);
       return { title: found?.title ?? '自定义栏目' };
     }
+    if (activeTab.startsWith('plugin:')) {
+      const pluginId = activeTab.slice('plugin:'.length);
+      const record = studio.userPlugins.find((r) => r.manifest.id === pluginId);
+      return {
+        title: record?.manifest.name || record?.manifest.sidebarTitle || '用户插件',
+      };
+    }
     switch (activeTab) {
-      case 'today':
-        return { title: `${sceneMeta.navLabels.today}任务` };
+      case 'plan':
+        return {
+          title: sceneMeta.navLabels.plan,
+          tabs: PLAN_TABS,
+          activeTabId: planSubTab,
+          onSelectTabId: (id: string) => setPlanSubTab(id as PlanSubTab),
+        };
+      case 'notes':
+        return {
+          title: sceneMeta.navLabels.notes,
+        };
       case 'video':
         return {
           title: sceneMeta.navLabels.video,
@@ -280,15 +576,6 @@ export const App: React.FC = () => {
           activeTabId: studySubTab,
           onSelectTabId: (id: string) => setStudySubTab(id as StudySubTab),
         };
-      case 'resources':
-        return { title: sceneMeta.navLabels.resources };
-      case 'roadmap':
-        return {
-          title: sceneMeta.navLabels.roadmap,
-          tabs: ROADMAP_TABS,
-          activeTabId: roadmapSubTab,
-          onSelectTabId: (id: string) => setRoadmapSubTab(id as RoadmapSubTab),
-        };
       case 'mistakes':
         return {
           title: sceneMeta.navLabels.mistakes,
@@ -299,7 +586,19 @@ export const App: React.FC = () => {
       default:
         return { title: studio.config?.workspaceName || 'Study Studio' };
     }
-  }, [activeTab, mistakesFilter, roadmapSubTab, studio.config?.customTabs, studio.config?.scene, studio.config?.workspaceName, studySubTab, videoSubTab]);
+  }, [
+    activeTab,
+    mistakesFilter,
+    planSubTab,
+    studio.config?.customTabs,
+    studio.config?.scene,
+    studio.config?.workspaceName,
+    studio.userPlugins,
+    studySubTab,
+    videoSubTab,
+  ]);
+
+  /* --------------------------------- Render --------------------------------- */
 
   if (studio.loading || !studio.config || !studio.catalog || !studio.schedule || !studio.progress) {
     return (
@@ -333,6 +632,15 @@ export const App: React.FC = () => {
   const residentWebTabs = (studio.config.customTabs ?? []).filter(
     (t) => t.kind === 'web' && mountedWebTabIds.includes(t.id),
   );
+  const pluginUnavailable = Boolean(
+    activePluginId && (!activePluginRecord || !activePluginEnabled),
+  );
+  const showRoutedViews =
+    activeTab !== 'video' &&
+    activeTab !== 'study' &&
+    !activeCustomWebTabId &&
+    (!activePluginId || pluginUnavailable);
+  const onboardingCompletedPatch: StudioConfigPatch = { onboardingCompleted: true };
 
   return (
     <MotionConfig reducedMotion={studio.config.appearance?.reducedEffects ? 'always' : 'user'}>
@@ -365,8 +673,16 @@ export const App: React.FC = () => {
             onSelectTab={setActiveTab}
             scene={studio.config.scene}
             customTabs={studio.config.customTabs ?? []}
-            onOpenAddTab={() => setAddTabOpen(true)}
-            onOpenOnboarding={() => setOnboardingOpen(true)}
+            enabledCustomTabs={enabledCustomTabs}
+            userSidebarPlugins={userSidebarPlugins}
+            sidebarOrder={studio.config.sidebarOrder}
+            onReorderSidebar={(nextOrder) =>
+              void studio.updateConfig({ sidebarOrder: nextOrder }, false)
+            }
+            onOpenWorkshop={() => {
+              setWorkshopInitialTab('plugins');
+              setWorkshopOpen(true);
+            }}
             expanded={railExpanded}
             onToggleExpanded={() => setRailExpanded((v) => !v)}
             rescheduleOpen={rescheduleOpen}
@@ -433,7 +749,13 @@ export const App: React.FC = () => {
                 }
                 onPickFolders={() => void studio.pickAndAddFolders()}
                 onLoadSampleSchedule={() => void studio.loadSampleSchedule()}
-                onOpenBiliImport={(url, preview) => openBiliImportModal(url, preview)}
+                onOpenBiliImport={(url, preview) =>
+                  openUnifiedImport('bilibili', url ?? '', preview ?? null)
+                }
+                onAddVideoNote={(videoId, timestampSec, text, meta) =>
+                  studio.addVideoNote(videoId, timestampSec, text, meta)
+                }
+                onDeleteVideoNote={(noteId) => studio.deleteVideoNote(noteId)}
               />
             </div>
 
@@ -457,7 +779,7 @@ export const App: React.FC = () => {
                 target={studyTarget}
                 activeSubTab={studySubTab}
                 onChangeTarget={setStudyTarget}
-                onOpenResources={() => setActiveTab('resources')}
+                onOpenImportFiles={handleQuickImportPdf}
                 onJumpToVideo={handleJumpToVideo}
                 onSavePdfPage={(bookId, page) => void studio.savePdfPage(bookId, page)}
                 onAskAi={(payload) => void handleAskAi(payload)}
@@ -466,34 +788,7 @@ export const App: React.FC = () => {
               />
             </div>
 
-            {/* Keep-Alive Layer 3: Dedicated Resource Search & Cloud Drive Hub */}
-            <div
-              aria-hidden={activeTab !== 'resources'}
-              className="absolute inset-0"
-              style={{
-                visibility: activeTab === 'resources' ? 'visible' : 'hidden',
-                opacity: activeTab === 'resources' ? 1 : 0,
-                pointerEvents: activeTab === 'resources' ? 'auto' : 'none',
-                zIndex: activeTab === 'resources' ? 10 : 0,
-                transition: 'opacity 180ms cubic-bezier(0.23, 1, 0.32, 1)',
-              }}
-            >
-              <ResourceHubPanel
-                books={studio.catalog.books}
-                resources={studio.resources}
-                onSaveResources={(next) => void studio.saveResources(next)}
-                onOpenLocalBook={(book) => {
-                  setStudyTarget({ mode: 'pdf', primaryBookId: book.id, studySubTab: 'all' });
-                  setStudySubTab('all');
-                  setActiveTab('study');
-                }}
-                onPickFolders={() => void studio.pickAndAddFolders()}
-                onAskAi={(text) => void handleAskAi(text)}
-                onOpenBiliImport={(url) => openBiliImportModal(url)}
-              />
-            </div>
-
-            {/* Keep-Alive Layer 3+: Resident Custom Web Tabs (e.g. Bilibili, Dictionary, Whiteboard) */}
+            {/* Keep-Alive Layer 3: Resident Custom Web Tabs (e.g. Bilibili, Dictionary, Whiteboard) */}
             {residentWebTabs.map((webTab) => {
               const isCur = activeCustomWebTabId === webTab.id;
               return (
@@ -517,15 +812,53 @@ export const App: React.FC = () => {
                     onRemoveTab={() => {
                       setMountedWebTabIds((prev) => prev.filter((x) => x !== webTab.id));
                       void studio.removeCustomTab(webTab.id);
-                      setActiveTab('today');
+                      setActiveTab('plan');
                     }}
                   />
                 </div>
               );
             })}
 
+            {/* Keep-Alive Layer 3b: Enabled User Plugins on the sidebar slot / opened via bridge */}
+            {mountedPluginIds.map((pluginId) => {
+              const record = studio.userPlugins.find((r) => r.manifest.id === pluginId);
+              if (!record) return null;
+              const isCur = activeTab === `plugin:${pluginId}`;
+              return (
+                <div
+                  key={pluginId}
+                  aria-hidden={!isCur}
+                  className="absolute inset-0"
+                  style={{
+                    visibility: isCur ? 'visible' : 'hidden',
+                    opacity: isCur ? 1 : 0,
+                    pointerEvents: isCur ? 'auto' : 'none',
+                    zIndex: isCur ? 10 : 0,
+                    transition: 'opacity 180ms cubic-bezier(0.23, 1, 0.32, 1)',
+                  }}
+                >
+                  <PluginErrorBoundary
+                    pluginId={pluginId}
+                    pluginName={record.manifest.name || pluginId}
+                    onDisable={(id) => {
+                      void studio.setPluginEnabled(id, false);
+                      setActiveTab('plan');
+                    }}
+                  >
+                    <UserPluginView
+                      record={record}
+                      activeContext={activeContext}
+                      onDisable={(id) => studio.setPluginEnabled(id, false)}
+                      onReload={studio.reloadUserPlugins}
+                      onOpenPluginsFolder={() => window.study.openPluginsFolder()}
+                    />
+                  </PluginErrorBoundary>
+                </div>
+              );
+            })}
+
             {/* Routed Views */}
-            {activeTab !== 'video' && activeTab !== 'study' && activeTab !== 'resources' && !activeCustomWebTabId && (
+            {showRoutedViews && (
               <div className="relative z-10 h-full w-full overflow-hidden">
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.div
@@ -536,47 +869,88 @@ export const App: React.FC = () => {
                     transition={VIEW_SWAP_TRANSITION}
                     className="h-full w-full overflow-y-auto"
                   >
-                    {activeTab === 'today' && (
-                      <TodayView
+                    {activePluginId && pluginUnavailable && (
+                      <div className="flex h-full w-full items-center justify-center p-8 text-center">
+                        <div className="glass-panel max-w-md p-6">
+                          <p className="text-[13.5px] font-semibold text-[var(--ink-primary)]">
+                            插件「{activePluginId}」当前不可用
+                          </p>
+                          <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--ink-muted)]">
+                            它可能已被禁用、删除，或尚未通过清单校验。可以在「工作台工坊 → 扩展与插件」中查看详情并重新启用。
+                          </p>
+                          <div className="mt-4 flex flex-wrap justify-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('plan')}
+                              className="soft-pill-inset pressable inline-flex h-8 cursor-pointer items-center rounded-full px-3.5 text-[12px]"
+                            >
+                              返回计划
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setWorkshopInitialTab('plugins');
+                                setWorkshopOpen(true);
+                              }}
+                              className="cta-pill pressable inline-flex h-8 cursor-pointer items-center px-3.5 text-[12px]"
+                            >
+                              打开工作台工坊
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {activeTab === 'plan' && (
+                      <PlanWorkspaceView
                         schedule={studio.schedule}
                         catalog={studio.catalog}
                         progress={studio.progress}
                         config={studio.config}
                         selectedDate={selectedDate}
+                        activeSubTab={planSubTab}
+                        onSelectSubTab={setPlanSubTab}
                         onSelectDate={setSelectedDate}
                         onToggleBlock={(date, blockId, done) =>
                           void studio.toggleBlockDone(date, blockId, done)
                         }
                         onOpenFocus={handleOpenFocus}
-                        onAskAiCustomizePlan={() => handleAskAiCustomizePlan()}
-                        onPickPlanFile={() => void studio.pickAndImportScheduleFile()}
-                        onOpenOnboarding={() => setOnboardingOpen(true)}
-                        onOpenAddTab={() => setAddTabOpen(true)}
+                        onOpenUnifiedImport={(tab) => openUnifiedImport(tab)}
                         onOpenReschedule={() => setRescheduleOpen(true)}
-                        onOpenBiliImport={() => openBiliImportModal()}
-                        onPickFolders={() => void studio.pickAndAddFolders()}
+                        onOpenWorkshop={() => {
+                          setWorkshopInitialTab('plugins');
+                          setWorkshopOpen(true);
+                        }}
                         onLoadSampleSchedule={() => void studio.loadSampleSchedule()}
                         focusTimerRunning={focusTimerRunning}
                         focusSecondsToday={focusSecondsToday}
                         onToggleFocusTimer={() => setFocusTimerRunning((v) => !v)}
+                        onMutateSchedule={(action, label) =>
+                          studio.mutateSchedule(action, label)
+                        }
+                        onOpenTaskNote={handleOpenTaskNote}
+                        onAskAi={(prompt) => void handleAskAi(prompt)}
                       />
                     )}
 
-                    {activeTab === 'roadmap' && (
-                      <RoadmapView
-                        catalog={studio.catalog}
+                    {activeTab === 'notes' && (
+                      <NotionNotesView
+                        workspace={studio.notesWorkspace}
+                        onSaveWorkspace={(next) => studio.saveNotesWorkspace(next)}
+                        onExportMarkdown={(title, md) => studio.exportNoteMarkdown(title, md)}
+                        videoNotes={studio.progress.notes}
                         schedule={studio.schedule}
-                        progress={studio.progress}
-                        selectedDate={selectedDate}
-                        subView={roadmapSubTab}
-                        onSelectDateAndGoToday={(date) => {
-                          setSelectedDate(date);
-                          setActiveTab('today');
-                        }}
                         onOpenFocus={handleOpenFocus}
-                        onAskAiCustomizePlan={(day) => handleAskAiCustomizePlan(day)}
-                        onPickFolders={() => void studio.pickAndAddFolders()}
-                        onOpenCourseImport={() => openBiliImportModal()}
+                        onAskAi={(prompt) => void handleAskAi(prompt)}
+                        aiConfig={studio.config.ai}
+                        onOpenAiSettings={() => {
+                          setSettingsSection('ai');
+                          setSettingsOpen(true);
+                        }}
+                        onQuickSaveAiConfig={(patch) =>
+                          studio.updateConfig({ ai: patch }, false)
+                        }
+                        focusTaskNoteSignal={focusTaskNoteSignal}
                       />
                     )}
 
@@ -593,24 +967,51 @@ export const App: React.FC = () => {
                       />
                     )}
 
-                    {activeTab.startsWith('custom:') && (() => {
-                      const tabId = activeTab.slice('custom:'.length);
-                      const customTab = (studio.config.customTabs ?? []).find((t) => t.id === tabId);
-                      if (!customTab || customTab.kind === 'web') return null;
-                      return (
-                        <CustomTabView
-                          key={customTab.id}
-                          tab={customTab}
-                          cards={studio.customBoards[customTab.id] ?? []}
-                          onSaveCards={(cards) => void studio.saveCustomBoard(customTab.id, cards)}
-                          onAskAi={(text) => void handleAskAi(text)}
-                          onRemoveTab={() => {
-                            void studio.removeCustomTab(customTab.id);
-                            setActiveTab('today');
-                          }}
-                        />
-                      );
-                    })()}
+                    {activeTab.startsWith('custom:') &&
+                      (() => {
+                        const tabId = activeTab.slice('custom:'.length);
+                        const customTab = (studio.config.customTabs ?? []).find(
+                          (t) => t.id === tabId,
+                        );
+                        if (!customTab || customTab.kind === 'web') return null;
+                        if (!enabledCustomTabs.boards) {
+                          return (
+                            <div className="flex h-full w-full items-center justify-center p-8 text-center">
+                              <div className="glass-panel max-w-md p-6">
+                                <p className="text-[13.5px] font-semibold text-[var(--ink-primary)]">
+                                  自由笔记板插件当前已关闭
+                                </p>
+                                <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--ink-muted)]">
+                                  在「工作台工坊 → 扩展与插件」中重新启用「自由笔记清单板」即可继续使用。
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setWorkshopInitialTab('plugins');
+                                    setWorkshopOpen(true);
+                                  }}
+                                  className="cta-pill pressable mt-4 inline-flex h-8 cursor-pointer items-center px-3.5 text-[12px]"
+                                >
+                                  打开工作台工坊
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        }
+                        return (
+                          <CustomTabView
+                            key={customTab.id}
+                            tab={customTab}
+                            cards={studio.customBoards[customTab.id] ?? []}
+                            onSaveCards={(cards) => void studio.saveCustomBoard(customTab.id, cards)}
+                            onAskAi={(text) => void handleAskAi(text)}
+                            onRemoveTab={() => {
+                              void studio.removeCustomTab(customTab.id);
+                              setActiveTab('plan');
+                            }}
+                          />
+                        );
+                      })()}
                   </motion.div>
                 </AnimatePresence>
               </div>
@@ -650,6 +1051,7 @@ export const App: React.FC = () => {
               setSettingsSection('ai');
               setSettingsOpen(true);
             }}
+            onQuickSaveAiConfig={(patch) => studio.updateConfig({ ai: patch }, false)}
             onOpenDataFolder={() => void window.study.openDataFolder()}
             pendingInjection={pendingInjection}
             onInjectionConsumed={(id) =>
@@ -658,55 +1060,37 @@ export const App: React.FC = () => {
           />
         </div>
 
-        {/* Interactive 5-Step Onboarding Wizard */}
+        {/* One-Screen Minimal Onboarding Wizard */}
         <AnimatePresence>
           {onboardingOpen && (
             <OnboardingWizard
               config={studio.config}
-              catalog={studio.catalog}
-              schedule={studio.schedule}
-              dataDir={studio.dataDir}
-              projectDir={studio.projectDir}
-              resolvedTheme={studio.resolvedTheme}
-              onClose={() => setOnboardingOpen(false)}
-              onSelectScene={studio.applyScenePreset}
-              onUpdateAi={(aiPatch) => studio.updateConfig({ ai: aiPatch }, false)}
-              onPickFolders={studio.pickAndAddFolders}
-              onPickPlanFile={studio.pickAndImportScheduleFile}
-              onImportPlanText={studio.importScheduleJson}
-              onLoadSample={studio.loadSampleSchedule}
-              onFinishWithTabs={async (scene, includeRecommendedBoard, pinnedWebTabs) => {
-                const meta = getSceneMeta(scene);
-                const existing = studio.config?.customTabs ?? [];
-                const existingTitles = new Set(existing.map((t) => t.title));
-                const additions = [
-                  ...pinnedWebTabs,
-                  ...(includeRecommendedBoard
-                    ? meta.recommendedTabs.filter((t) => t.kind === 'board')
-                    : []),
-                ]
-                  .filter((t) => !existingTitles.has(t.title))
-                  .map((t, idx) => ({
-                    ...t,
-                    id: `tab_${scene}_${idx + 1}_${Date.now().toString(36)}`,
-                  }));
-                await studio.updateConfig(
-                  {
-                    scene,
-                    workspaceName: meta.defaultWorkspaceName,
-                    goalTitle: meta.defaultGoalTitle,
-                    onboardingCompleted: true,
-                    customTabs: [...existing, ...additions],
-                  },
-                  false,
-                );
+              onSelectScene={(scene) => studio.applyScenePreset(scene, false)}
+              onStartBiliImport={(url) => {
+                void (async () => {
+                  try {
+                    await studio.updateConfig(onboardingCompletedPatch, false);
+                  } catch {
+                    // 即便持久化失败也允许继续进入导入弹窗
+                  }
+                  setOnboardingOpen(false);
+                  openUnifiedImport('bilibili', url ?? '');
+                })();
+              }}
+              onStartLocalImport={async () => {
+                await studio.updateConfig(onboardingCompletedPatch, false);
                 setOnboardingOpen(false);
+                await studio.pickAndAddFolders();
+              }}
+              onLoadSample={async () => {
+                await studio.updateConfig(onboardingCompletedPatch, false);
+                setOnboardingOpen(false);
+                await studio.loadSampleSchedule();
               }}
               onSkip={async () => {
-                await studio.updateConfig({ onboardingCompleted: true }, false);
+                await studio.updateConfig(onboardingCompletedPatch, false);
                 setOnboardingOpen(false);
               }}
-              onOpenAiDrawer={() => drawer.setOpen(true)}
             />
           )}
         </AnimatePresence>
@@ -726,32 +1110,46 @@ export const App: React.FC = () => {
           )}
         </AnimatePresence>
 
-        {/* Bilibili Course Auto-Schedule Modal */}
+        {/* Unified Modular Import Modal (Bilibili / Local Course / Text Plan / Files) */}
         <AnimatePresence>
-          {biliImportOpen && (
-            <BiliImportModal
-              initialUrl={biliImportUrl}
-              initialPreview={biliImportPreview}
+          {unifiedImportOpen && (
+            <UnifiedImportModal
+              open={unifiedImportOpen}
+              initialTab={unifiedImportTab}
+              initialUrl={unifiedImportUrl}
+              initialPreview={unifiedImportPreview}
               config={studio.config}
-              resolvedTheme={studio.resolvedTheme}
-              hasExistingSchedule={studio.schedule.days.length > 0}
-              onClose={() => setBiliImportOpen(false)}
-              onImport={studio.importBiliCourseSchedule}
+              catalog={studio.catalog}
+              onClose={closeUnifiedImport}
+              onCommitDraft={studio.importTaskDraft}
+              onPickFolders={studio.pickAndAddFolders}
+              onPickFiles={studio.pickAndImportFiles}
             />
           )}
         </AnimatePresence>
 
-        {/* Add Custom Sidebar Tab Modal */}
+        {/* Workbench Workshop Modal (Plugins / Custom Tabs / Optional DSH Extension) */}
         <AnimatePresence>
-          {addTabOpen && (
-            <AddTabModal
-              projectDir={studio.projectDir}
+          {workshopOpen && (
+            <WorkshopModal
+              config={studio.config}
+              userPlugins={studio.userPlugins}
+              dshStatus={studio.dshStatus ?? EMPTY_DSH_STATUS}
+              activeContext={activeContext}
               dataDir={studio.dataDir}
-              resolvedTheme={studio.resolvedTheme}
-              onClose={() => setAddTabOpen(false)}
-              onCreate={async (tab) => {
-                const created = await studio.addCustomTab(tab);
-                if (created) setActiveTab(`custom:${created.id}`);
+              projectDir={studio.projectDir}
+              notes={studio.progress.notes}
+              mistakes={studio.mistakes}
+              initialTab={workshopInitialTab}
+              onClose={() => setWorkshopOpen(false)}
+              onSetPluginEnabled={studio.setPluginEnabled}
+              onReloadPlugins={studio.reloadUserPlugins}
+              onDeleteUserPlugin={studio.deleteUserPlugin}
+              onCreateTab={async (tab) => {
+                await studio.addCustomTab(tab);
+              }}
+              onPluginScaffolded={async () => {
+                await studio.reloadUserPlugins();
               }}
             />
           )}
@@ -771,10 +1169,16 @@ export const App: React.FC = () => {
               onClose={() => setSettingsOpen(false)}
               onUpdateConfig={studio.updateConfig}
               onApplyScenePreset={studio.applyScenePreset}
+              onOpenWorkshop={() => {
+                setSettingsOpen(false);
+                setWorkshopInitialTab('plugins');
+                setWorkshopOpen(true);
+              }}
               onOpenOnboarding={() => setOnboardingOpen(true)}
-              onOpenAddTab={() => setAddTabOpen(true)}
               onOpenReschedule={() => setRescheduleOpen(true)}
-              onPickFolders={studio.pickAndAddFolders}
+              onPickFolders={async () => {
+                await studio.pickAndAddFolders();
+              }}
               onRemoveFolder={studio.removeFolder}
               onRescanLibrary={studio.rescan}
               onOpenDataFolder={() => void window.study.openDataFolder()}

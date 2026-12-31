@@ -13,6 +13,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
+  Blocks,
   Bot,
   CalendarClock,
   Check,
@@ -71,6 +72,7 @@ import {
   WEBVIEW_AI_PRESETS,
   buildAiCustomizeWindowPrompt,
 } from '../lib/aiProviders';
+import { formatNotionAiError } from '../lib/notionAi';
 import { SCENE_LIST } from '../lib/scenes';
 import { daysBetween, formatDateShort } from '../lib/format';
 import { POPOVER_ENTER } from '../lib/motion';
@@ -88,8 +90,10 @@ export interface SettingsModalProps {
   onClose: () => void;
   onUpdateConfig: (patch: StudioConfigPatch, regenerateSchedule?: boolean) => Promise<void>;
   onApplyScenePreset: (scene: StudySceneId, includeRecommendedTabs?: boolean) => Promise<void>;
+  /** 打开工作台工坊：管理插件 / 自定义栏目 / 可选扩展 */
+  onOpenWorkshop: () => void;
+  /** 重新查看一屏极简新手引导 */
   onOpenOnboarding: () => void;
-  onOpenAddTab: () => void;
   onOpenReschedule: () => void;
   onPickFolders: () => Promise<void>;
   onRemoveFolder: (folder: string) => Promise<void>;
@@ -237,8 +241,8 @@ export function SettingsModal({
   onClose,
   onUpdateConfig,
   onApplyScenePreset,
+  onOpenWorkshop,
   onOpenOnboarding,
-  onOpenAddTab,
   onOpenReschedule,
   onPickFolders,
   onRemoveFolder,
@@ -319,7 +323,68 @@ export function SettingsModal({
   const [webviewUrl, setWebviewUrl] = useState(config.ai.webviewUrl);
   const [preloadWebview, setPreloadWebview] = useState(config.ai.preloadWebview);
   const [aiSavedBanner, setAiSavedBanner] = useState(false);
+  const [testingAi, setTestingAi] = useState(false);
+  const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [rescanning, setRescanning] = useState(false);
+
+  const handleTestAiConnection = async () => {
+    if (testingAi) return;
+    const cleanBase = (apiBaseUrl || '').trim().replace(/\/+$/, '');
+    const cleanKey = apiKey.trim();
+    const cleanModel = model.trim() || 'deepseek-chat';
+    if (providerPreset !== 'ollama' && !cleanKey) {
+      setAiTestResult({ ok: false, text: '请先填写 API Key 再测试连接。' });
+      return;
+    }
+    if (!cleanBase) {
+      setAiTestResult({ ok: false, text: '请先填写 API Base URL。' });
+      return;
+    }
+    setTestingAi(true);
+    setAiTestResult(null);
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 12000);
+    try {
+      const endpoint = cleanBase.endsWith('/chat/completions')
+        ? cleanBase
+        : `${cleanBase}/chat/completions`;
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (cleanKey) headers.Authorization = `Bearer ${cleanKey}`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: cleanModel,
+          messages: [{ role: 'user', content: 'hi' }],
+          max_tokens: 4,
+          stream: false,
+        }),
+      });
+      const elapsed = Date.now() - startedAt;
+      if (!res.ok) {
+        const bodyText = await res.text().catch(() => '');
+        throw new Error(`HTTP ${res.status}${bodyText ? ` ${bodyText.slice(0, 120)}` : ''}`);
+      }
+      setAiTestResult({ ok: true, text: `连接成功 · ${cleanModel}（${elapsed} ms）` });
+    } catch (err) {
+      const msg =
+        err instanceof DOMException && err.name === 'AbortError'
+          ? '连接超时（12 秒无响应），请检查网络或接口地址。'
+          : formatNotionAiError(err, {
+              ...config.ai,
+              providerPreset,
+              apiBaseUrl: cleanBase,
+              model: cleanModel,
+              apiKey: cleanKey,
+            });
+      setAiTestResult({ ok: false, text: msg });
+    } finally {
+      window.clearTimeout(timer);
+      setTestingAi(false);
+    }
+  };
 
   const updateAppearance = (patch: Partial<AppearanceConfig>) => {
     void onUpdateConfig({ appearance: patch }, false);
@@ -908,7 +973,7 @@ export function SettingsModal({
                         通用学习场景预设
                       </p>
                       <p className="text-[11.5px] text-[var(--ink-muted)]">
-                        切换后自动调整侧栏名称、任务标签与示例日程（随时可手动添加自定义栏目）
+                        切换后自动调整侧栏名称、任务标签与示例日程；插件、自定义栏目与可选扩展都在「工作台工坊」集中管理
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -916,12 +981,13 @@ export function SettingsModal({
                         type="button"
                         onClick={() => {
                           onClose();
-                          onOpenAddTab();
+                          onOpenWorkshop();
                         }}
                         className="pressable soft-pill-inset inline-flex h-7.5 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11px]"
+                        title="打开工作台工坊：管理插件 / 自定义栏目 / 可选扩展"
                       >
-                        <Layers className="h-3 w-3" />
-                        <span>+ 添加栏目</span>
+                        <Blocks className="h-3 w-3" />
+                        <span>打开工作台工坊</span>
                       </button>
                       <button
                         type="button"
@@ -932,7 +998,7 @@ export function SettingsModal({
                         className="pressable soft-pill-inset inline-flex h-7.5 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11px]"
                       >
                         <Compass className="h-3 w-3" />
-                        <span>重开新手引导</span>
+                        <span>重新查看新手引导</span>
                       </button>
                     </div>
                   </div>
@@ -1218,7 +1284,7 @@ export function SettingsModal({
                       学习档案一键备份与迁移
                     </p>
                     <p className="mt-0.5 text-[11.5px] text-[var(--ink-muted)]">
-                      打包导出计划、进度、复盘库、自定义栏目与网盘资料（自动剔除 API Key，换电脑一键恢复）
+                      打包导出计划、进度、笔记、复盘库与自定义栏目（自动剔除 API Key，换电脑一键恢复）
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1266,7 +1332,7 @@ export function SettingsModal({
                 <div className="grid grid-cols-3 gap-2.5">
                   {(
                     [
-                      { id: 'api' as AiMode, label: '原生 API 对话', desc: '豆包方舟 / DeepSeek / 通义 / Kimi / Ollama', icon: Bot },
+                      { id: 'api' as AiMode, label: 'API 密钥 / 本地 AI', desc: '推荐添加 API 密钥（方便稳定零门槛），亦支持 Ollama 本地离线', icon: Bot },
                       { id: 'webview' as AiMode, label: '网页 / 本地内嵌', desc: '免 Key 嵌入豆包 / DeepSeek / Kimi / 元宝', icon: Globe },
                       { id: 'agent' as AiMode, label: 'WorkBuddy / Agent', desc: 'WorkBuddy / DSH / Claude Code 直改本地文件', icon: Terminal },
                     ] as const
@@ -1282,7 +1348,7 @@ export function SettingsModal({
                         style={{
                           backgroundColor: active ? 'var(--surface-solid)' : 'var(--surface-subtle)',
                           boxShadow: active
-                            ? '0 0 0 1.5px var(--accent-primary), var(--shadow-card)'
+                            ? '0 0 0 1.5px var(--ink-primary), var(--shadow-card)'
                             : 'inset 0 0 0 1px var(--border-subtle)',
                         }}
                       >
@@ -1308,6 +1374,70 @@ export function SettingsModal({
 
                 {aiMode === 'api' && (
                   <div className="space-y-3">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (providerPreset === 'ollama') {
+                            const ds = AI_PROVIDER_PRESETS.find((p) => p.id === 'deepseek') ?? AI_PROVIDER_PRESETS[0];
+                            setProviderPreset(ds.id);
+                            setApiBaseUrl(ds.apiBaseUrl);
+                            setModel(ds.defaultModel);
+                          }
+                        }}
+                        className="pressable flex cursor-pointer flex-col gap-1 rounded-[12px] p-2.5 text-left"
+                        style={{
+                          backgroundColor:
+                            providerPreset !== 'ollama' ? 'var(--surface-solid)' : 'var(--surface-subtle)',
+                          boxShadow:
+                            providerPreset !== 'ollama'
+                              ? '0 0 0 1.5px var(--ink-primary), var(--shadow-card)'
+                              : 'inset 0 0 0 1px var(--border-subtle)',
+                        }}
+                      >
+                        <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink-primary)]">
+                          <span>添加云端 API 密钥</span>
+                          <span className="rounded-full bg-[var(--ink-primary)] px-1.5 py-[1px] text-[9.5px] font-medium text-[var(--surface-solid)]">
+                            推荐
+                          </span>
+                        </div>
+                        <p className="text-[11px] leading-snug text-[var(--ink-muted)]">
+                          方便稳定 · 技术要求低 · 无需配置本地环境，笔记与侧栏均支持流式生成
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const ol = AI_PROVIDER_PRESETS.find((p) => p.id === 'ollama');
+                          if (ol) {
+                            setProviderPreset(ol.id);
+                            setApiBaseUrl(ol.apiBaseUrl);
+                            setModel(ol.defaultModel);
+                          }
+                        }}
+                        className="pressable flex cursor-pointer flex-col gap-1 rounded-[12px] p-2.5 text-left"
+                        style={{
+                          backgroundColor:
+                            providerPreset === 'ollama' ? 'var(--surface-solid)' : 'var(--surface-subtle)',
+                          boxShadow:
+                            providerPreset === 'ollama'
+                              ? '0 0 0 1.5px var(--ink-primary), var(--shadow-card)'
+                              : 'inset 0 0 0 1px var(--border-subtle)',
+                        }}
+                      >
+                        <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink-primary)]">
+                          <span>本地 AI（Ollama）</span>
+                          <span className="rounded-full border border-[var(--border-subtle)] px-1.5 py-[1px] text-[9.5px] text-[var(--ink-muted)]">
+                            可选
+                          </span>
+                        </div>
+                        <p className="text-[11px] leading-snug text-[var(--ink-muted)]">
+                          免 Key 纯离线运行，需提前在本机安装 Ollama 并拉取模型
+                        </p>
+                      </button>
+                    </div>
+
                     <div className="flex flex-wrap gap-1.5">
                       {AI_PROVIDER_PRESETS.map((p) => (
                         <button
@@ -1324,7 +1454,7 @@ export function SettingsModal({
                               providerPreset === p.id ? 'var(--surface-solid)' : 'var(--surface-subtle)',
                             boxShadow:
                               providerPreset === p.id
-                                ? '0 0 0 1.5px var(--accent-primary)'
+                                ? '0 0 0 1.5px var(--ink-primary)'
                                 : 'inset 0 0 0 1px var(--border-subtle)',
                           }}
                         >
@@ -1358,13 +1488,39 @@ export function SettingsModal({
                       <span className="text-xs font-medium text-[var(--ink-primary)]">
                         API Key（使用系统安全存储 safeStorage 加密存本地，绝不上传或写入备份）
                       </span>
-                      <input
-                        type="password"
-                        value={apiKey}
-                        onChange={(e) => setApiKey(e.target.value)}
-                        placeholder="sk-...（Ollama 本地模型可留空）"
-                        className="soft-pill-inset h-9 rounded-[10px] px-3 font-mono text-xs text-[var(--ink-primary)] outline-none"
-                      />
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="password"
+                          value={apiKey}
+                          onChange={(e) => {
+                            setApiKey(e.target.value);
+                            setAiTestResult(null);
+                          }}
+                          placeholder="sk-...（Ollama 本地模型可留空）"
+                          className="soft-pill-inset h-9 min-w-0 flex-1 rounded-[10px] px-3 font-mono text-xs text-[var(--ink-primary)] outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={testingAi}
+                          onClick={() => void handleTestAiConnection()}
+                          className="cta-secondary pressable inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-[10px] px-3 text-xs disabled:opacity-50"
+                        >
+                          <span>{testingAi ? '测试中…' : '测试连接'}</span>
+                        </button>
+                      </div>
+                      {aiTestResult && (
+                        <p
+                          className="mt-1 text-[11.5px] leading-snug"
+                          style={{
+                            color: aiTestResult.ok
+                              ? 'var(--accent-success)'
+                              : 'var(--tone-terracotta)',
+                          }}
+                        >
+                          {aiTestResult.ok ? '✓ ' : '✕ '}
+                          {aiTestResult.text}
+                        </p>
+                      )}
                     </label>
 
                     <label className="flex flex-col gap-1">

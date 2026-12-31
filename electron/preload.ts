@@ -4,13 +4,19 @@
  * ----------------------------------------------------------------------------
  * 职责：运行在渲染进程启动前的隔离沙箱里，通过 contextBridge 把主进程能力安全挂载到
  *       window.study，确保前端页面无法直接访问 Node.js 文件系统。
- * 改造指南：新增 API 时，保持通道名与 electron/main.ts 中的 ipcMain.handle 一致。
+ * 改造指南：新增 API 时，保持通道名与 electron/ipc/registerHandlers.ts 中的
+ *          ipcMain.handle 一致（契约见 src/types/ipc.ts）。
  * ============================================================================
  */
 
 import { contextBridge, ipcRenderer } from 'electron';
 import type { StudyApi } from '../src/types/ipc';
-import type { ScheduleData, StudioConfig } from '../src/types/studio';
+import type {
+  BridgeCommand,
+  ScheduleData,
+  StudioConfig,
+  UserPluginRecord,
+} from '../src/types/studio';
 
 const api: StudyApi = {
   bootstrap: () => ipcRenderer.invoke('study:bootstrap'),
@@ -21,10 +27,25 @@ const api: StudyApi = {
   importScheduleJson: (rawJson) => ipcRenderer.invoke('study:importScheduleJson', rawJson),
   mutateSchedule: (action) => ipcRenderer.invoke('study:mutateSchedule', action),
   saveCustomBoard: (tabId, cards) => ipcRenderer.invoke('study:saveCustomBoard', tabId, cards),
-  saveResources: (items) => ipcRenderer.invoke('study:saveResources', items),
+  loadNotesWorkspace: () => ipcRenderer.invoke('study:loadNotesWorkspace'),
+  saveNotesWorkspace: (data) => ipcRenderer.invoke('study:saveNotesWorkspace', data),
+  exportNoteMarkdown: (title, markdown) =>
+    ipcRenderer.invoke('study:exportNoteMarkdown', title, markdown),
   resolveBiliCourse: (urlOrBvid) => ipcRenderer.invoke('study:resolveBiliCourse', urlOrBvid),
   importBiliCourseSchedule: (options) =>
     ipcRenderer.invoke('study:importBiliCourseSchedule', options),
+  importTaskDraft: (options) => ipcRenderer.invoke('study:importTaskDraft', options),
+  importFiles: (filePaths) => ipcRenderer.invoke('study:importFiles', filePaths),
+  pickAndImportFiles: (filterKind) => ipcRenderer.invoke('study:pickAndImportFiles', filterKind),
+  listUserPlugins: () => ipcRenderer.invoke('study:listUserPlugins'),
+  openPluginsFolder: () => ipcRenderer.invoke('study:openPluginsFolder'),
+  scaffoldUserPlugin: (input) => ipcRenderer.invoke('study:scaffoldUserPlugin', input),
+  deleteUserPlugin: (pluginId) => ipcRenderer.invoke('study:deleteUserPlugin', pluginId),
+  getDshStatus: () => ipcRenderer.invoke('study:getDshStatus'),
+  updateDshBridge: (patch) => ipcRenderer.invoke('study:updateDshBridge', patch),
+  installDshSkill: () => ipcRenderer.invoke('study:installDshSkill'),
+  uninstallDshSkill: () => ipcRenderer.invoke('study:uninstallDshSkill'),
+  syncActiveContext: (ctx) => ipcRenderer.invoke('study:syncActiveContext', ctx),
   exportBackup: () => ipcRenderer.invoke('study:exportBackup'),
   importBackup: () => ipcRenderer.invoke('study:importBackup'),
   updateConfig: (patch, regenerateSchedule) =>
@@ -37,8 +58,8 @@ const api: StudyApi = {
   saveVideoProgress: (videoId, currentSec, durationSec, completed) =>
     ipcRenderer.invoke('study:saveVideoProgress', videoId, currentSec, durationSec, completed),
   savePdfPage: (bookId, page) => ipcRenderer.invoke('study:savePdfPage', bookId, page),
-  addVideoNote: (videoId, timestampSec, text) =>
-    ipcRenderer.invoke('study:addVideoNote', videoId, timestampSec, text),
+  addVideoNote: (videoId, timestampSec, text, meta) =>
+    ipcRenderer.invoke('study:addVideoNote', videoId, timestampSec, text, meta),
   deleteVideoNote: (noteId) => ipcRenderer.invoke('study:deleteVideoNote', noteId),
   addFocusSeconds: (date, deltaSec) =>
     ipcRenderer.invoke('study:addFocusSeconds', date, deltaSec),
@@ -53,6 +74,25 @@ const api: StudyApi = {
   restoreClipboard: () => ipcRenderer.invoke('study:restoreClipboard'),
   windowControl: (action) => ipcRenderer.invoke('study:windowControl', action),
   getWindowState: () => ipcRenderer.invoke('study:getWindowState'),
+
+  onPluginsChanged: (listener) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      plugins: UserPluginRecord[],
+    ): void => {
+      listener(plugins);
+    };
+    ipcRenderer.on('study:plugins-changed', handler);
+    return () => ipcRenderer.removeListener('study:plugins-changed', handler);
+  },
+
+  onBridgeCommand: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, cmd: BridgeCommand): void => {
+      listener(cmd);
+    };
+    ipcRenderer.on('study:bridge-command', handler);
+    return () => ipcRenderer.removeListener('study:bridge-command', handler);
+  },
 
   onWindowStateChange: (listener) => {
     const handler = (

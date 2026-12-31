@@ -16,8 +16,8 @@ import type {
   CustomBoardCard,
   CustomBoardsData,
   MistakeItem,
+  NotesWorkspaceData,
   ProgressData,
-  ResourceLinkItem,
   ScheduleData,
   ScheduleMutationAction,
   StudioBootstrap,
@@ -25,6 +25,15 @@ import type {
   StudioConfigPatch,
   VideoNote,
 } from './studio';
+import type {
+  ActiveStudyContextState,
+  BridgeCommand,
+  DshBridgeConfig,
+  DshBridgeStatus,
+  FileImportSummary,
+  TaskImportCommitOptions,
+  UserPluginRecord,
+} from './plugin';
 
 export interface StudyApi {
   bootstrap(): Promise<StudioBootstrap>;
@@ -35,9 +44,31 @@ export interface StudyApi {
   importScheduleJson(rawJson: string): Promise<ScheduleData>;
   mutateSchedule(action: ScheduleMutationAction): Promise<ScheduleData>;
   saveCustomBoard(tabId: string, cards: CustomBoardCard[]): Promise<CustomBoardsData>;
-  saveResources(items: ResourceLinkItem[]): Promise<ResourceLinkItem[]>;
+  loadNotesWorkspace(): Promise<NotesWorkspaceData>;
+  saveNotesWorkspace(data: NotesWorkspaceData): Promise<NotesWorkspaceData>;
+  exportNoteMarkdown(title: string, markdown: string): Promise<{ savedPath: string } | null>;
   resolveBiliCourse(urlOrBvid: string): Promise<BiliCoursePreview>;
   importBiliCourseSchedule(options: BiliScheduleImportOptions): Promise<ScheduleData>;
+  importTaskDraft(options: TaskImportCommitOptions): Promise<ScheduleData>;
+  importFiles(filePaths: string[]): Promise<FileImportSummary>;
+  pickAndImportFiles(filterKind?: 'any' | 'pdf' | 'plan' | 'image'): Promise<FileImportSummary | null>;
+  listUserPlugins(): Promise<UserPluginRecord[]>;
+  openPluginsFolder(): Promise<void>;
+  scaffoldUserPlugin(input: {
+    id: string;
+    name: string;
+    description: string;
+    entryType: 'html-widget' | 'web' | 'board';
+    webUrl?: string;
+  }): Promise<UserPluginRecord>;
+  deleteUserPlugin(pluginId: string): Promise<UserPluginRecord[]>;
+  onPluginsChanged(listener: (plugins: UserPluginRecord[]) => void): () => void;
+  getDshStatus(): Promise<DshBridgeStatus>;
+  updateDshBridge(patch: Partial<DshBridgeConfig>): Promise<{ config: StudioConfig; status: DshBridgeStatus }>;
+  installDshSkill(): Promise<{ installed: boolean; skillPath: string; mcpScriptPath: string }>;
+  uninstallDshSkill(): Promise<{ removed: boolean }>;
+  syncActiveContext(ctx: ActiveStudyContextState): Promise<void>;
+  onBridgeCommand(listener: (cmd: BridgeCommand) => void): () => void;
   exportBackup(): Promise<{ savedPath: string } | null>;
   importBackup(): Promise<{ restored: boolean; summary?: string } | null>;
   updateConfig(patch: StudioConfigPatch, regenerateSchedule?: boolean): Promise<{
@@ -49,7 +80,12 @@ export interface StudyApi {
   undoSchedule(): Promise<ScheduleData | null>;
   saveVideoProgress(videoId: string, currentSec: number, durationSec: number, completed?: boolean): Promise<ProgressData>;
   savePdfPage(bookId: string, page: number): Promise<ProgressData>;
-  addVideoNote(videoId: string, timestampSec: number, text: string): Promise<VideoNote[]>;
+  addVideoNote(
+    videoId: string,
+    timestampSec: number,
+    text: string,
+    meta?: { source?: 'local' | 'bilibili'; webUrl?: string; lessonTitle?: string },
+  ): Promise<VideoNote[]>;
   deleteVideoNote(noteId: string): Promise<VideoNote[]>;
   addFocusSeconds(date: string, deltaSec: number): Promise<ProgressData>;
   addMistake(
