@@ -1,11 +1,25 @@
 # Study Studio
 
-> **纯本地优先、开源、Notion 风格的一体化桌面学习工作台。**
+> **纯本地优先、开源、极简可定制的一体化桌面学习工作台。**
 >
-> Electron 36 · React 19 · TypeScript · Tailwind CSS v4 · Motion · 零遥测、开箱即用。
+> 面向考研考公、B 站与本地网课刷课及其他自学场景 · Electron 36 · React 19 · TypeScript · Tailwind CSS v4 · 零遥测。
 
-Study Studio 把「计划排期、块级笔记、防分心看课、PDF 精读、错题复盘与通用 AI 伴学」收进同一个极简、高一体感的桌面窗口里：
-粘贴 B 站课程链接、选一个本地文件夹或贴一份大纲，自动拆成 Notion 风格每日数据库排期；在块编辑器里敲空格就能原地流式 AI 写作与生成主动回忆折叠卡；进放映室带实时环境光防分心看课，按 `N` 记下可回跳的时间戳笔记；左侧边栏每一项都能自由上下拖动排序。
+<p align="center">
+  <a href="https://www.bilibili.com/video/BV1xE2tzoEfa" target="_blank">
+    <img src="./docs/preview-cover.png" alt="Study Studio 开源极简学习工作台 演示视频" width="100%" />
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://www.bilibili.com/video/BV1xE2tzoEfa"><strong>▶ 观看 73 秒实机演示视频（Bilibili）</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/butuian/study-studio/releases/download/v1.0.0-beta/StudyStudio-Intro-1080p.mp4"><strong>下载 1080p 演示原片（MP4）</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/butuian/study-studio/issues"><strong>测试版问题反馈与建议（Issues）</strong></a>
+</p>
+
+Study Studio 把「计划排期、块级笔记、防分心看课、PDF 精读、错题复盘、通用 AI 伴学与模块化插件工坊」收进同一个极简、高一体感的桌面窗口里：
+贴一个 B 站课程链接、选一个网盘下好的本地网课文件夹或贴一份大纲，自动拆成 Notion 风格每日数据库排期；在块编辑器里空行敲空格就能原地流式 AI 写作与生成主动回忆折叠卡；进放映室带实时环境光防分心看课，按 `N` 记下可回跳的时间戳笔记；左侧边栏每一项都能自由上下拖动排序，还支持放进自定义小插件保存即生效。
 
 ---
 
@@ -28,7 +42,7 @@ Study Studio 把「计划排期、块级笔记、防分心看课、PDF 精读、
 环境只需 **Node.js >= 20**，不需要安装数据库、Python 或本地大模型环境：
 
 ```bash
-git clone <你的仓库地址> study-studio
+git clone https://github.com/butuian/study-studio.git
 cd study-studio
 npm install
 npm start
