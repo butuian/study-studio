@@ -46,6 +46,7 @@ import {
 } from '../../lib/notionAi';
 import { useI18n } from '../../lib/i18n';
 import { POPOVER_ENTER, POPOVER_EXIT } from '../../lib/motion';
+import { API_KEY_GUIDE_LINKS, InfoHint } from '../common/InfoHint';
 
 export type NotionInlineAiMode = 'empty' | 'selection' | 'page';
 
@@ -1100,6 +1101,14 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
                         'Paste API key (sk-..., stored encrypted on this device via the system keychain)',
                       )}
                       className="selectable h-7.5 min-w-[200px] flex-1 rounded-[7px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2.5 font-mono text-[11.5px] text-[var(--ink-primary)] outline-none focus:border-[var(--ink-primary)]"
+                    />
+                    <InfoHint
+                      title={t('怎么获取 API Key？', 'How to get an API Key')}
+                      text={t(
+                        '先点上方平台胶囊，再点下面对应官网链接申请以 sk- 开头的密钥贴进来即可。',
+                        'Pick a provider above, open its official console below to create an sk- key, and paste it here.',
+                      )}
+                      links={API_KEY_GUIDE_LINKS}
                     />
                     <button
                       type="button"

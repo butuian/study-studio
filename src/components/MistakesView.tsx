@@ -63,6 +63,7 @@ export interface MistakesViewProps {
   mistakes: MistakeItem[];
   filterTab: MistakesFilterTab;
   scene?: StudySceneId;
+  fsrsTargetRetention?: number;
   onAddMistake: (item: NewMistakeInput) => void;
   onUpdateMistake: (id: string, patch: Partial<MistakeItem>) => void;
   onDeleteMistake: (id: string) => void;
@@ -94,6 +95,7 @@ export function MistakesView({
   mistakes,
   filterTab,
   scene = 'general',
+  fsrsTargetRetention = 0.9,
   onAddMistake,
   onUpdateMistake,
   onDeleteMistake,
@@ -200,7 +202,7 @@ export function MistakesView({
   }, [mistakes, filterTab, query, today]);
 
   const handleRateMistake = (item: MistakeItem, rating: FsrsRating) => {
-    const { patch, outcome } = applyFsrsReviewToMistake(item, rating, today);
+    const { patch, outcome } = applyFsrsReviewToMistake(item, rating, today, fsrsTargetRetention);
     onUpdateMistake(item.id, patch);
     if (!reviewOpen) {
       const intervalText = formatFsrsInterval(outcome.intervalDays, lang);
@@ -441,7 +443,7 @@ export function MistakesView({
             const imgUrl = mistakeImageUrl(mediaOrigin, item.imageFile);
             const isDue = isMistakeDue(item, today);
             const retention = computeCardRetentionPercent(item, today);
-            const intervals = previewFsrsIntervals(item, today);
+            const intervals = previewFsrsIntervals(item, today, fsrsTargetRetention);
             const answerContent = [item.answer?.trim(), item.note?.trim()]
               .filter((s, i, arr) => Boolean(s) && arr.indexOf(s) === i)
               .join('\n\n');
@@ -704,6 +706,7 @@ export function MistakesView({
         open={reviewOpen}
         cards={reviewQueue}
         mediaOrigin={mediaOrigin}
+        targetRetention={fsrsTargetRetention}
         onRateCard={handleRateMistake}
         onAskAi={onAskAi}
         onJumpToNote={onJumpToNote}

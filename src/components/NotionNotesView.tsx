@@ -125,6 +125,10 @@ export interface NotionNotesViewProps {
   onOpenAiSettings?: () => void;
   onQuickSaveAiConfig?: (patch: Partial<AiConfig>) => Promise<void> | void;
   aiMemoryPrompt?: string;
+  defaultWidthMode?: NoteWidthMode;
+  defaultFontScale?: NoteScalePct;
+  toggleAutoSyncFsrs?: boolean;
+  inlineLatexPreviewEnabled?: boolean;
   focusNoteSignal?: NoteJumpSignal | null;
   focusTaskNoteSignal?: {
     id: number;
@@ -280,6 +284,10 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
   onOpenAiSettings,
   onQuickSaveAiConfig,
   aiMemoryPrompt,
+  defaultWidthMode,
+  defaultFontScale,
+  toggleAutoSyncFsrs = true,
+  inlineLatexPreviewEnabled = true,
   focusNoteSignal,
   focusTaskNoteSignal,
 }) => {
@@ -349,6 +357,33 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const [noteWidthMode, setNoteWidthMode] = useState<NoteWidthMode>(readStoredWidthMode);
   const [noteScale, setNoteScale] = useState<NoteScalePct>(readStoredNoteScale);
+
+  // 当用户在「总设置 -> 笔记与复盘」修改默认宽度或字号缩放时，即时同步生效
+  const prevDefaultWidthRef = useRef(defaultWidthMode);
+  useEffect(() => {
+    if (defaultWidthMode && defaultWidthMode !== prevDefaultWidthRef.current) {
+      prevDefaultWidthRef.current = defaultWidthMode;
+      setNoteWidthMode(defaultWidthMode);
+      try {
+        window.localStorage.setItem(NOTES_WIDTH_STORAGE_KEY, defaultWidthMode);
+      } catch {
+        // ignore
+      }
+    }
+  }, [defaultWidthMode]);
+
+  const prevDefaultScaleRef = useRef(defaultFontScale);
+  useEffect(() => {
+    if (defaultFontScale && defaultFontScale !== prevDefaultScaleRef.current) {
+      prevDefaultScaleRef.current = defaultFontScale;
+      setNoteScale(defaultFontScale);
+      try {
+        window.localStorage.setItem(NOTES_SCALE_STORAGE_KEY, String(defaultFontScale));
+      } catch {
+        // ignore
+      }
+    }
+  }, [defaultFontScale]);
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
@@ -2127,6 +2162,8 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                 onSaveNoteImage={onSaveNoteImage}
                 fontScale={isVisible ? noteScale : noteScale + 0.001}
                 aiMemoryPrompt={aiMemoryPrompt}
+                toggleAutoSyncFsrs={toggleAutoSyncFsrs}
+                inlineLatexPreviewEnabled={inlineLatexPreviewEnabled}
               />
 
               {/* Backlinks, Linked FSRS Flashcards & Outgoing Resource Anchors */}

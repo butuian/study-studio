@@ -40,6 +40,7 @@ export interface FsrsReviewModalProps {
   open: boolean;
   cards: MistakeItem[];
   mediaOrigin: string;
+  targetRetention?: number;
   onRateCard: (item: MistakeItem, rating: FsrsRating) => void;
   onAskAi: (text: string) => void;
   onJumpToNote?: (pageId: string, blockId?: string) => void;
@@ -79,6 +80,7 @@ export const FsrsReviewModal: React.FC<FsrsReviewModalProps> = ({
   open,
   cards,
   mediaOrigin,
+  targetRetention = 0.9,
   onRateCard,
   onAskAi,
   onJumpToNote,
@@ -113,8 +115,8 @@ export const FsrsReviewModal: React.FC<FsrsReviewModalProps> = ({
   const today = todayIso();
 
   const intervals = useMemo(
-    () => (activeCard ? previewFsrsIntervals(activeCard, today) : null),
-    [activeCard, today],
+    () => (activeCard ? previewFsrsIntervals(activeCard, today, targetRetention) : null),
+    [activeCard, targetRetention, today],
   );
   const ratingMeta = useMemo(() => getFsrsRatingMeta(lang), [lang]);
 

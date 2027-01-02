@@ -403,6 +403,26 @@ export interface AiMemoryData {
   items: AiMemoryItem[];
 }
 
+/** 开放性学习与笔记/复盘参数配置 */
+export interface StudyPrefsConfig {
+  noteDefaultWidth: 'standard' | 'wide' | 'full';
+  noteDefaultScale: 90 | 100 | 110 | 120;
+  toggleAutoSyncFsrs: boolean;
+  aiDistillDefaultTarget: 'active' | 'ai-inbox';
+  fsrsTargetRetention: 0.85 | 0.9 | 0.93;
+  aiMemoryBudgetChars: number;
+}
+
+/** 实验室功能开关（实验性 / 依赖外部网页结构的进阶功能统一收纳管理） */
+export interface LabsConfig {
+  /** 网页版 AI 截题时自动脚本聚焦并粘贴（外部网站改版不稳时可关闭，改为纯剪贴板手动粘贴） */
+  webAiAutoPaste: boolean;
+  /** B 站实验性多层动态环境光与专注净化 */
+  biliAmbientExperiment: boolean;
+  /** 笔记编辑块下方实时公式/双链富文本预览 */
+  noteInlineLatexPreview: boolean;
+}
+
 export interface StudioConfig {
   workspaceName: string; // e.g. 'Study Studio' or '考研英语 / CS61B / CFA'
   goalTitle: string; // e.g. '目标考试' / '期末冲刺' / '技能通关'
@@ -433,17 +453,23 @@ export interface StudioConfig {
   plugins: PluginRuntimeConfig;
   /** 独立 DSH Bridge 配置（默认关闭，非 DSH 用户无感） */
   dshBridge: DshBridgeConfig;
+  /** 开放性笔记 / 复盘 / AI 记忆参数 */
+  studyPrefs?: StudyPrefsConfig;
+  /** 实验室功能开关 */
+  labs?: LabsConfig;
 }
 
 export type StudioConfigPatch = Omit<
   Partial<StudioConfig>,
-  'ratios' | 'appearance' | 'ai' | 'plugins' | 'dshBridge'
+  'ratios' | 'appearance' | 'ai' | 'plugins' | 'dshBridge' | 'studyPrefs' | 'labs'
 > & {
   ratios?: Partial<StudioConfig['ratios']>;
   appearance?: Partial<AppearanceConfig>;
   ai?: Partial<AiConfig>;
   plugins?: Partial<PluginRuntimeConfig>;
   dshBridge?: Partial<DshBridgeConfig>;
+  studyPrefs?: Partial<StudyPrefsConfig>;
+  labs?: Partial<LabsConfig>;
 };
 
 export type TaskBlockType = 'lecture' | 'exercise' | 'drill' | 'review';

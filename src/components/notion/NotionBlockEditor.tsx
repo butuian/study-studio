@@ -130,6 +130,10 @@ export interface NotionBlockEditorProps {
   fontScale?: number;
   /** AI 伴学记忆插件注入的系统背景 */
   aiMemoryPrompt?: string;
+  /** 是否在已关联闪卡的 Toggle 块失焦时自动静音同步（来自总设置 -> 笔记与复盘） */
+  toggleAutoSyncFsrs?: boolean;
+  /** 实验室：编辑块下方是否展示实时 LaTeX 公式预览 */
+  inlineLatexPreviewEnabled?: boolean;
 }
 
 interface InlineAiSession {
@@ -291,6 +295,8 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
   onSaveNoteImage,
   fontScale = 100,
   aiMemoryPrompt,
+  toggleAutoSyncFsrs = true,
+  inlineLatexPreviewEnabled = true,
 }) => {
   const { t, lang } = useI18n();
 
@@ -337,7 +343,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
   // 已关联 FSRS 闪卡的折叠块，在题面或答案失焦时静默同步更新，不再需要手动点一次同步
   const autoSyncLinkedToggle = useCallback(
     (blockId: string) => {
-      if (!onSyncToggleFlashcard) return;
+      if (!toggleAutoSyncFsrs || !onSyncToggleFlashcard) return;
       const latest = blocksRef.current.find((b) => b.id === blockId);
       if (!latest || latest.type !== 'toggle' || !latest.mistakeId) return;
       const linked = mistakeById.get(latest.mistakeId);
@@ -348,7 +354,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
       if (linked.title === nextTitle && (linked.answer ?? '') === nextAnswer) return;
       void onSyncToggleFlashcard(latest);
     },
-    [mistakeById, onSyncToggleFlashcard],
+    [mistakeById, onSyncToggleFlashcard, toggleAutoSyncFsrs],
   );
 
   const wikiCandidates = useMemo<WikiCandidate[]>(() => {
@@ -2834,6 +2840,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                       ? `${block.content}\n${block.childrenText}`
                       : block.content;
                   const hasMath =
+                    inlineLatexPreviewEnabled &&
                     /\$\$([\s\S]+?)\$\$|\$(?!\s)([^$\n]+?)(?<!\s)\$|\\\((.+?)\\\)|\\\[([\s\S]+?)\\\]/.test(
                       combinedText,
                     );

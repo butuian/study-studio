@@ -836,6 +836,12 @@ export function registerCoreHandlers(scope: StudioHandlerScope): void {
         dshBridge: safePatch.dshBridge
           ? { ...prev.dshBridge, ...safePatch.dshBridge }
           : prev.dshBridge,
+        studyPrefs: safePatch.studyPrefs
+          ? { ...(prev.studyPrefs ?? {}), ...safePatch.studyPrefs } as StudioConfig['studyPrefs']
+          : prev.studyPrefs,
+        labs: safePatch.labs
+          ? { ...(prev.labs ?? {}), ...safePatch.labs } as StudioConfig['labs']
+          : prev.labs,
       };
 
       const saved = scope.saveConfig(nextConfig);

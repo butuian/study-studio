@@ -11,7 +11,47 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { HelpCircle } from 'lucide-react';
+import { ExternalLink, HelpCircle } from 'lucide-react';
+
+export interface InfoHintLink {
+  label: string;
+  url: string;
+  note?: string;
+}
+
+/** 常用大模型官方 API Key 申请地址与填写参数（供设置 / AI 抽屉 / 笔记原地配置共用） */
+export const API_KEY_GUIDE_LINKS: InfoHintLink[] = [
+  {
+    label: 'DeepSeek（推荐）',
+    url: 'https://platform.deepseek.com/api_keys',
+    note: 'api.deepseek.com/v1 · deepseek-chat',
+  },
+  {
+    label: '豆包 · 火山方舟',
+    url: 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey',
+    note: 'ark.cn-beijing.volces.com/api/v3',
+  },
+  {
+    label: '通义千问 · 百炼',
+    url: 'https://bailian.console.aliyun.com/',
+    note: 'dashscope.aliyuncs.com/compatible-mode/v1',
+  },
+  {
+    label: 'Kimi · 月之暗面',
+    url: 'https://platform.moonshot.cn/console/api-keys',
+    note: 'api.moonshot.cn/v1 · moonshot-v1-8k',
+  },
+  {
+    label: '硅基流动 SiliconFlow',
+    url: 'https://cloud.siliconflow.cn/account/ak',
+    note: 'api.siliconflow.cn/v1',
+  },
+  {
+    label: 'OpenRouter / OpenAI',
+    url: 'https://openrouter.ai/keys',
+    note: 'openrouter.ai/api/v1 或 api.openai.com/v1',
+  },
+];
 
 export interface InfoHintProps {
   /** 可选短标题 */
@@ -20,6 +60,8 @@ export interface InfoHintProps {
   text: string;
   /** 可选补充要点（每条一句话） */
   tips?: string[];
+  /** 可选官方外链列表（点击在系统浏览器打开，如各家 API Key 控制台地址） */
+  links?: InfoHintLink[];
   /** 可选快捷键标签，如 "Alt+N" */
   shortcut?: string;
   /** 额外样式类 */
@@ -32,6 +74,7 @@ export const InfoHint: React.FC<InfoHintProps> = ({
   title,
   text,
   tips,
+  links,
   shortcut,
   className = '',
   ariaLabel,
@@ -54,15 +97,15 @@ export const InfoHint: React.FC<InfoHintProps> = ({
     const el = triggerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const popW = 268;
-    const estH = 120 + (tips?.length ?? 0) * 20;
+    const popW = links && links.length > 0 ? 316 : 268;
+    const estH = 120 + (tips?.length ?? 0) * 20 + (links?.length ?? 0) * 30;
     const spaceBelow = window.innerHeight - rect.bottom;
     const above = spaceBelow < estH + 16 && rect.top > estH + 16;
     const top = above ? Math.max(12, rect.top - 8) : Math.min(window.innerHeight - 24, rect.bottom + 8);
     const rawLeft = rect.left + rect.width / 2 - popW / 2;
     const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rawLeft));
     setCoords({ top, left, above });
-  }, [tips?.length]);
+  }, [links, tips?.length]);
 
   const show = useCallback(() => {
     updatePosition();
@@ -150,7 +193,9 @@ export const InfoHint: React.FC<InfoHintProps> = ({
                 hoverTimerRef.current = window.setTimeout(() => setOpen(false), 120);
               }
             }}
-            className="surface-float fixed z-[75] w-[268px] rounded-[12px] border border-[var(--border-subtle)] px-3 py-2.5 text-left shadow-xl"
+            className={`surface-float fixed z-[75] rounded-[12px] border border-[var(--border-subtle)] px-3 py-2.5 text-left shadow-xl ${
+              links && links.length > 0 ? 'w-[316px]' : 'w-[268px]'
+            }`}
             style={{
               top: coords.top,
               left: coords.left,
@@ -182,6 +227,37 @@ export const InfoHint: React.FC<InfoHintProps> = ({
                   </li>
                 ))}
               </ul>
+            )}
+            {links && links.length > 0 && (
+              <div className="mt-2 space-y-1 border-t border-[var(--border-subtle)] pt-2">
+                {links.map((lk) => (
+                  <button
+                    key={lk.url}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (window.study?.openExternalFile) {
+                        void window.study.openExternalFile(lk.url);
+                      } else {
+                        window.open(lk.url, '_blank', 'noopener,noreferrer');
+                      }
+                    }}
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[7px] px-2 py-1 text-left transition-colors hover:bg-[var(--surface-subtle)]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[11px] font-medium text-[var(--accent-primary)]">
+                        {lk.label}
+                      </div>
+                      {lk.note && (
+                        <div className="truncate font-mono text-[9.5px] text-[var(--ink-muted)]">
+                          {lk.note}
+                        </div>
+                      )}
+                    </div>
+                    <ExternalLink className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
+                  </button>
+                ))}
+              </div>
             )}
           </div>,
           document.body,

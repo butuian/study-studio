@@ -65,7 +65,7 @@ import { useI18n } from '../lib/i18n';
 import { canUseInlineApi, formatNotionAiError } from '../lib/notionAi';
 import { SPRING_DRAWER } from '../lib/motion';
 import { RichContent } from './common/RichContent';
-import { InfoHint } from './common/InfoHint';
+import { API_KEY_GUIDE_LINKS, InfoHint } from './common/InfoHint';
 
 export interface AiAutoInjection {
   id: string;
@@ -241,7 +241,11 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
   );
   const [quickApiKey, setQuickApiKey] = useState('');
   const [savingQuickKey, setSavingQuickKey] = useState(false);
-  const [distillTarget, setDistillTarget] = useState<'active' | 'ai-inbox'>('active');
+  const defaultDistillTarget = config.studyPrefs?.aiDistillDefaultTarget ?? 'active';
+  const [distillTarget, setDistillTarget] = useState<'active' | 'ai-inbox'>(defaultDistillTarget);
+  useEffect(() => {
+    setDistillTarget(defaultDistillTarget);
+  }, [defaultDistillTarget]);
   const [distillingKey, setDistillingKey] = useState<string | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [webCaptureOpen, setWebCaptureOpen] = useState(false);
@@ -399,6 +403,16 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
       return;
     }
 
+    // 实验室开关关闭自动聚焦粘贴时，仅安全复制到剪贴板并轻提示手动 Ctrl+V
+    if (config.labs?.webAiAutoPaste === false) {
+      if (pendingInjection.text.trim()) {
+        void window.study.setClipboardText(pendingInjection.text);
+      }
+      toast(t('已复制到剪贴板，点击网页输入框后按 Ctrl+V 粘贴', 'Copied to clipboard — click input and press Ctrl+V'));
+      onInjectionConsumed(pendingInjection.id);
+      return;
+    }
+
     let cancelled = false;
 
     const injectAndCall = async () => {
@@ -486,7 +500,12 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
       try {
         const memoryBlock =
           aiMemoryEnabled && aiMemory && aiMemory.items.length > 0
-            ? buildAiMemoryPromptBlock(aiMemory.items, content, 1200, lang)
+            ? buildAiMemoryPromptBlock(
+                aiMemory.items,
+                content,
+                config.studyPrefs?.aiMemoryBudgetChars ?? 1200,
+                lang,
+              )
             : '';
         const full = await streamOpenAiCompatibleChat({
           ai,
@@ -924,6 +943,14 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                         }}
                         placeholder={t('粘贴 API Key (sk-...)', 'Paste API Key (sk-...)')}
                         className="selectable h-8 min-w-0 flex-1 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2.5 font-mono text-[11.5px] text-[var(--ink-primary)] outline-none focus:border-[var(--ink-primary)]"
+                      />
+                      <InfoHint
+                        title={t('API Key 获取地址与填法', 'Where to get an API Key')}
+                        text={t(
+                          '点上方平台名会自动配好地址和模型，点下面对应官网链接即可申请 sk- 密钥。',
+                          'Select a provider above to auto-fill URL & model, then open its console below to generate an sk- key.',
+                        )}
+                        links={API_KEY_GUIDE_LINKS}
                       />
                       <button
                         type="button"

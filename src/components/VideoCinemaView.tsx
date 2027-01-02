@@ -400,9 +400,10 @@ export function VideoCinemaView({
       return;
     }
     if (!/bilibili\.com/i.test(curUrl)) return;
+    const labAllowBili = config.labs?.biliAmbientExperiment !== false;
     const script = buildBiliAmbientScript({
-      ambient: biliAmbientOn,
-      focus: biliFocusOn,
+      ambient: labAllowBili && biliAmbientOn,
+      focus: labAllowBili && biliFocusOn,
       strength: biliAmbientStrength,
     });
     try {
@@ -410,7 +411,7 @@ export function VideoCinemaView({
     } catch {
       // ignore while guest is transitioning
     }
-  }, [biliAmbientOn, biliFocusOn, biliAmbientStrength]);
+  }, [biliAmbientOn, biliFocusOn, biliAmbientStrength, config.labs?.biliAmbientExperiment]);
 
   const handleExtractCurrentWebPage = useCallback(async () => {
     if (!onOpenBiliImport) return;

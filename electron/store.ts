@@ -31,6 +31,7 @@ import type {
   CustomTabItem,
   DarkPaletteId,
   DshBridgeConfig,
+  LabsConfig,
   LightPaletteId,
   MistakeItem,
   NoteBlock,
@@ -40,6 +41,7 @@ import type {
   ProgressData,
   ScheduleData,
   StudioConfig,
+  StudyPrefsConfig,
   StudySceneId,
   SurfaceStyleId,
   UiDensityId,
@@ -295,6 +297,71 @@ export function createDefaultDshBridgeConfig(): DshBridgeConfig {
   };
 }
 
+export function createDefaultStudyPrefs(): StudyPrefsConfig {
+  return {
+    noteDefaultWidth: 'standard',
+    noteDefaultScale: 100,
+    toggleAutoSyncFsrs: true,
+    aiDistillDefaultTarget: 'active',
+    fsrsTargetRetention: 0.9,
+    aiMemoryBudgetChars: 1200,
+  };
+}
+
+export function createDefaultLabsConfig(): LabsConfig {
+  return {
+    webAiAutoPaste: true,
+    biliAmbientExperiment: true,
+    noteInlineLatexPreview: true,
+  };
+}
+
+function normalizeStudyPrefs(raw: Partial<StudyPrefsConfig> | null | undefined): StudyPrefsConfig {
+  const def = createDefaultStudyPrefs();
+  if (!raw || typeof raw !== 'object') return def;
+  const noteDefaultWidth =
+    raw.noteDefaultWidth === 'standard' || raw.noteDefaultWidth === 'wide' || raw.noteDefaultWidth === 'full'
+      ? raw.noteDefaultWidth
+      : def.noteDefaultWidth;
+  const noteDefaultScale =
+    raw.noteDefaultScale === 90 || raw.noteDefaultScale === 100 || raw.noteDefaultScale === 110 || raw.noteDefaultScale === 120
+      ? raw.noteDefaultScale
+      : def.noteDefaultScale;
+  const fsrsTargetRetention =
+    raw.fsrsTargetRetention === 0.85 || raw.fsrsTargetRetention === 0.9 || raw.fsrsTargetRetention === 0.93
+      ? raw.fsrsTargetRetention
+      : def.fsrsTargetRetention;
+  const aiMemoryBudgetChars =
+    typeof raw.aiMemoryBudgetChars === 'number' && Number.isFinite(raw.aiMemoryBudgetChars)
+      ? Math.max(400, Math.min(2400, Math.round(raw.aiMemoryBudgetChars)))
+      : def.aiMemoryBudgetChars;
+  return {
+    noteDefaultWidth,
+    noteDefaultScale,
+    toggleAutoSyncFsrs: typeof raw.toggleAutoSyncFsrs === 'boolean' ? raw.toggleAutoSyncFsrs : def.toggleAutoSyncFsrs,
+    aiDistillDefaultTarget:
+      raw.aiDistillDefaultTarget === 'ai-inbox' ? 'ai-inbox' : 'active',
+    fsrsTargetRetention,
+    aiMemoryBudgetChars,
+  };
+}
+
+function normalizeLabsConfig(raw: Partial<LabsConfig> | null | undefined): LabsConfig {
+  const def = createDefaultLabsConfig();
+  if (!raw || typeof raw !== 'object') return def;
+  return {
+    webAiAutoPaste: typeof raw.webAiAutoPaste === 'boolean' ? raw.webAiAutoPaste : def.webAiAutoPaste,
+    biliAmbientExperiment:
+      typeof raw.biliAmbientExperiment === 'boolean'
+        ? raw.biliAmbientExperiment
+        : def.biliAmbientExperiment,
+    noteInlineLatexPreview:
+      typeof raw.noteInlineLatexPreview === 'boolean'
+        ? raw.noteInlineLatexPreview
+        : def.noteInlineLatexPreview,
+  };
+}
+
 function normalizePluginsConfig(raw: Partial<PluginRuntimeConfig> | null | undefined): PluginRuntimeConfig {
   const def = createDefaultPluginsConfig();
   if (!raw || typeof raw !== 'object') return def;
@@ -429,6 +496,8 @@ export function createDefaultConfig(): StudioConfig {
     ai: createDefaultAiConfig(),
     plugins: createDefaultPluginsConfig(),
     dshBridge: createDefaultDshBridgeConfig(),
+    studyPrefs: createDefaultStudyPrefs(),
+    labs: createDefaultLabsConfig(),
   };
 }
 
@@ -585,6 +654,8 @@ function normalizeConfig(raw: Partial<StudioConfig> | null | undefined): StudioC
     ai: normalizeAiConfig(raw.ai),
     plugins: normalizePluginsConfig(raw.plugins),
     dshBridge: normalizeDshBridgeConfig(raw.dshBridge),
+    studyPrefs: normalizeStudyPrefs(raw.studyPrefs),
+    labs: normalizeLabsConfig(raw.labs),
   };
 }
 

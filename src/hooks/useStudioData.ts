@@ -303,6 +303,12 @@ export function useStudioData(): StudioDataState {
           dshBridge: patch.dshBridge
             ? { ...prev.dshBridge, ...patch.dshBridge }
             : prev.dshBridge,
+          studyPrefs: patch.studyPrefs
+            ? { ...(prev.studyPrefs ?? {}), ...patch.studyPrefs } as StudioConfig['studyPrefs']
+            : prev.studyPrefs,
+          labs: patch.labs
+            ? { ...(prev.labs ?? {}), ...patch.labs } as StudioConfig['labs']
+            : prev.labs,
         };
       });
       const res = await window.study.updateConfig(patch, regenerateSchedule);

@@ -1083,8 +1083,9 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
   const aiMemoryEnabled = isPluginOn('ai-memory');
   const noteAiMemoryPrompt = useMemo(() => {
     if (!aiMemoryEnabled || studio.aiMemory.items.length === 0) return undefined;
-    return buildAiMemoryPromptBlock(studio.aiMemory.items, activeNoteTitle, 900, lang) || undefined;
-  }, [activeNoteTitle, aiMemoryEnabled, lang, studio.aiMemory.items]);
+    const budget = Math.min(1200, studio.config?.studyPrefs?.aiMemoryBudgetChars ?? 900);
+    return buildAiMemoryPromptBlock(studio.aiMemory.items, activeNoteTitle, budget, lang) || undefined;
+  }, [activeNoteTitle, aiMemoryEnabled, lang, studio.aiMemory.items, studio.config?.studyPrefs?.aiMemoryBudgetChars]);
 
   const handleSetAppFullScreen = useCallback((enable: boolean) => {
     void window.study.windowControl(enable ? 'enter-fullscreen' : 'exit-fullscreen');
@@ -1758,6 +1759,10 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
                   }}
                   onQuickSaveAiConfig={(patch) => studio.updateConfig({ ai: patch }, false)}
                   aiMemoryPrompt={noteAiMemoryPrompt}
+                  defaultWidthMode={studio.config.studyPrefs?.noteDefaultWidth}
+                  defaultFontScale={studio.config.studyPrefs?.noteDefaultScale}
+                  toggleAutoSyncFsrs={studio.config.studyPrefs?.toggleAutoSyncFsrs ?? true}
+                  inlineLatexPreviewEnabled={studio.config.labs?.noteInlineLatexPreview ?? true}
                   focusNoteSignal={focusNoteSignal}
                   focusTaskNoteSignal={focusTaskNoteSignal}
                 />
@@ -1921,6 +1926,7 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
                           mistakes={studio.mistakes}
                           filterTab={mistakesFilter}
                           scene={studio.config.scene}
+                          fsrsTargetRetention={studio.config.studyPrefs?.fsrsTargetRetention ?? 0.9}
                           onAddMistake={(item) => void studio.addMistake(item)}
                           onUpdateMistake={(id, patch) => void studio.updateMistake(id, patch)}
                           onDeleteMistake={(id) => void studio.deleteMistake(id)}
@@ -2256,6 +2262,7 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
               onRescanLibrary={studio.rescan}
               onOpenDataFolder={() => void window.study.openDataFolder()}
               onBackupRestored={studio.reloadAll}
+              onSetPluginEnabled={studio.setPluginEnabled}
             />
           )}
         </AnimatePresence>

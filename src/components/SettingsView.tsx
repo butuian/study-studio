@@ -21,6 +21,7 @@ import {
   Compass,
   Download,
   Eye,
+  FlaskConical,
   FolderOpen,
   FolderPlus,
   Globe,
@@ -28,6 +29,7 @@ import {
   Laptop,
   Layers,
   Moon,
+  NotebookPen,
   Palette,
   Pipette,
   RefreshCw,
@@ -78,9 +80,9 @@ import { getSceneList } from '../lib/scenes';
 import { daysBetween, formatDateShort } from '../lib/format';
 import { POPOVER_ENTER } from '../lib/motion';
 import { useI18n } from '../lib/i18n';
-import { InfoHint } from './common/InfoHint';
+import { API_KEY_GUIDE_LINKS, InfoHint } from './common/InfoHint';
 
-export type SettingsSectionId = 'appearance' | 'schedule' | 'library' | 'ai';
+export type SettingsSectionId = 'appearance' | 'schedule' | 'notes' | 'ai' | 'library' | 'labs';
 
 export interface SettingsModalProps {
   initialSection?: SettingsSectionId;
@@ -103,6 +105,8 @@ export interface SettingsModalProps {
   onRescanLibrary: () => Promise<void>;
   onOpenDataFolder: () => void;
   onBackupRestored?: () => Promise<void>;
+  onSetPluginEnabled?: (pluginId: string, enabled: boolean) => Promise<void> | void;
+  onAskSoftwareHelp?: () => void;
 }
 
 const SECTION_NAV: Array<{
@@ -122,7 +126,7 @@ const SECTION_NAV: Array<{
   },
   {
     id: 'schedule',
-    label: ['排期与目标', 'Schedule'],
+    label: ['课程与排期', 'Courses & Plan'],
     subtitle: [
       '自定义空间名称、目标日期、每日时长与学习占比',
       'Customize workspace name, goal date, daily hours, and study mix',
@@ -130,13 +134,13 @@ const SECTION_NAV: Array<{
     icon: CalendarClock,
   },
   {
-    id: 'library',
-    label: ['本地资料库', 'Library & Backup'],
+    id: 'notes',
+    label: ['笔记与复盘', 'Notes & FSRS'],
     subtitle: [
-      '添加或移除本地视频/PDF 课程文件夹，管理数据目录',
-      'Add or remove local video/PDF course folders and manage the data directory',
+      '开放笔记默认排版缩放、Toggle 自动同步与 FSRS 记忆保持率',
+      'Default note layout scale, Toggle sync, and FSRS target retention',
     ],
-    icon: HardDrive,
+    icon: NotebookPen,
   },
   {
     id: 'ai',
@@ -146,6 +150,24 @@ const SECTION_NAV: Array<{
       'Switch freely between OpenAI-compatible APIs, embedded web AI, or external Agent file protocols',
     ],
     icon: Bot,
+  },
+  {
+    id: 'library',
+    label: ['资料与备份', 'Library & Backup'],
+    subtitle: [
+      '添加或移除本地视频/PDF 课程文件夹，导出与恢复学习档案',
+      'Add or remove local course folders and export/restore backups',
+    ],
+    icon: HardDrive,
+  },
+  {
+    id: 'labs',
+    label: ['实验室功能', 'Labs'],
+    subtitle: [
+      '实验性或依赖外部网页结构的进阶能力，可按需一键隔离开关',
+      'Experimental or web-dependent capabilities — toggle anytime without affecting core flow',
+    ],
+    icon: FlaskConical,
   },
 ];
 
@@ -345,6 +367,8 @@ export function SettingsModal({
   onRescanLibrary,
   onOpenDataFolder,
   onBackupRestored,
+  onSetPluginEnabled,
+  onAskSoftwareHelp,
 }: SettingsModalProps) {
   const { lang, isEn, t } = useI18n();
   const sectionNav = SECTION_NAV.map((item) => ({
@@ -422,9 +446,43 @@ export function SettingsModal({
   const [apiBaseUrl, setApiBaseUrl] = useState(config.ai.apiBaseUrl);
   const [apiKey, setApiKey] = useState(config.ai.apiKey);
   const [model, setModel] = useState(config.ai.model);
+  const [temperature, setTemperature] = useState<number>(
+    typeof config.ai.temperature === 'number' && Number.isFinite(config.ai.temperature)
+      ? config.ai.temperature
+      : 0.4,
+  );
   const [systemPrompt, setSystemPrompt] = useState(config.ai.systemPrompt);
   const [webviewUrl, setWebviewUrl] = useState(config.ai.webviewUrl);
   const [preloadWebview, setPreloadWebview] = useState(config.ai.preloadWebview);
+
+  const studyPrefs = useMemo(
+    () => ({
+      noteDefaultWidth: config.studyPrefs?.noteDefaultWidth ?? 'standard',
+      noteDefaultScale: config.studyPrefs?.noteDefaultScale ?? 100,
+      toggleAutoSyncFsrs: config.studyPrefs?.toggleAutoSyncFsrs ?? true,
+      aiDistillDefaultTarget: config.studyPrefs?.aiDistillDefaultTarget ?? 'active',
+      fsrsTargetRetention: config.studyPrefs?.fsrsTargetRetention ?? 0.9,
+      aiMemoryBudgetChars: config.studyPrefs?.aiMemoryBudgetChars ?? 1200,
+    }),
+    [config.studyPrefs],
+  );
+
+  const labs = useMemo(
+    () => ({
+      webAiAutoPaste: config.labs?.webAiAutoPaste ?? true,
+      biliAmbientExperiment: config.labs?.biliAmbientExperiment ?? true,
+      noteInlineLatexPreview: config.labs?.noteInlineLatexPreview ?? true,
+    }),
+    [config.labs],
+  );
+
+  const updateStudyPrefs = (patch: Partial<typeof studyPrefs>) => {
+    void onUpdateConfig({ studyPrefs: patch }, false);
+  };
+
+  const updateLabs = (patch: Partial<typeof labs>) => {
+    void onUpdateConfig({ labs: patch }, false);
+  };
   const [aiSavedBanner, setAiSavedBanner] = useState(false);
   const [testingAi, setTestingAi] = useState(false);
   const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; text: string } | null>(null);
@@ -583,6 +641,7 @@ export function SettingsModal({
           apiBaseUrl: apiBaseUrl.trim(),
           apiKey: apiKey.trim(),
           model: model.trim(),
+          temperature,
           systemPrompt,
           webviewUrl: webviewUrl.trim(),
           preloadWebview,
@@ -737,6 +796,24 @@ export function SettingsModal({
                       t('备份导出时会自动剔除 API 密钥，保护隐私安全', 'API keys are automatically stripped when exporting backups'),
                       t('所有关键数据写入前自动保留 .bak 副本，防意外断电损坏', 'Atomic writes keep rolling .bak copies to prevent corruption'),
                     ]}
+                  />
+                )}
+                {activeSection === 'notes' && (
+                  <InfoHint
+                    title={t('笔记与复盘开放参数说明', 'Notes & FSRS Parameters')}
+                    text={t(
+                      '所有参数立即生效并写入本机 config.json。FSRS 目标保持率越高，复习越频繁但考前记忆越稳。',
+                      'Changes apply live. Higher FSRS retention schedules more frequent reviews for higher recall.',
+                    )}
+                  />
+                )}
+                {activeSection === 'labs' && (
+                  <InfoHint
+                    title={t('为什么设立实验室分区？', 'Why Experimental Labs?')}
+                    text={t(
+                      '把依赖外部网站 DOM 结构或尚在打磨中的进阶能力单独收拢在这里；遇到波动时关掉即可恢复最纯净稳定的核心体验。',
+                      'Isolates experimental or third-party-DOM-dependent toggles so core studying always stays rock-solid.',
+                    )}
                   />
                 )}
                 {activeSection === 'ai' && (
@@ -1711,6 +1788,178 @@ export function SettingsModal({
               </div>
             )}
 
+            {/* ==================== TAB 3: 笔记与复盘开放参数 ==================== */}
+            {activeSection === 'notes' && (
+              <div className="space-y-4 pb-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 p-3.5">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-primary)]">
+                      <span>{t('默认笔记页面宽度', 'Default note page width')}</span>
+                      <InfoHint
+                        text={t(
+                          '决定打开笔记时的初始栏宽；笔记顶栏的 Aa 图标依然可随时临时切换。',
+                          'Sets the default note column width; you can still switch anytime via the Aa button in Notes.',
+                        )}
+                      />
+                    </div>
+                    <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: 'standard', label: t('标准', 'Standard') },
+                          { id: 'wide', label: t('宽幅', 'Wide') },
+                          { id: 'full', label: t('铺满', 'Full') },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updateStudyPrefs({ noteDefaultWidth: opt.id })}
+                          className={`pressable cursor-pointer rounded-[8px] py-1.5 text-xs font-medium transition-colors ${
+                            studyPrefs.noteDefaultWidth === opt.id
+                              ? 'bg-[var(--tab-underline)] text-[var(--surface-solid)]'
+                              : 'bg-[var(--surface-solid)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 p-3.5">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-primary)]">
+                      <span>{t('默认文档字号缩放', 'Default note typography scale')}</span>
+                      <InfoHint
+                        text={t(
+                          '按比例缩放笔记标题、正文、公式与代码块字号，不影响弹窗定位精度。',
+                          'Scales headings, body text, math, and code cleanly without distorting popover coordinates.',
+                        )}
+                      />
+                    </div>
+                    <div className="mt-2.5 grid grid-cols-4 gap-1.5">
+                      {([90, 100, 110, 120] as const).map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => updateStudyPrefs({ noteDefaultScale: pct })}
+                          className={`pressable cursor-pointer rounded-[8px] py-1.5 text-xs font-medium tabular-nums transition-colors ${
+                            studyPrefs.noteDefaultScale === pct
+                              ? 'bg-[var(--tab-underline)] text-[var(--surface-solid)]'
+                              : 'bg-[var(--surface-solid)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                          }`}
+                        >
+                          {pct}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 p-3.5">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-primary)]">
+                    <span>{t('FSRS 间隔重复目标记忆保持率', 'FSRS Target Memory Retention')}</span>
+                    <InfoHint
+                      title={t('FSRS 保持率怎么选？', 'Choosing FSRS Target Retention')}
+                      text={t(
+                        '算法会按这个目标自动推算每张闪卡的最佳下次复习天数。',
+                        'FSRS computes the next review interval to maintain this recall probability.',
+                      )}
+                      tips={[
+                        t('85% 轻松：复习间隔更长、每日刷卡量少，适合长期泛学', '85% Relaxed: longer intervals, lighter daily workload'),
+                        t('90% 均衡（推荐）：记忆效率与复习量最平衡的黄金档', '90% Balanced (Recommended): best effort-to-retention ratio'),
+                        t('93% 考前冲刺：高频巩固不留死角，适合考研/考证冲刺期', '93% Exam Sprint: tighter intervals for high exam recall'),
+                      ]}
+                    />
+                  </div>
+                  <div className="mt-2.5 grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { val: 0.85, title: '85%', desc: t('轻松长间隔', 'Relaxed') },
+                        { val: 0.9, title: '90%', desc: t('均衡推荐', 'Balanced') },
+                        { val: 0.93, title: '93%', desc: t('考前冲刺', 'Exam Sprint') },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.val}
+                        type="button"
+                        onClick={() => updateStudyPrefs({ fsrsTargetRetention: opt.val })}
+                        className="pressable flex cursor-pointer flex-col items-start rounded-[11px] p-2.5 text-left transition-all"
+                        style={{
+                          backgroundColor:
+                            studyPrefs.fsrsTargetRetention === opt.val
+                              ? 'var(--surface-solid)'
+                              : 'transparent',
+                          boxShadow:
+                            studyPrefs.fsrsTargetRetention === opt.val
+                              ? '0 0 0 1.5px var(--ink-primary), var(--shadow-card)'
+                              : 'inset 0 0 0 1px var(--border-subtle)',
+                        }}
+                      >
+                        <span className="font-mono text-[13px] font-semibold text-[var(--ink-primary)]">
+                          {opt.title}
+                        </span>
+                        <span className="text-[11px] text-[var(--ink-muted)]">{opt.desc}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-primary)]">
+                          <span>{t('Toggle 闪卡修改后自动同步', 'Auto-sync edited Toggle cards')}</span>
+                          <InfoHint
+                            text={t(
+                              '开启后，已同步进 FSRS 复盘库的折叠块修改问题或答案，失焦时自动静默更新闪卡。',
+                              'When enabled, editing a synced Toggle block updates its linked FSRS card automatically on blur.',
+                            )}
+                          />
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                          {t('不用每次改完笔记再手动点同步按钮', 'No manual re-sync clicks needed')}
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={studyPrefs.toggleAutoSyncFsrs}
+                        onChange={(e) => updateStudyPrefs({ toggleAutoSyncFsrs: e.target.checked })}
+                        className="h-4 w-4 shrink-0 cursor-pointer accent-[var(--accent-primary)]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 p-3.5">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-primary)]">
+                      <span>{t('AI 精简入笔记默认落点', 'Default AI distill destination')}</span>
+                    </div>
+                    <div className="mt-2 grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { id: 'active', label: t('当前打开的笔记', 'Active Note') },
+                          { id: 'ai-inbox', label: t('AI 答疑复盘专页', 'AI Review Inbox') },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updateStudyPrefs({ aiDistillDefaultTarget: opt.id })}
+                          className={`pressable cursor-pointer rounded-[8px] py-1.5 text-[11.5px] font-medium transition-colors ${
+                            studyPrefs.aiDistillDefaultTarget === opt.id
+                              ? 'bg-[var(--tab-underline)] text-[var(--surface-solid)]'
+                              : 'bg-[var(--surface-solid)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* ==================== TAB 4: AI 助手接入 ==================== */}
             {activeSection === 'ai' && (
               <div className="space-y-4 pb-3">
@@ -1904,12 +2153,26 @@ export function SettingsModal({
                     </div>
 
                     <label className="flex flex-col gap-1">
-                      <span className="text-xs font-medium text-[var(--ink-primary)]">
-                        {t(
-                          'API Key（使用系统安全存储 safeStorage 加密存本地，绝不上传或写入备份）',
-                          'API Key (encrypted locally with system safeStorage; never uploaded or written to backups)',
-                        )}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-medium text-[var(--ink-primary)]">
+                          {t(
+                            'API Key（系统安全存储加密存本地，绝不上传或写入备份）',
+                            'API Key (encrypted locally via OS keychain; never uploaded or exported)',
+                          )}
+                        </span>
+                        <InfoHint
+                          title={t('怎么获取 API Key？（3 步搞定）', 'How to get an API Key (3 steps)')}
+                          text={t(
+                            '先点上方对应平台胶囊（自动填好 API Base URL 与模型名），再点下面任一官方控制台链接申请以 sk- 开头的密钥，粘贴后点「测试连接」显示绿色 ✓ 即可。',
+                            'Click a provider preset above to auto-fill Base URL & model, open an official console below to create an sk- key, paste it here, and click Test Connection.',
+                          )}
+                          tips={[
+                            t('新手最推荐 DeepSeek：注册充几块钱就能用很久，公式推导和看截图都很快', 'DeepSeek is great value for math derivations and screenshot Q&A'),
+                            t('不想花钱也可以直接切到「网页 / 本地内嵌」免 Key 使用豆包 / DeepSeek 网页版', 'Or switch to Web Embed mode above to use web AI with zero API keys'),
+                          ]}
+                          links={API_KEY_GUIDE_LINKS}
+                        />
+                      </div>
                       <div className="flex items-center gap-2">
                         <input
                           type="password"
@@ -1947,6 +2210,63 @@ export function SettingsModal({
                         </p>
                       )}
                     </label>
+
+                    {/* Open AI Parameters: Temperature & Memory Injection Budget */}
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 p-3">
+                        <div className="flex items-center justify-between text-xs font-medium text-[var(--ink-primary)]">
+                          <span className="inline-flex items-center gap-1">
+                            <span>{t('回答温度 (Temperature)', 'Temperature')}</span>
+                            <InfoHint
+                              text={t(
+                                '越低越严谨稳定，越高越有发散创造力。数学/考点推导推荐 0.2–0.5，头脑风暴/润色推荐 0.7–1.0。',
+                                'Lower is more precise (0.2–0.5 for exams/math); higher is more creative (0.7–1.0 for brainstorming).',
+                              )}
+                            />
+                          </span>
+                          <span className="font-mono text-[11.5px] tabular-nums text-[var(--accent-primary)]">
+                            {temperature.toFixed(1)}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1.4}
+                          step={0.1}
+                          value={temperature}
+                          onChange={(e) => setTemperature(Number(e.target.value))}
+                          className="mt-2 w-full cursor-pointer accent-[var(--accent-primary)]"
+                        />
+                      </div>
+
+                      <div className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 p-3">
+                        <div className="flex items-center gap-1 text-xs font-medium text-[var(--ink-primary)]">
+                          <span>{t('AI 伴学记忆注入预算', 'AI Memory Prompt Budget')}</span>
+                          <InfoHint
+                            text={t(
+                              '控制每次提问最多携带多少字的长期伴学记忆，避免上下文膨胀拖慢回复速度。',
+                              'Caps how many characters of Study Memory are injected per request to keep chats fast.',
+                            )}
+                          />
+                        </div>
+                        <div className="mt-2 grid grid-cols-3 gap-1">
+                          {([600, 1200, 1800] as const).map((budget) => (
+                            <button
+                              key={budget}
+                              type="button"
+                              onClick={() => updateStudyPrefs({ aiMemoryBudgetChars: budget })}
+                              className={`pressable cursor-pointer rounded-[7px] py-1 font-mono text-[11px] font-medium ${
+                                studyPrefs.aiMemoryBudgetChars === budget
+                                  ? 'bg-[var(--tab-underline)] text-[var(--surface-solid)]'
+                                  : 'bg-[var(--surface-solid)] text-[var(--ink-secondary)]'
+                              }`}
+                            >
+                              {budget}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
 
                     <label className="flex flex-col gap-1">
                       <span className="text-xs font-medium text-[var(--ink-primary)]">
@@ -2055,6 +2375,19 @@ export function SettingsModal({
                     <Save className="h-3.5 w-3.5" />
                     <span>{t('保存 AI 配置', 'Save AI settings')}</span>
                   </button>
+                  {onAskSoftwareHelp && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onAskSoftwareHelp();
+                      }}
+                      className="cta-secondary pressable inline-flex h-9 cursor-pointer items-center gap-1.5 px-3.5 text-xs"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                      <span>{t('软件不会用？直接问 AI', 'Ask AI about Study Studio')}</span>
+                    </button>
+                  )}
                   {aiSavedBanner && (
                     <span className="inline-flex items-center gap-1 text-xs text-[var(--tone-sage)]">
                       <CheckCircle2 className="h-4 w-4" />
@@ -2062,6 +2395,109 @@ export function SettingsModal({
                     </span>
                   )}
                 </div>
+              </div>
+            )}
+
+            {/* ==================== TAB 6: 实验室功能 (Experimental Labs) ==================== */}
+            {activeSection === 'labs' && (
+              <div className="space-y-3 pb-3">
+                <div className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/70 px-3.5 py-2.5 text-[11.5px] leading-relaxed text-[var(--ink-secondary)]">
+                  {t(
+                    '实验室收录「依赖外部网页 DOM 结构」或「仍在打磨的进阶实验开关」。若某项偶发不流畅，可在此一键关闭，不影响核心看课、笔记与 FSRS 复盘体验。',
+                    'Labs collects experimental toggles or features tied to third-party website DOMs. Disable any item anytime for maximum core stability.',
+                  )}
+                </div>
+
+                {(
+                  [
+                    {
+                      key: 'webAiAutoPaste',
+                      title: t('网页版 AI 自动聚焦与剪贴板粘贴注入', 'Web AI Auto-Focus & Paste Injection'),
+                      badge: t('依赖外部网页', 'External DOM'),
+                      desc: t(
+                        '使用豆包 / DeepSeek 网页版时，截题或划词自动尝试脚本聚焦输入框并粘贴。若目标网站改版导致粘贴错位，关闭后改为安全复制剪贴板（手动 Ctrl+V）。',
+                        'Attempts to auto-focus and paste into embedded web AI composers. Turn off to use safe clipboard copy + manual Ctrl+V if a site changes layout.',
+                      ),
+                      checked: labs.webAiAutoPaste,
+                      onToggle: (v: boolean) => updateLabs({ webAiAutoPaste: v }),
+                    },
+                    {
+                      key: 'biliAmbientExperiment',
+                      title: t('B 站多层动态环境光与实验性专注净化', 'Bilibili Multi-Layer Ambient Glow & Focus CSS'),
+                      badge: t('实验视觉', 'Visual Lab'),
+                      desc: t(
+                        '向 B 站播放器注入动态采样光晕与去干扰样式；如果 B 站前端大改版造成页面排版异常，关闭即可还原原生 B 站页面。',
+                        'Injects dynamic ambient glow & focus purification CSS into Bilibili. Turn off to restore raw Bilibili page if layout shifts.',
+                      ),
+                      checked: labs.biliAmbientExperiment,
+                      onToggle: (v: boolean) => updateLabs({ biliAmbientExperiment: v }),
+                    },
+                    {
+                      key: 'noteInlineLatexPreview',
+                      title: t('笔记编辑块下方实时公式 / 双链富文本预览', 'Inline Math & Wiki-Link Preview Below Active Block'),
+                      badge: t('编辑增强', 'Editor Lab'),
+                      desc: t(
+                        '当块内含 $LaTeX$ 公式或 [[双链]] 时在下方展示实时渲染条；超长文档追求极致纯粹打字手感时可关闭。',
+                        'Shows live KaTeX / link preview under blocks containing math or [[links]]. Disable for pure minimal typing on huge notes.',
+                      ),
+                      checked: labs.noteInlineLatexPreview,
+                      onToggle: (v: boolean) => updateLabs({ noteInlineLatexPreview: v }),
+                    },
+                    {
+                      key: 'timestamp-notes',
+                      title: t('放映室碎片时间戳笔记面板（旧版扩展）', 'Cinema Timestamp Notes Sidebar (Optional)'),
+                      badge: t('默认关闭', 'Off by default'),
+                      desc: t(
+                        '保留给习惯按 N 键记碎片秒数笔记的老用户；日常更推荐使用 Alt+N「随看随记」直接写进结构化块级笔记。',
+                        'Legacy second-accurate timestamp drawer (N key). Most users prefer Alt+N Quick Notes into structured block notes.',
+                      ),
+                      checked: Boolean(config.plugins?.enabledPlugins?.['timestamp-notes']),
+                      onToggle: (v: boolean) => {
+                        if (onSetPluginEnabled) void onSetPluginEnabled('timestamp-notes', v);
+                        else void onUpdateConfig({ plugins: { enabledPlugins: { 'timestamp-notes': v } } }, false);
+                      },
+                    },
+                    {
+                      key: 'dsh-bridge',
+                      title: t('DeepSeek Harness 本地桌面桥接', 'DeepSeek Harness Local Bridge'),
+                      badge: t('开发者进阶', 'Advanced'),
+                      desc: t(
+                        '仅面向同时使用 DeepSeek Harness 桌面端的进阶用户，提供本地 HTTP/MCP 上下文联动。关闭时零端口占用、零打扰。',
+                        'Optional local bridge for DeepSeek Harness power users. Completely silent with zero open ports when disabled.',
+                      ),
+                      checked: Boolean(config.plugins?.enabledPlugins?.['dsh-bridge']),
+                      onToggle: (v: boolean) => {
+                        if (onSetPluginEnabled) void onSetPluginEnabled('dsh-bridge', v);
+                        else void onUpdateConfig({ plugins: { enabledPlugins: { 'dsh-bridge': v } } }, false);
+                      },
+                    },
+                  ] as const
+                ).map((item) => (
+                  <div
+                    key={item.key}
+                    className="flex items-start justify-between gap-4 rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-4 py-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[12.5px] font-semibold text-[var(--ink-primary)]">
+                          {item.title}
+                        </span>
+                        <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-muted)]">
+                          {item.badge}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--ink-muted)]">
+                        {item.desc}
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={item.checked}
+                      onChange={(e) => item.onToggle(e.target.checked)}
+                      className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-[var(--accent-primary)]"
+                    />
+                  </div>
+                ))}
               </div>
             )}
           </div>

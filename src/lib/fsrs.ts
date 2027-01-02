@@ -200,6 +200,7 @@ export function reviewFsrsState(
   prev: FsrsCardState,
   rating: FsrsRating,
   todayIso: string,
+  targetRetention = REQUEST_RETENTION,
 ): FsrsReviewOutcome {
   const isFirstReview = prev.state === 'new' || prev.reps === 0 || prev.stability <= 0;
   const elapsedDays = prev.lastReviewDate
@@ -240,14 +241,15 @@ export function reviewFsrsState(
   if (rating === 1) {
     intervalDays = 1;
   } else if (isFirstReview) {
-    if (rating === 2) intervalDays = Math.max(1, Math.min(2, stabilityToInterval(nextS)));
-    else if (rating === 3) intervalDays = Math.max(2, stabilityToInterval(nextS));
-    else intervalDays = Math.max(4, stabilityToInterval(nextS));
+    if (rating === 2) intervalDays = Math.max(1, Math.min(2, stabilityToInterval(nextS, targetRetention)));
+    else if (rating === 3) intervalDays = Math.max(2, stabilityToInterval(nextS, targetRetention));
+    else intervalDays = Math.max(4, stabilityToInterval(nextS, targetRetention));
   } else {
     const goodBase = stabilityToInterval(
       nextRecallStability(prev.difficulty, prev.stability, retrievability, 3),
+      targetRetention,
     );
-    const computed = stabilityToInterval(nextS);
+    const computed = stabilityToInterval(nextS, targetRetention);
     if (rating === 2) {
       intervalDays = Math.max(1, Math.min(computed, Math.max(1, goodBase - 1)));
     } else if (rating === 3) {
@@ -281,13 +283,14 @@ export function reviewFsrsState(
 export function previewFsrsIntervals(
   item: MistakeItem,
   todayIso: string,
+  targetRetention = REQUEST_RETENTION,
 ): Record<FsrsRating, number> {
   const base = hydrateFsrsFromMistake(item, todayIso);
   return {
-    1: reviewFsrsState(base, 1, todayIso).intervalDays,
-    2: reviewFsrsState(base, 2, todayIso).intervalDays,
-    3: reviewFsrsState(base, 3, todayIso).intervalDays,
-    4: reviewFsrsState(base, 4, todayIso).intervalDays,
+    1: reviewFsrsState(base, 1, todayIso, targetRetention).intervalDays,
+    2: reviewFsrsState(base, 2, todayIso, targetRetention).intervalDays,
+    3: reviewFsrsState(base, 3, todayIso, targetRetention).intervalDays,
+    4: reviewFsrsState(base, 4, todayIso, targetRetention).intervalDays,
   };
 }
 
@@ -296,9 +299,10 @@ export function applyFsrsReviewToMistake(
   item: MistakeItem,
   rating: FsrsRating,
   todayIso: string,
+  targetRetention = REQUEST_RETENTION,
 ): { patch: Partial<MistakeItem>; outcome: FsrsReviewOutcome } {
   const base = hydrateFsrsFromMistake(item, todayIso);
-  const outcome = reviewFsrsState(base, rating, todayIso);
+  const outcome = reviewFsrsState(base, rating, todayIso, targetRetention);
   const patch: Partial<MistakeItem> = {
     fsrs: outcome.nextState,
     reviewCount: (item.reviewCount || 0) + 1,
