@@ -32,7 +32,6 @@ import {
   Sparkles,
   Trash2,
   Tv,
-  Wrench,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -692,7 +691,7 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
                 className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] bg-[var(--surface-subtle)] text-[var(--ink-primary)]"
                 style={{ boxShadow: CARD_RING }}
               >
-                <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+                <Puzzle className="h-3.5 w-3.5" aria-hidden="true" />
               </span>
               <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--ink-primary)]">
                 {t('工作台工坊', 'Workbench Workshop')}

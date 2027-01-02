@@ -40,7 +40,6 @@ import {
   Pause,
   Play,
   Plus,
-  Puzzle,
   RotateCcw,
   Search,
   Sparkles,
@@ -98,7 +97,7 @@ export interface PlanWorkspaceViewProps {
   onOpenFocus: (target: FocusTarget) => void;
   onOpenUnifiedImport: (tab?: 'bilibili' | 'local' | 'text' | 'files') => void;
   onOpenReschedule: () => void;
-  onOpenWorkshop: () => void;
+  onOpenWorkshop?: () => void;
   onLoadSampleSchedule: () => void;
   focusTimerRunning: boolean;
   focusSecondsToday: number;
@@ -996,7 +995,6 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
   onOpenFocus,
   onOpenUnifiedImport,
   onOpenReschedule,
-  onOpenWorkshop,
   onLoadSampleSchedule,
   focusTimerRunning,
   focusSecondsToday,
@@ -1659,7 +1657,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
         )}
       </div>
 
-      {/* Subtle Notion Divider with Schedule Horizon & Workshop Link */}
+      {/* Subtle Notion Divider with Schedule Horizon */}
       <div className="flex items-center justify-between gap-4 border-b border-[var(--border-subtle)] pb-2 text-[11.5px] text-[var(--ink-muted)]">
         <span className="tabular-nums">
           {hasScheduleDays
@@ -1669,15 +1667,6 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
               )
             : t('Notion 数据库排期视图', 'Notion database schedule view')}
         </span>
-        <button
-          type="button"
-          onClick={onOpenWorkshop}
-          className="pressable inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[11.5px] text-[var(--ink-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-          title={t('打开工作台工坊与扩展', 'Open the Workshop & extensions')}
-        >
-          <Puzzle className="h-3.5 w-3.5" />
-          <span>{t('工坊', 'Workshop')}</span>
-        </button>
       </div>
     </header>
   );

@@ -1471,16 +1471,20 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
 
   const topBarConfig = useMemo(() => {
     const sceneMeta = getSceneMeta(studio.config?.scene, lang);
+    const labels = studio.config?.sidebarLabels;
     if (activeTab.startsWith('custom:')) {
       const tabId = activeTab.slice('custom:'.length);
       const found = (studio.config?.customTabs ?? []).find((tItem) => tItem.id === tabId);
-      return { title: found?.title ?? (isEn ? 'Custom Tab' : '自定义栏目') };
+      return {
+        title: labels?.[`custom:${tabId}`]?.trim() || found?.title || (isEn ? 'Custom Tab' : '自定义栏目'),
+      };
     }
     if (activeTab.startsWith('plugin:')) {
       const pluginId = activeTab.slice('plugin:'.length);
       const record = studio.userPlugins.find((r) => r.manifest.id === pluginId);
       return {
         title:
+          labels?.[`plugin:${pluginId}`]?.trim() ||
           record?.manifest.name ||
           record?.manifest.sidebarTitle ||
           (isEn ? 'User Plugin' : '用户插件'),
@@ -1489,32 +1493,32 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
     switch (activeTab) {
       case 'plan':
         return {
-          title: sceneMeta.navLabels.plan,
+          title: labels?.plan?.trim() || sceneMeta.navLabels.plan,
           tabs: isEn ? PLAN_TABS_EN : PLAN_TABS_ZH,
           activeTabId: planSubTab,
           onSelectTabId: (id: string) => setPlanSubTab(id as PlanSubTab),
         };
       case 'notes':
         return {
-          title: sceneMeta.navLabels.notes,
+          title: labels?.notes?.trim() || sceneMeta.navLabels.notes,
         };
       case 'video':
         return {
-          title: sceneMeta.navLabels.video,
+          title: labels?.video?.trim() || sceneMeta.navLabels.video,
           tabs: isEn ? VIDEO_TABS_EN : VIDEO_TABS_ZH,
           activeTabId: videoSubTab,
           onSelectTabId: (id: string) => setVideoSubTab(id as VideoSubTab),
         };
       case 'study':
         return {
-          title: sceneMeta.navLabels.study,
+          title: labels?.study?.trim() || sceneMeta.navLabels.study,
           tabs: isEn ? STUDY_TABS_EN : STUDY_TABS_ZH,
           activeTabId: studySubTab,
           onSelectTabId: (id: string) => setStudySubTab(id as StudySubTab),
         };
       case 'mistakes':
         return {
-          title: sceneMeta.navLabels.mistakes,
+          title: labels?.mistakes?.trim() || sceneMeta.navLabels.mistakes,
           tabs: isEn ? MISTAKES_TABS_EN : MISTAKES_TABS_ZH,
           activeTabId: mistakesFilter,
           onSelectTabId: (id: string) => setMistakesFilter(id as MistakesFilterTab),
@@ -1530,6 +1534,7 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
     planSubTab,
     studio.config?.customTabs,
     studio.config?.scene,
+    studio.config?.sidebarLabels,
     studio.config?.workspaceName,
     studio.userPlugins,
     studySubTab,
@@ -1630,8 +1635,12 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
               enabledCustomTabs={enabledCustomTabs}
               userSidebarPlugins={userSidebarPlugins}
               sidebarOrder={studio.config.sidebarOrder}
+              sidebarLabels={studio.config.sidebarLabels}
               onReorderSidebar={(nextOrder) =>
                 void studio.updateConfig({ sidebarOrder: nextOrder }, false)
+              }
+              onRenameSidebarItem={(key, nextLabel) =>
+                void studio.updateConfig({ sidebarLabels: { [key]: nextLabel } }, false)
               }
               onOpenWorkshop={() => {
                 setWorkshopInitialTab('plugins');
@@ -2096,6 +2105,7 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
           mediaOrigin={studio.mediaOrigin}
           linkedLesson={activeLessonForQuickNote}
           onCreateLessonNote={handleCreateLessonNoteFromQuickNote}
+          currentVideoTimeSec={activeContext.activeLesson?.currentSec}
           onSelectPage={(pageId) => {
             void studio.mutateNotesWorkspace((prev) => ({ ...prev, activePageId: pageId }));
           }}

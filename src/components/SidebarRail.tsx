@@ -15,7 +15,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
-  Blocks,
   BookOpen,
   Bookmark,
   Bot,
@@ -75,8 +74,12 @@ export interface SidebarRailProps {
   userSidebarPlugins: RegisteredPlugin[];
   /** 用户自定义的侧栏顺序（包含主导航与底部工具项 ID） */
   sidebarOrder?: string[];
+  /** 用户自定义的侧栏显示名称（支持双击原地改名或由 AI 定制） */
+  sidebarLabels?: Record<string, string>;
   /** 拖拽排序完成后回写顺序 */
   onReorderSidebar?: (nextOrder: string[]) => void;
+  /** 原地重命名任意侧栏栏目（空串表示恢复默认名称） */
+  onRenameSidebarItem?: (key: string, nextLabel: string) => void;
   /** 打开工作台工坊（插件 / 自定义栏目 / 可选扩展） */
   onOpenWorkshop: () => void;
   expanded: boolean;
@@ -232,7 +235,9 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
   enabledCustomTabs,
   userSidebarPlugins,
   sidebarOrder,
+  sidebarLabels,
   onReorderSidebar,
+  onRenameSidebarItem,
   onOpenWorkshop,
   expanded,
   onToggleExpanded,
@@ -249,6 +254,16 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
   const [draggingZone, setDraggingZone] = useState<'nav' | 'bottom' | null>(null);
   const [dropIndicator, setDropIndicator] = useState<DragIndicator | null>(null);
+  const [editingNavKey, setEditingNavKey] = useState<string | null>(null);
+  const [editingDraft, setEditingDraft] = useState('');
+
+  const commitRename = useCallback(
+    (key: string) => {
+      setEditingNavKey(null);
+      onRenameSidebarItem?.(key, editingDraft.trim());
+    },
+    [editingDraft, onRenameSidebarItem],
+  );
 
   const visibleCustomTabs = useMemo(
     () =>
@@ -270,7 +285,7 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
     const core: UnifiedNavEntry[] = CORE_NAV_ICONS.map((item) => ({
       key: item.id,
       group: 'core',
-      label: sceneMeta.navLabels[item.id],
+      label: sidebarLabels?.[item.id]?.trim() || sceneMeta.navLabels[item.id],
       icon: item.icon,
       badgeCount: item.id === 'mistakes' && mistakeDueCount > 0 ? mistakeDueCount : undefined,
     }));
@@ -278,14 +293,18 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
     const custom: UnifiedNavEntry[] = visibleCustomTabs.map((tab) => ({
       key: `custom:${tab.id}`,
       group: 'secondary',
-      label: tab.title,
+      label: sidebarLabels?.[`custom:${tab.id}`]?.trim() || tab.title,
       title: tab.description || tab.title,
       icon: CUSTOM_ICON_MAP[tab.icon] ?? NotebookPen,
     }));
 
     const plugins: UnifiedNavEntry[] = visibleUserPlugins.map((entry) => {
       const pluginId = entry.manifest.id;
-      const label = entry.manifest.sidebarTitle || entry.manifest.name || pluginId;
+      const label =
+        sidebarLabels?.[`plugin:${pluginId}`]?.trim() ||
+        entry.manifest.sidebarTitle ||
+        entry.manifest.name ||
+        pluginId;
       return {
         key: `plugin:${pluginId}`,
         group: 'secondary',
@@ -296,7 +315,7 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
     });
 
     return [...core, ...custom, ...plugins];
-  }, [mistakeDueCount, sceneMeta.navLabels, visibleCustomTabs, visibleUserPlugins]);
+  }, [mistakeDueCount, sceneMeta.navLabels, sidebarLabels, visibleCustomTabs, visibleUserPlugins]);
 
   const savedNavOrder = useMemo(
     () => (sidebarOrder ?? []).filter((k) => !k.startsWith('bottom:')),
@@ -334,7 +353,7 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
           '工作台工坊：管理插件 / 自定义栏目 / 可选扩展（可上下拖动排序）',
           'Workshop: manage plugins / custom tabs / optional extensions (drag to reorder)',
         ),
-        icon: Blocks,
+        icon: Puzzle,
         active: false,
         onClick: onOpenWorkshop,
       },
@@ -592,13 +611,19 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
                   <button
                     type="button"
                     onClick={() => onSelectTab(entry.key)}
+                    onDoubleClick={(e) => {
+                      if (!expanded || !onRenameSidebarItem) return;
+                      e.stopPropagation();
+                      setEditingNavKey(entry.key);
+                      setEditingDraft(entry.label);
+                    }}
                     className={`${itemBaseClass} ${isDragging ? 'scale-[0.98] opacity-40' : ''}`}
                     style={{
                       color: isActive ? 'var(--ink-primary)' : 'var(--ink-nav)',
                     }}
                     title={
                       expanded
-                        ? `${entry.title || entry.label}${t('（可上下拖动排序）', ' (drag to reorder)')}`
+                        ? `${entry.title || entry.label}${t('（拖动排序 · 双击改名）', ' (drag to reorder · double-click to rename)')}`
                         : `${entry.label}${t('（可上下拖动排序）', ' (drag to reorder)')}`
                     }
                   >
@@ -616,12 +641,34 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
                       />
                       {expanded && (
                         <>
-                          <span
-                            className="min-w-0 flex-1 truncate text-[13px]"
-                            style={{ fontWeight: isActive ? 500 : 400 }}
-                          >
-                            {entry.label}
-                          </span>
+                          {editingNavKey === entry.key ? (
+                            <input
+                              autoFocus
+                              value={editingDraft}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => setEditingDraft(e.target.value)}
+                              onBlur={() => commitRename(entry.key)}
+                              onKeyDown={(e) => {
+                                if (e.nativeEvent.isComposing) return;
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  commitRename(entry.key);
+                                } else if (e.key === 'Escape') {
+                                  e.preventDefault();
+                                  setEditingNavKey(null);
+                                }
+                              }}
+                              placeholder={t('留空恢复默认', 'Empty = default')}
+                              className="selectable min-w-0 flex-1 rounded-[5px] border border-[var(--accent-primary)] bg-[var(--surface-solid)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--ink-primary)] outline-none"
+                            />
+                          ) : (
+                            <span
+                              className="min-w-0 flex-1 truncate text-[13px]"
+                              style={{ fontWeight: isActive ? 500 : 400 }}
+                            >
+                              {entry.label}
+                            </span>
+                          )}
                           {showDueBadge ? (
                             <span
                               className="tabular-nums shrink-0 text-[11.5px] font-medium"

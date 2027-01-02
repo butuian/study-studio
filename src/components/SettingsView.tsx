@@ -13,7 +13,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
-  Blocks,
   Bot,
   CalendarClock,
   Check,
@@ -32,6 +31,7 @@ import {
   NotebookPen,
   Palette,
   Pipette,
+  Puzzle,
   RefreshCw,
   RotateCcw,
   Save,
@@ -76,7 +76,7 @@ import {
   buildAiCustomizeWindowPrompt,
 } from '../lib/aiProviders';
 import { formatNotionAiError } from '../lib/notionAi';
-import { getSceneList } from '../lib/scenes';
+import { getSceneMeta } from '../lib/scenes';
 import { daysBetween, formatDateShort } from '../lib/format';
 import { POPOVER_ENTER } from '../lib/motion';
 import { useI18n } from '../lib/i18n';
@@ -94,7 +94,7 @@ export interface SettingsModalProps {
   projectDir: string;
   onClose: () => void;
   onUpdateConfig: (patch: StudioConfigPatch, regenerateSchedule?: boolean) => Promise<void>;
-  onApplyScenePreset: (scene: StudySceneId, includeRecommendedTabs?: boolean) => Promise<void>;
+  onApplyScenePreset?: (scene: StudySceneId, includeRecommendedTabs?: boolean) => Promise<void>;
   /** 打开工作台工坊：管理插件 / 自定义栏目 / 可选扩展 */
   onOpenWorkshop: () => void;
   /** 重新查看一屏极简新手引导 */
@@ -358,7 +358,6 @@ export function SettingsModal({
   projectDir,
   onClose,
   onUpdateConfig,
-  onApplyScenePreset,
   onOpenWorkshop,
   onOpenOnboarding,
   onOpenReschedule,
@@ -459,7 +458,7 @@ export function SettingsModal({
 
   const studyPrefs = useMemo(
     () => ({
-      noteDefaultWidth: config.studyPrefs?.noteDefaultWidth ?? 'standard',
+      noteDefaultWidth: config.studyPrefs?.noteDefaultWidth ?? 'full',
       noteDefaultScale: config.studyPrefs?.noteDefaultScale ?? 100,
       toggleAutoSyncFsrs: config.studyPrefs?.toggleAutoSyncFsrs ?? true,
       aiDistillDefaultTarget: config.studyPrefs?.aiDistillDefaultTarget ?? 'active',
@@ -1355,17 +1354,17 @@ export function SettingsModal({
             {/* ==================== TAB 2: 排期与目标 ==================== */}
             {activeSection === 'schedule' && (
               <div className="space-y-4 pb-3">
-                {/* Universal Learning Scene Switcher */}
+                {/* Universal Workbench + Sidebar Custom Labels */}
                 <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="text-[12.5px] font-semibold text-[var(--ink-primary)]">
-                        {t('通用学习场景预设', 'Universal learning scene presets')}
+                        {t('通用工作台 · 自定义侧边栏名称', 'Universal Workbench · Custom Sidebar Labels')}
                       </p>
                       <p className="text-[11.5px] text-[var(--ink-muted)]">
                         {t(
-                          '切换后自动调整侧栏名称、任务标签与示例日程；插件、自定义栏目与可选扩展都在「工作台工坊」集中管理',
-                          'Switching updates sidebar labels, task tags, and sample schedules automatically. Plugins, custom tabs, and optional extensions are all managed in Workshop.',
+                          '统一通用工作台，不再限制死板场景；可自由改写每个侧栏名称（亦可在左侧栏直接双击改名），留空即恢复默认',
+                          'One universal workbench without rigid presets. Rename any sidebar tab below (or double-click directly in the sidebar); leave empty to reset.',
                         )}
                       </p>
                     </div>
@@ -1382,7 +1381,7 @@ export function SettingsModal({
                           'Open Workshop: manage plugins / custom tabs / optional extensions',
                         )}
                       >
-                        <Blocks className="h-3 w-3" />
+                        <Puzzle className="h-3 w-3" />
                         <span>{t('打开工作台工坊', 'Open Workshop')}</span>
                       </button>
                       <button
@@ -1398,26 +1397,32 @@ export function SettingsModal({
                       </button>
                     </div>
                   </div>
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {getSceneList(lang).map((sc) => {
-                      const active = (config.scene ?? 'general') === sc.id;
+                  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    {(['plan', 'notes', 'video', 'study', 'mistakes'] as const).map((tabKey) => {
+                      const defaultLabel = getSceneMeta('general', lang).navLabels[tabKey];
+                      const currentCustom = config.sidebarLabels?.[tabKey] ?? '';
                       return (
-                        <button
-                          key={sc.id}
-                          type="button"
-                          onClick={() => void onApplyScenePreset(sc.id, false)}
-                          className="pressable h-8 cursor-pointer rounded-full px-3 text-[12px]"
-                          style={{
-                            backgroundColor: active ? 'var(--surface-solid)' : 'transparent',
-                            color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-                            boxShadow: active
-                              ? '0 0 0 1.5px var(--accent-primary)'
-                              : 'inset 0 0 0 1px var(--border-subtle)',
-                            fontWeight: active ? 600 : 400,
-                          }}
-                        >
-                          {sc.name}
-                        </button>
+                        <label key={tabKey} className="flex flex-col gap-1">
+                          <span className="text-[10.5px] text-[var(--ink-muted)]">{defaultLabel}</span>
+                          <input
+                            defaultValue={currentCustom}
+                            key={`${tabKey}:${currentCustom}`}
+                            onBlur={(e) => {
+                              const nextVal = e.target.value.trim();
+                              if (nextVal !== currentCustom) {
+                                void onUpdateConfig({ sidebarLabels: { [tabKey]: nextVal } }, false);
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.nativeEvent.isComposing) return;
+                              if (e.key === 'Enter') {
+                                (e.currentTarget as HTMLInputElement).blur();
+                              }
+                            }}
+                            placeholder={defaultLabel}
+                            className="selectable h-8 rounded-[9px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2.5 text-[12px] text-[var(--ink-primary)] outline-none focus:border-[var(--border-strong)]"
+                          />
+                        </label>
                       );
                     })}
                   </div>

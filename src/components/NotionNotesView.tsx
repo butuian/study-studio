@@ -71,7 +71,7 @@ import { InfoHint } from './common/InfoHint';
 type NoteWidthMode = 'standard' | 'wide' | 'full';
 type NoteScalePct = 90 | 100 | 110 | 120;
 
-const NOTES_WIDTH_STORAGE_KEY = 'study-studio:notes-width';
+const NOTES_WIDTH_STORAGE_KEY = 'study-studio:notes-width-v2';
 const NOTES_SCALE_STORAGE_KEY = 'study-studio:notes-scale';
 const NOTES_SIDEBAR_W_STORAGE_KEY = 'study-studio:notes-sidebar-w';
 
@@ -82,7 +82,7 @@ function readStoredWidthMode(): NoteWidthMode {
   } catch {
     // ignore
   }
-  return 'standard';
+  return 'full';
 }
 
 function readStoredNoteScale(): NoteScalePct {
@@ -356,7 +356,15 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState<number>(readStoredSidebarWidth);
   const [resizingSidebar, setResizingSidebar] = useState(false);
-  const [noteWidthMode, setNoteWidthMode] = useState<NoteWidthMode>(readStoredWidthMode);
+  const [noteWidthMode, setNoteWidthMode] = useState<NoteWidthMode>(() => {
+    try {
+      const v = window.localStorage.getItem(NOTES_WIDTH_STORAGE_KEY);
+      if (v === 'standard' || v === 'wide' || v === 'full') return v;
+    } catch {
+      // ignore
+    }
+    return defaultWidthMode ?? readStoredWidthMode();
+  });
   const [noteScale, setNoteScale] = useState<NoteScalePct>(readStoredNoteScale);
 
   // 当用户在「总设置 -> 笔记与复盘」修改默认宽度或字号缩放时，即时同步生效
@@ -1654,7 +1662,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                   type="button"
                   onClick={() => setLayoutMenuOpen((v) => !v)}
                   className={`pressable flex h-7 cursor-pointer items-center gap-1 rounded-[7px] px-2 text-[11.5px] transition-colors ${
-                    layoutMenuOpen || noteWidthMode !== 'standard' || noteScale !== 100
+                    layoutMenuOpen || noteWidthMode !== 'full' || noteScale !== 100
                       ? 'bg-[var(--surface-subtle)] font-medium text-[var(--ink-primary)]'
                       : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
                   }`}
@@ -1704,11 +1712,11 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between text-[11px] font-medium text-[var(--ink-muted)]">
                           <span>{t('阅读与编辑缩放', 'Reading & editing scale')}</span>
-                          {(noteScale !== 100 || noteWidthMode !== 'standard') && (
+                          {(noteScale !== 100 || noteWidthMode !== 'full') && (
                             <button
                               type="button"
                               onClick={() => {
-                                updateWidthMode('standard');
+                                updateWidthMode('full');
                                 updateNoteScale(100);
                               }}
                               className="cursor-pointer text-[10.5px] text-[var(--accent-primary)] hover:underline"

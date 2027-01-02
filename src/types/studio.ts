@@ -433,6 +433,8 @@ export interface StudioConfig {
   customTabs: CustomTabItem[]; // 用户手动添加的自定义栏目
   /** 左侧边栏项目自定义顺序（存储 NavTab 标识与底部系统项标识，支持上下拖动持久化） */
   sidebarOrder?: string[];
+  /** 左侧边栏自定义显示名称（key 如 plan / notes / video / study / mistakes / custom:<id>） */
+  sidebarLabels?: Record<string, string>;
   startDate: string; // YYYY-MM-DD
   targetDate: string; // YYYY-MM-DD
   dailyMinutes: number; // default 180 (3h)
@@ -461,7 +463,7 @@ export interface StudioConfig {
 
 export type StudioConfigPatch = Omit<
   Partial<StudioConfig>,
-  'ratios' | 'appearance' | 'ai' | 'plugins' | 'dshBridge' | 'studyPrefs' | 'labs'
+  'ratios' | 'appearance' | 'ai' | 'plugins' | 'dshBridge' | 'studyPrefs' | 'labs' | 'sidebarLabels'
 > & {
   ratios?: Partial<StudioConfig['ratios']>;
   appearance?: Partial<AppearanceConfig>;
@@ -470,6 +472,7 @@ export type StudioConfigPatch = Omit<
   dshBridge?: Partial<DshBridgeConfig>;
   studyPrefs?: Partial<StudyPrefsConfig>;
   labs?: Partial<LabsConfig>;
+  sidebarLabels?: Record<string, string>;
 };
 
 export type TaskBlockType = 'lecture' | 'exercise' | 'drill' | 'review';

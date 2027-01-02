@@ -65,7 +65,7 @@ export const CinemaFullscreenHud: React.FC<CinemaFullscreenHudProps> = ({
             title="Alt+N"
           >
             <NotebookPen className="h-3.5 w-3.5" />
-            <span>{t('随看随记', 'Quick Note')}</span>
+            <span>{t('记笔记', 'Notes')}</span>
           </button>
         )}
 

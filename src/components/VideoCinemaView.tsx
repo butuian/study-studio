@@ -1033,16 +1033,22 @@ export function VideoCinemaView({
         Boolean(targetEl?.isContentEditable);
       if (isEditable) return;
       if (
-        timestampNotesEnabled &&
         (e.key === 'n' || e.key === 'N') &&
         !e.ctrlKey &&
         !e.metaKey &&
         !e.altKey &&
         !e.isComposing
       ) {
-        e.preventDefault();
-        openNotesPanel();
-        return;
+        if (onToggleQuickNote) {
+          e.preventDefault();
+          onToggleQuickNote();
+          return;
+        }
+        if (timestampNotesEnabled) {
+          e.preventDefault();
+          openNotesPanel();
+          return;
+        }
       }
       const v = videoRef.current;
       if (isWebMode || !v) return;
@@ -1062,7 +1068,7 @@ export function VideoCinemaView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isVisible, isWebMode, isFullScreen, handleTogglePlay, onSetAppFullScreen, openNotesPanel]);
+  }, [isVisible, isWebMode, isFullScreen, handleTogglePlay, onSetAppFullScreen, onToggleQuickNote, openNotesPanel, timestampNotesEnabled]);
 
   const handleToggleLocalPiP = useCallback(async () => {
     const v = videoRef.current;
@@ -1876,31 +1882,6 @@ export function VideoCinemaView({
               </button>
             )}
 
-            {timestampNotesEnabled && (
-              <>
-                <button
-                  type="button"
-                  onClick={openNotesPanel}
-                  className="pressable soft-pill-inset inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium text-[var(--ink-primary)]"
-                  title={t(
-                    '打开本节时间戳笔记（快捷键 N）',
-                    'Open timestamp notes for this lesson (shortcut N)',
-                  )}
-                  aria-label={t(
-                    `打开时间戳笔记，当前 ${lessonNotes.length} 条`,
-                    `Open timestamp notes, ${lessonNotes.length} total`,
-                  )}
-                >
-                  <NotebookPen className="h-3.5 w-3.5" />
-                  <span className="tabular-nums">
-                    {t(`笔记（${lessonNotes.length}）`, `Notes (${lessonNotes.length})`)}
-                  </span>
-                </button>
-
-                <span className="h-3.5 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
-              </>
-            )}
-
             <button
               type="button"
               onClick={() => {
@@ -1938,10 +1919,10 @@ export function VideoCinemaView({
                 type="button"
                 onClick={onToggleQuickNote}
                 className="pressable soft-pill-inset inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium text-[var(--ink-primary)]"
-                title={t('右侧滑出随看随记，直接写入当前块级笔记 (Alt+N)', 'Open Quick Notes drawer into your active note (Alt+N)')}
+                title={t('右侧滑出轻笔记栏，可直接记要点、记当前秒数、贴图或建闪卡 (Alt+N / N)', 'Open compact Notes panel with timestamp capture (Alt+N / N)')}
               >
                 <NotebookPen className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-                <span>{t('随看随记', 'Quick Note')}</span>
+                <span>{t('记笔记', 'Notes')}</span>
               </button>
             )}
 
@@ -2081,26 +2062,6 @@ export function VideoCinemaView({
                 </button>
               </>
             )}
-            {timestampNotesEnabled && (
-              <button
-                type="button"
-                onClick={openNotesPanel}
-                className="pressable soft-pill-inset inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] text-[var(--ink-primary)]"
-                title={t(
-                  '记录当前 B 站 / 网页播放时间戳笔记（快捷键 N）',
-                  'Take a timestamp note for the current Bilibili / web video (shortcut N)',
-                )}
-                aria-label={t(
-                  `打开时间戳笔记，当前 ${lessonNotes.length} 条`,
-                  `Open timestamp notes, ${lessonNotes.length} total`,
-                )}
-              >
-                <NotebookPen className="h-3 w-3" />
-                <span className="tabular-nums">
-                  {t(`笔记（${lessonNotes.length}）`, `Notes (${lessonNotes.length})`)}
-                </span>
-              </button>
-            )}
             {extraToolbarActions && (
               <span className="inline-flex shrink-0 items-center gap-1.5">{extraToolbarActions}</span>
             )}
@@ -2118,10 +2079,10 @@ export function VideoCinemaView({
                 type="button"
                 onClick={onToggleQuickNote}
                 className="pressable soft-pill-inset inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium text-[var(--ink-primary)]"
-                title={t('右侧滑出随看随记，直接写入当前块级笔记 (Alt+N)', 'Open Quick Notes drawer into your active note (Alt+N)')}
+                title={t('右侧滑出轻笔记栏，可直接记要点、记当前秒数、贴图或建闪卡 (Alt+N / N)', 'Open compact Notes panel with timestamp capture (Alt+N / N)')}
               >
                 <NotebookPen className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-                <span>{t('随看随记', 'Quick Note')}</span>
+                <span>{t('记笔记', 'Notes')}</span>
               </button>
             )}
             <button
@@ -2418,7 +2379,7 @@ export function VideoCinemaView({
                         type="button"
                         onClick={onToggleQuickNote}
                         className="pressable flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white/90 hover:bg-white/20"
-                        title={t('随看随记 (Alt+N)', 'Quick Notes (Alt+N)')}
+                        title={t('记笔记 (Alt+N / N)', 'Notes (Alt+N / N)')}
                       >
                         <NotebookPen className="h-3.5 w-3.5" />
                       </button>

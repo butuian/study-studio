@@ -309,6 +309,18 @@ export function useStudioData(): StudioDataState {
           labs: patch.labs
             ? { ...(prev.labs ?? {}), ...patch.labs } as StudioConfig['labs']
             : prev.labs,
+          sidebarLabels:
+            patch.sidebarLabels !== undefined
+              ? (() => {
+                  const merged: Record<string, string> = { ...(prev.sidebarLabels ?? {}) };
+                  for (const [k, v] of Object.entries(patch.sidebarLabels)) {
+                    const clean = (v || '').trim().slice(0, 20);
+                    if (clean) merged[k] = clean;
+                    else delete merged[k];
+                  }
+                  return Object.keys(merged).length > 0 ? merged : undefined;
+                })()
+              : prev.sidebarLabels,
         };
       });
       const res = await window.study.updateConfig(patch, regenerateSchedule);

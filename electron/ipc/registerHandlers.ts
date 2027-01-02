@@ -842,6 +842,18 @@ export function registerCoreHandlers(scope: StudioHandlerScope): void {
         labs: safePatch.labs
           ? { ...(prev.labs ?? {}), ...safePatch.labs } as StudioConfig['labs']
           : prev.labs,
+        sidebarLabels:
+          safePatch.sidebarLabels !== undefined
+            ? (() => {
+                const merged: Record<string, string> = { ...(prev.sidebarLabels ?? {}) };
+                for (const [k, v] of Object.entries(safePatch.sidebarLabels)) {
+                  const clean = (v || '').trim().slice(0, 20);
+                  if (clean) merged[k] = clean;
+                  else delete merged[k];
+                }
+                return Object.keys(merged).length > 0 ? merged : undefined;
+              })()
+            : prev.sidebarLabels,
       };
 
       const saved = scope.saveConfig(nextConfig);

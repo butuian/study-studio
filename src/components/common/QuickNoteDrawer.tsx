@@ -16,6 +16,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpRight,
   Camera,
+  Clock3,
   Layers,
   List,
   NotebookPen,
@@ -24,7 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import type { NoteBlock, NotePage } from '../../types/studio';
-import { noteImageUrl } from '../../lib/format';
+import { formatTimecode, noteImageUrl } from '../../lib/format';
 import { SPRING_DRAWER } from '../../lib/motion';
 import { useI18n } from '../../lib/i18n';
 import { RichContent } from './RichContent';
@@ -46,6 +47,8 @@ export interface QuickNoteDrawerProps {
   mediaOrigin: string;
   linkedLesson?: QuickNoteLessonInfo | null;
   onCreateLessonNote?: (lesson: QuickNoteLessonInfo) => Promise<void> | void;
+  /** 当前正在播放的视频秒数（存在时支持一键插入可回跳时间点书签） */
+  currentVideoTimeSec?: number;
   onSelectPage: (pageId: string) => void;
   onAppendBlock: (
     pageId: string,
@@ -71,6 +74,7 @@ export const QuickNoteDrawer: React.FC<QuickNoteDrawerProps> = ({
   mediaOrigin,
   linkedLesson,
   onCreateLessonNote,
+  currentVideoTimeSec,
   onSelectPage,
   onAppendBlock,
   onSaveNoteImage,
@@ -196,7 +200,7 @@ export const QuickNoteDrawer: React.FC<QuickNoteDrawerProps> = ({
           exit={{ x: 400, opacity: 0.9 }}
           transition={SPRING_DRAWER}
           onPaste={handlePaste}
-          className="notion-peek fixed top-3 right-3 bottom-3 z-[45] flex w-[380px] max-w-[92vw] flex-col overflow-hidden rounded-[18px] border border-[var(--border-subtle)] shadow-2xl"
+          className="notion-peek fixed top-3 right-3 bottom-3 z-[45] flex w-[336px] max-w-[90vw] flex-col overflow-hidden rounded-[18px] border border-[var(--border-subtle)] shadow-2xl"
           style={{ backgroundColor: 'var(--surface-solid)' }}
         >
           {/* Header */}
@@ -321,6 +325,18 @@ export const QuickNoteDrawer: React.FC<QuickNoteDrawerProps> = ({
                           </div>
                         )}
                       </div>
+                    ) : b.type === 'bookmark' ? (
+                      <div className="flex items-center gap-1.5 text-[11.5px]">
+                        <Clock3 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" />
+                        {typeof b.timestampSec === 'number' && (
+                          <span className="shrink-0 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--accent-primary)]">
+                            {formatTimecode(b.timestampSec)}
+                          </span>
+                        )}
+                        <span className="min-w-0 truncate text-[var(--ink-primary)]">
+                          {b.content || b.url || t('视频时间点', 'Video timestamp')}
+                        </span>
+                      </div>
                     ) : (
                       <RichContent text={b.content} compact />
                     )}
@@ -372,15 +388,46 @@ export const QuickNoteDrawer: React.FC<QuickNoteDrawerProps> = ({
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={onTriggerVideoSnip}
-                className="pressable inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 text-[11px] font-medium text-[var(--accent-primary)] hover:opacity-85"
-                title={t('框选视频画面直接贴进当前笔记 (Ctrl+Shift+S)', 'Snip video directly into this note')}
-              >
-                <Camera className="h-3 w-3" />
-                <span>{t('框选贴图', 'Snip Image')}</span>
-              </button>
+              <div className="flex items-center gap-1">
+                {linkedLesson &&
+                  (linkedLesson.webUrl || linkedLesson.videoId) &&
+                  typeof currentVideoTimeSec === 'number' &&
+                  activePage && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const stampBlock: NoteBlock = {
+                          id: makeQuickBlockId(),
+                          type: 'bookmark',
+                          content: text.trim() || linkedLesson.title,
+                          url: linkedLesson.webUrl,
+                          videoId: linkedLesson.webUrl ? undefined : linkedLesson.videoId,
+                          timestampSec: Math.max(0, Math.floor(currentVideoTimeSec)),
+                          origin: 'video',
+                        };
+                        setText('');
+                        void onAppendBlock(activePage.id, stampBlock);
+                      }}
+                      className="pressable inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-full bg-[var(--surface-subtle)] px-2 text-[10.5px] font-mono font-medium text-[var(--ink-primary)] hover:opacity-85"
+                      title={t(
+                        '把当前视频播放秒数作为可点击回跳书签写入笔记',
+                        'Insert clickable timestamp bookmark into this note',
+                      )}
+                    >
+                      <Clock3 className="h-3 w-3 text-[var(--accent-primary)]" />
+                      <span>{formatTimecode(currentVideoTimeSec)}</span>
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  onClick={onTriggerVideoSnip}
+                  className="pressable inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 text-[11px] font-medium text-[var(--accent-primary)] hover:opacity-85"
+                  title={t('框选视频画面直接贴进当前笔记 (Ctrl+Shift+S)', 'Snip video directly into this note')}
+                >
+                  <Camera className="h-3 w-3" />
+                  <span>{t('贴图', 'Snip')}</span>
+                </button>
+              </div>
             </div>
 
             <textarea
