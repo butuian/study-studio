@@ -144,8 +144,11 @@ function isSafeHttpUrl(raw: unknown): raw is string {
 
 export function sanitizePluginSlug(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  const slug = raw
-    .trim()
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes('..') || trimmed.includes('/') || trimmed.includes('\\') || trimmed.includes('\0')) {
+    return '';
+  }
+  const slug = trimmed
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
     .replace(/^-+|-+$/g, '')

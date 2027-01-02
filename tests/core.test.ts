@@ -73,6 +73,19 @@ import {
   buildSanitizedStudioDiagnostic,
   isAppHelpQuestion,
 } from '../src/lib/appHelpManual';
+import {
+  SHORTCUT_DISABLED,
+  findShortcutConflicts,
+  keyboardEventToCombo,
+  matchesShortcut,
+  normalizeShortcutCombo,
+  resolveShortcutMap,
+} from '../src/lib/shortcuts';
+import {
+  extractWorkspaceActionPlan,
+  isWorkspaceCustomizationQuestion,
+  sanitizePluginSlug,
+} from '../src/lib/aiWorkspaceActions';
 import type {
   BiliCoursePreview,
   MistakeItem,
@@ -774,4 +787,98 @@ test('appHelpManual detects software usage questions and never leaks API keys in
   assert.ok(fullPrompt.includes('批量管理'));
   assert.ok(fullPrompt.includes('实验室功能'));
   assert.equal(fullPrompt.includes('sk-super-secret'), false);
+});
+
+test('shortcuts engine normalizes combos, guards plain typing, matches events, and flags conflicts', () => {
+  assert.equal(normalizeShortcutCombo('cmd + shift + s'), 'Ctrl+Shift+S');
+  assert.equal(normalizeShortcutCombo('alt + n'), 'Alt+N');
+  assert.equal(normalizeShortcutCombo('f11'), 'F11');
+  assert.equal(normalizeShortcutCombo('disabled'), SHORTCUT_DISABLED);
+  // Reject plain characters and lone modifiers so typing is never hijacked
+  assert.equal(normalizeShortcutCombo('a'), '');
+  assert.equal(normalizeShortcutCombo('Shift+A'), '');
+  assert.equal(normalizeShortcutCombo('Ctrl'), '');
+
+  const ev = { key: 'k', code: 'KeyK', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false };
+  assert.equal(keyboardEventToCombo(ev), 'Ctrl+K');
+  assert.equal(matchesShortcut(ev, 'Ctrl+K'), true);
+  assert.equal(matchesShortcut(ev, SHORTCUT_DISABLED), false);
+
+  const resolved = resolveShortcutMap({
+    toggle_quick_note: 'Ctrl+K',
+    open_settings: 'disabled',
+    nav_plan: 'invalid-key',
+  });
+  assert.equal(resolved.toggle_quick_note, 'Ctrl+K');
+  assert.equal(resolved.open_settings, SHORTCUT_DISABLED);
+  assert.equal(resolved.nav_plan, 'Ctrl+1'); // invalid falls back to default
+
+  const conflicts = findShortcutConflicts(resolved);
+  assert.equal(conflicts.length, 1);
+  assert.equal(conflicts[0].combo, 'Ctrl+K');
+  assert.ok(conflicts[0].actions.includes('command_palette'));
+  assert.ok(conflicts[0].actions.includes('toggle_quick_note'));
+});
+
+test('aiWorkspaceActions extracts valid fenced plans and rejects unsafe URLs or path-traversal plugin IDs', () => {
+  assert.equal(isWorkspaceCustomizationQuestion('帮我把侧边栏的计划改名叫 431 冲刺，并做个番茄钟小工具'), true);
+  assert.equal(isWorkspaceCustomizationQuestion('推导一下 IS-LM 曲线'), false);
+  assert.equal(sanitizePluginSlug('../evil/path'), '');
+  assert.equal(sanitizePluginSlug('Pomodoro Timer!!'), 'pomodoro-timer');
+
+  const aiReply = [
+    '已为你定制 431 金融冲刺工作台：',
+    '```study-studio-actions',
+    JSON.stringify({
+      summary: '431 金融专硕工作台定制',
+      actions: [
+        {
+          type: 'update_config',
+          workspaceName: '431 金融冲刺',
+          sidebarLabels: { plan: '冲刺计划', mistakes: '错题闪卡' },
+          shortcuts: { toggle_quick_note: 'Alt+Q', bad_action: 'Ctrl+X' },
+          noteDefaultWidth: 'full',
+        },
+        {
+          type: 'add_custom_tab',
+          kind: 'web',
+          title: '非法协议应过滤',
+          url: 'javascript:alert(1)',
+        },
+        {
+          type: 'add_custom_tab',
+          kind: 'web',
+          title: '剑桥词典',
+          url: 'https://dictionary.cambridge.org/',
+        },
+        {
+          type: 'add_memory',
+          category: 'goal',
+          content: '2027 备考 431 金融专硕',
+          pinned: true,
+        },
+        {
+          type: 'install_html_plugin',
+          id: 'finance-formula-card',
+          name: '金融公式速查',
+          html: '<!doctype html><html><body><h1>Formula</h1></body></html>',
+        },
+      ],
+    }),
+    '```',
+  ].join('\n');
+
+  const plan = extractWorkspaceActionPlan(aiReply);
+  assert.ok(plan);
+  assert.equal(plan.summary, '431 金融专硕工作台定制');
+  // javascript: tab must be stripped, leaving 4 valid actions
+  assert.equal(plan.actions.length, 4);
+  assert.equal(plan.actions[0].type, 'update_config');
+  if (plan.actions[0].type === 'update_config') {
+    assert.equal(plan.actions[0].sidebarLabels?.plan, '冲刺计划');
+    assert.equal(plan.actions[0].shortcuts?.toggle_quick_note, 'Alt+Q');
+    assert.equal(plan.actions[0].shortcuts?.bad_action, undefined);
+  }
+  assert.equal(plan.actions[1].type, 'add_custom_tab');
+  assert.equal(plan.actions[3].type, 'install_html_plugin');
 });
