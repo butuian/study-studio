@@ -35,6 +35,7 @@ import type { AppLanguage, StudioConfig, StudySceneId } from '../types/studio';
 import { getSceneList } from '../lib/scenes';
 import { POPOVER_ENTER } from '../lib/motion';
 import { useI18n } from '../lib/i18n';
+import { OnboardingDemoStage } from './onboarding/OnboardingDemoStage';
 
 export interface OnboardingWizardProps {
   /** 当前 Studio 配置（读取 scene 作为初始选中项） */
@@ -437,58 +438,68 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   className="rounded-[18px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] p-5 sm:p-6"
                   style={{ boxShadow: 'var(--shadow-card)' }}
                 >
-                  <div className="flex items-start gap-3.5">
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[13px] bg-[var(--accent-soft)] text-[var(--accent-primary)]">
-                      <ActiveModIcon className="h-5 w-5" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 font-mono text-[10.5px] font-medium text-[var(--ink-muted)]">
-                          0{activeModIdx + 1} / 0{TOUR_MODULES.length}
-                        </span>
-                        <h2 className="text-[16.5px] font-semibold tracking-[-0.02em] text-[var(--ink-primary)]">
-                          {isEn ? activeMod.titleEn : activeMod.titleZh}
-                        </h2>
+                  <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.06fr_0.94fr] lg:items-stretch">
+                    {/* Left: Concise Core Flow */}
+                    <div className="flex flex-col justify-between">
+                      <div>
+                        <div className="flex items-start gap-3">
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-[var(--accent-soft)] text-[var(--accent-primary)]">
+                            <ActiveModIcon className="h-5 w-5" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 font-mono text-[10.5px] font-medium text-[var(--ink-muted)]">
+                                0{activeModIdx + 1} / 0{TOUR_MODULES.length}
+                              </span>
+                              <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-[var(--ink-primary)]">
+                                {isEn ? activeMod.titleEn : activeMod.titleZh}
+                              </h2>
+                            </div>
+                            <p className="mt-1.5 text-[12.5px] leading-relaxed text-[var(--ink-secondary)]">
+                              {isEn ? activeMod.leadEn : activeMod.leadZh}
+                            </p>
+                          </div>
+                        </div>
+
+                        <ul className="mt-4 space-y-2">
+                          {(isEn ? activeMod.pointsEn : activeMod.pointsZh).map((pt, i) => (
+                            <li
+                              key={i}
+                              className="flex items-start gap-2 rounded-[10px] bg-[var(--surface-base)]/80 px-3 py-2 text-[12px] leading-relaxed text-[var(--ink-primary)]"
+                            >
+                              <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" />
+                              <span>{pt}</span>
+                            </li>
+                          ))}
+                        </ul>
                       </div>
-                      <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--ink-secondary)]">
-                        {isEn ? activeMod.leadEn : activeMod.leadZh}
-                      </p>
+
+                      <div className="mt-4 flex items-center justify-between gap-2 rounded-[10px] border border-dashed border-[var(--border-subtle)] px-3 py-2 text-[11px] text-[var(--ink-muted)]">
+                        <span>{isEn ? activeMod.hintEn : activeMod.hintZh}</span>
+                        {activeModIdx < TOUR_MODULES.length - 1 ? (
+                          <button
+                            type="button"
+                            onClick={() => setActiveModIdx((i) => Math.min(TOUR_MODULES.length - 1, i + 1))}
+                            className="pressable inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-primary)] hover:bg-[var(--border-subtle)]"
+                          >
+                            <span>{t('看下一块', 'Next')}</span>
+                            <ArrowRight className="h-3 w-3" />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setStep('start')}
+                            className="cta-pill pressable inline-flex shrink-0 cursor-pointer items-center gap-1 px-3 py-1 text-[11px]"
+                          >
+                            <span>{t('立即起步', 'Get Started')}</span>
+                            <ArrowRight className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
 
-                  <ul className="mt-4 space-y-2.5">
-                    {(isEn ? activeMod.pointsEn : activeMod.pointsZh).map((pt, i) => (
-                      <li
-                        key={i}
-                        className="flex items-start gap-2.5 rounded-[11px] bg-[var(--surface-base)]/80 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[var(--ink-primary)]"
-                      >
-                        <Check className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
-                        <span>{pt}</span>
-                      </li>
-                    ))}
-                  </ul>
-
-                  <div className="mt-4 flex items-center justify-between gap-3 rounded-[11px] border border-dashed border-[var(--border-subtle)] px-3.5 py-2 text-[11.5px] text-[var(--ink-muted)]">
-                    <span>{isEn ? activeMod.hintEn : activeMod.hintZh}</span>
-                    {activeModIdx < TOUR_MODULES.length - 1 ? (
-                      <button
-                        type="button"
-                        onClick={() => setActiveModIdx((i) => Math.min(TOUR_MODULES.length - 1, i + 1))}
-                        className="pressable inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[var(--surface-subtle)] px-3 py-1 text-[11.5px] font-medium text-[var(--ink-primary)] hover:bg-[var(--border-subtle)]"
-                      >
-                        <span>{t('看下一块', 'Next module')}</span>
-                        <ArrowRight className="h-3 w-3" />
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setStep('start')}
-                        className="cta-pill pressable inline-flex shrink-0 cursor-pointer items-center gap-1 px-3.5 py-1 text-[11.5px]"
-                      >
-                        <span>{t('去选择起步方式', 'Choose how to start')}</span>
-                        <ArrowRight className="h-3 w-3" />
-                      </button>
-                    )}
+                    {/* Right: Interactive Miniature Operation Walkthrough */}
+                    <OnboardingDemoStage moduleId={activeMod.id} />
                   </div>
                 </div>
               </motion.div>

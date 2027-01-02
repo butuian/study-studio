@@ -89,6 +89,7 @@ import { RegionCaptureOverlay } from './components/RegionCaptureOverlay';
 import { QuickNoteDrawer, type QuickNoteLessonInfo } from './components/common/QuickNoteDrawer';
 import { AiMemoryModal } from './components/common/AiMemoryModal';
 import { buildAiMemoryPromptBlock } from './lib/aiMemory';
+import { buildAppHelpPromptBlock, type StudioDiagnosticCounts } from './lib/appHelpManual';
 
 // 内置导入器与内置插件清单在模块加载时幂等注册一次（重复调用安全）
 registerBuiltinImporters();
@@ -1087,6 +1088,49 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
     return buildAiMemoryPromptBlock(studio.aiMemory.items, activeNoteTitle, budget, lang) || undefined;
   }, [activeNoteTitle, aiMemoryEnabled, lang, studio.aiMemory.items, studio.config?.studyPrefs?.aiMemoryBudgetChars]);
 
+  const diagnosticCounts = useMemo<StudioDiagnosticCounts>(
+    () => ({
+      totalTasks: studio.schedule?.summary.totalBlocks ?? 0,
+      completedTasks: studio.schedule?.summary.completedBlocks ?? 0,
+      notePages: studio.notesWorkspace.pages.length,
+      mistakes: studio.mistakes.length,
+      aiMemoryItems: studio.aiMemory.items.length,
+      localVideos: studio.catalog?.stats.videoCount ?? 0,
+      localBooks: studio.catalog?.stats.bookCount ?? 0,
+    }),
+    [
+      studio.aiMemory.items.length,
+      studio.catalog?.stats.bookCount,
+      studio.catalog?.stats.videoCount,
+      studio.mistakes.length,
+      studio.notesWorkspace.pages.length,
+      studio.schedule?.summary.completedBlocks,
+      studio.schedule?.summary.totalBlocks,
+    ],
+  );
+
+  const handleAskSoftwareHelp = useCallback(() => {
+    if (!studio.config) return;
+    drawer.setOpen(true);
+    if (studio.config.ai.mode === 'webview') {
+      const manual = buildAppHelpPromptBlock(studio.config, diagnosticCounts, lang);
+      void window.study.setClipboardText(manual);
+      toast.success(
+        isEn
+          ? 'Opened AI Drawer & copied the Study Studio manual — paste it and ask your question!'
+          : '已打开 AI 侧栏并复制软件操作手册（已脱敏），粘贴后直接提问即可',
+      );
+      return;
+    }
+    setPendingInjection({
+      id: `app_help_${Date.now()}`,
+      text: isEn
+        ? 'I have a Study Studio usage/settings question: '
+        : '我想咨询 Study Studio 的使用或设置问题：',
+      hasImage: false,
+    });
+  }, [diagnosticCounts, drawer, isEn, lang, studio.config]);
+
   const handleSetAppFullScreen = useCallback((enable: boolean) => {
     void window.study.windowControl(enable ? 'enter-fullscreen' : 'exit-fullscreen');
   }, []);
@@ -2039,6 +2083,7 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
             aiMemory={studio.aiMemory}
             onSaveAiMemory={studio.saveAiMemory}
             onOpenMemoryModal={() => setAiMemoryModalOpen(true)}
+            diagnosticCounts={diagnosticCounts}
           />
         </div>
 
@@ -2263,6 +2308,7 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
               onOpenDataFolder={() => void window.study.openDataFolder()}
               onBackupRestored={studio.reloadAll}
               onSetPluginEnabled={studio.setPluginEnabled}
+              onAskSoftwareHelp={handleAskSoftwareHelp}
             />
           )}
         </AnimatePresence>

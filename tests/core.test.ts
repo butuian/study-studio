@@ -68,6 +68,11 @@ import {
   selectRelevantMemories,
   upsertAiMemoryItem,
 } from '../src/lib/aiMemory';
+import {
+  buildAppHelpPromptBlock,
+  buildSanitizedStudioDiagnostic,
+  isAppHelpQuestion,
+} from '../src/lib/appHelpManual';
 import type {
   BiliCoursePreview,
   MistakeItem,
@@ -717,4 +722,56 @@ test('mutateSchedulePlan supports batch delete_blocks, set_blocks_done, delete_d
   sched = mutateSchedulePlan(sched, cfg, { kind: 'clear_schedule', keepCompleted: false });
   assert.equal(sched.days.length, 0);
   assert.equal(sched.summary.totalBlocks, 0);
+});
+
+test('FSRS targetRetention adjusts interval lengths monotonically (0.85 > 0.90 > 0.93)', () => {
+  const reviewed = {
+    stability: 12,
+    difficulty: 5,
+    elapsedDays: 10,
+    scheduledDays: 10,
+    reps: 3,
+    lapses: 0,
+    state: 'review' as const,
+    lastReviewDate: '2026-12-20',
+  };
+  const relaxed = reviewFsrsState(reviewed, 3, '2026-12-30', 0.85).intervalDays;
+  const balanced = reviewFsrsState(reviewed, 3, '2026-12-30', 0.9).intervalDays;
+  const sprint = reviewFsrsState(reviewed, 3, '2026-12-30', 0.93).intervalDays;
+  assert.ok(relaxed > balanced, `expected 0.85 (${relaxed}) > 0.90 (${balanced})`);
+  assert.ok(balanced > sprint, `expected 0.90 (${balanced}) > 0.93 (${sprint})`);
+});
+
+test('appHelpManual detects software usage questions and never leaks API keys in diagnostics', () => {
+  assert.equal(isAppHelpQuestion('Study Studio 怎么批量删除计划？'), true);
+  assert.equal(isAppHelpQuestion('API Key 在哪里填，测试连接 401 怎么办？'), true);
+  assert.equal(isAppHelpQuestion('FSRS 目标保持率怎么调？'), true);
+  assert.equal(isAppHelpQuestion('帮我推导一下凯恩斯货币需求函数'), false);
+
+  const cfg = createDefaultConfig();
+  cfg.ai.apiKey = 'sk-super-secret-do-not-leak-99999';
+  const diag = buildSanitizedStudioDiagnostic(cfg, {
+    totalTasks: 41,
+    completedTasks: 3,
+    notePages: 5,
+    mistakes: 12,
+    aiMemoryItems: 4,
+    localVideos: 0,
+    localBooks: 2,
+  });
+  assert.equal(diag.includes('sk-super-secret'), false);
+  assert.ok(diag.includes('已填密钥：是'));
+
+  const fullPrompt = buildAppHelpPromptBlock(cfg, {
+    totalTasks: 41,
+    completedTasks: 3,
+    notePages: 5,
+    mistakes: 12,
+    aiMemoryItems: 4,
+    localVideos: 0,
+    localBooks: 2,
+  });
+  assert.ok(fullPrompt.includes('批量管理'));
+  assert.ok(fullPrompt.includes('实验室功能'));
+  assert.equal(fullPrompt.includes('sk-super-secret'), false);
 });

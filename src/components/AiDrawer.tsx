@@ -61,6 +61,11 @@ import {
   extractMemoryCandidateFromText,
   upsertAiMemoryItem,
 } from '../lib/aiMemory';
+import {
+  buildAppHelpPromptBlock,
+  isAppHelpQuestion,
+  type StudioDiagnosticCounts,
+} from '../lib/appHelpManual';
 import { useI18n } from '../lib/i18n';
 import { canUseInlineApi, formatNotionAiError } from '../lib/notionAi';
 import { SPRING_DRAWER } from '../lib/motion';
@@ -124,6 +129,8 @@ export interface AiDrawerProps {
   onSaveAiMemory?: (next: AiMemoryData) => Promise<void> | void;
   /** 打开记忆管理弹窗 */
   onOpenMemoryModal?: () => void;
+  /** 脱敏统计快照（用于软件用法/排障答疑时自动给 AI 注入权威手册与当前配置） */
+  diagnosticCounts?: StudioDiagnosticCounts;
   /** @deprecated 兼容保留 */
   dshBridgeEnabled?: boolean;
   /** @deprecated 兼容保留 */
@@ -215,6 +222,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
   aiMemory,
   onSaveAiMemory,
   onOpenMemoryModal,
+  diagnosticCounts,
 }) => {
   const { isEn, lang, t } = useI18n();
   const reduceMotion = useReducedMotion();
@@ -507,10 +515,26 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                 lang,
               )
             : '';
+        const helpBlock = isAppHelpQuestion(content)
+          ? buildAppHelpPromptBlock(
+              config,
+              diagnosticCounts ?? {
+                totalTasks: schedule.summary.totalBlocks,
+                completedTasks: schedule.summary.completedBlocks,
+                notePages: 0,
+                mistakes: 0,
+                aiMemoryItems: aiMemory?.items.length ?? 0,
+                localVideos: catalog.stats.videoCount,
+                localBooks: catalog.stats.bookCount,
+              },
+              lang,
+            )
+          : '';
+        const combinedExtraSystem = [memoryBlock, helpBlock].filter(Boolean).join('\n\n');
         const full = await streamOpenAiCompatibleChat({
           ai,
           messages: nextHistory,
-          extraSystemPrompt: memoryBlock || undefined,
+          extraSystemPrompt: combinedExtraSystem || undefined,
           signal: controller.signal,
           onDelta: (chunk) => {
             accumulated += chunk;
@@ -561,7 +585,25 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
         setStreamingReply('');
       }
     },
-    [ai, aiMemory, aiMemoryEnabled, draftImage, inputText, isEn, lang, messages, onSaveMessages, streaming, t],
+    [
+      ai,
+      aiMemory,
+      aiMemoryEnabled,
+      catalog.stats.bookCount,
+      catalog.stats.videoCount,
+      config,
+      diagnosticCounts,
+      draftImage,
+      inputText,
+      isEn,
+      lang,
+      messages,
+      onSaveMessages,
+      schedule.summary.completedBlocks,
+      schedule.summary.totalBlocks,
+      streaming,
+      t,
+    ],
   );
 
   const handleRememberMessage = useCallback(
@@ -599,6 +641,39 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
     await window.study.setClipboardText(block);
     toast.success(t('已复制伴学记忆背景，可直接粘贴给网页 AI', 'Copied study memory context for web AI'));
   }, [aiMemory, lang, t]);
+
+  const handleCopyAppManual = useCallback(async () => {
+    const manualBlock = buildAppHelpPromptBlock(
+      config,
+      diagnosticCounts ?? {
+        totalTasks: schedule.summary.totalBlocks,
+        completedTasks: schedule.summary.completedBlocks,
+        notePages: 0,
+        mistakes: 0,
+        aiMemoryItems: aiMemory?.items.length ?? 0,
+        localVideos: catalog.stats.videoCount,
+        localBooks: catalog.stats.bookCount,
+      },
+      lang,
+    );
+    await window.study.setClipboardText(manualBlock);
+    toast.success(
+      t(
+        '已复制 Study Studio 参数操作手册（已脱敏），粘贴给网页 AI 即可精准答疑',
+        'Copied sanitized Study Studio manual for web AI troubleshooting',
+      ),
+    );
+  }, [
+    aiMemory?.items.length,
+    catalog.stats.bookCount,
+    catalog.stats.videoCount,
+    config,
+    diagnosticCounts,
+    lang,
+    schedule.summary.completedBlocks,
+    schedule.summary.totalBlocks,
+    t,
+  ]);
 
   const handleStopStream = () => {
     abortRef.current?.abort();
@@ -1311,6 +1386,15 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                     <span>{t('带记忆背景', 'Copy Memory')}</span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => void handleCopyAppManual()}
+                  className="pressable soft-pill-inset inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2 text-[10.5px]"
+                  title={t('复制软件参数与操作手册（不含密钥），粘贴给网页 AI 咨询软件用法', 'Copy Study Studio manual to ask web AI how to use the app')}
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span>{t('软件手册', 'App Manual')}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => void handleCopyAgentPrompt()}
