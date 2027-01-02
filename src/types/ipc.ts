@@ -64,6 +64,14 @@ export interface StudyApi {
     entryType: 'html-widget' | 'web' | 'board';
     webUrl?: string;
   }): Promise<UserPluginRecord>;
+  installAiHtmlPlugin(input: {
+    id: string;
+    name: string;
+    sidebarTitle?: string;
+    description?: string;
+    icon?: string;
+    html: string;
+  }): Promise<UserPluginRecord>;
   deleteUserPlugin(pluginId: string): Promise<UserPluginRecord[]>;
   onPluginsChanged(listener: (plugins: UserPluginRecord[]) => void): () => void;
   getDshStatus(): Promise<DshBridgeStatus>;

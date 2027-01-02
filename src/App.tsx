@@ -48,6 +48,9 @@ import {
 import { resolveWikiTargetPage } from './lib/knowledgeGraph';
 import { getSceneMeta } from './lib/scenes';
 import { matchesShortcut, resolveShortcutMap } from './lib/shortcuts';
+import { markdownToNoteBlocks } from './lib/notionAi';
+import { upsertAiMemoryItem } from './lib/aiMemory';
+import type { WorkspaceActionPlan } from './lib/aiWorkspaceActions';
 import { I18nProvider, useI18n } from './lib/i18n';
 import { VIEW_SWAP_TRANSITION } from './lib/motion';
 import { useStudioData, type StudioDataState } from './hooks/useStudioData';
@@ -1474,6 +1477,122 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
     void studio.updateConfig({ theme: next }, false);
   }, [studio]);
 
+  const handleApplyWorkspaceActions = useCallback(
+    async (plan: WorkspaceActionPlan): Promise<string[]> => {
+      const results: string[] = [];
+      let currentMemory = studio.aiMemory;
+      let memoryChanged = false;
+      let pluginInstalledId: string | null = null;
+
+      for (const action of plan.actions) {
+        try {
+          if (action.type === 'update_config') {
+            const patch: import('./types/studio').StudioConfigPatch = {};
+            if (action.workspaceName) patch.workspaceName = action.workspaceName;
+            if (action.goalTitle) patch.goalTitle = action.goalTitle;
+            if (action.dailyMinutes) patch.dailyMinutes = action.dailyMinutes;
+            if (action.targetDate) patch.targetDate = action.targetDate;
+            if (action.theme) patch.theme = action.theme;
+            if (action.noteDefaultWidth) {
+              patch.studyPrefs = { noteDefaultWidth: action.noteDefaultWidth };
+            }
+            if (action.sidebarLabels) patch.sidebarLabels = action.sidebarLabels;
+            if (action.sidebarOrder) patch.sidebarOrder = action.sidebarOrder;
+            if (action.shortcuts) patch.shortcuts = action.shortcuts;
+            if (action.enabledPlugins) {
+              patch.plugins = { enabledPlugins: action.enabledPlugins };
+            }
+            await studio.updateConfig(patch, false);
+            results.push(t('已更新工作台配置', 'Updated workspace config'));
+          } else if (action.type === 'add_custom_tab') {
+            await studio.addCustomTab({
+              kind: action.kind,
+              title: action.title,
+              icon: action.icon ?? (action.kind === 'web' ? 'globe' : 'notebook'),
+              url: action.url,
+              description: action.description,
+            });
+            results.push(t(`已添加栏目「${action.title}」`, `Added tab "${action.title}"`));
+          } else if (action.type === 'add_memory') {
+            currentMemory = upsertAiMemoryItem(currentMemory, {
+              category: action.category,
+              content: action.content,
+              tags: action.tags ?? [],
+              pinned: Boolean(action.pinned),
+              source: 'chat',
+            }).data;
+            memoryChanged = true;
+            results.push(t(`已写入记忆「${action.content.slice(0, 18)}」`, `Saved memory`));
+          } else if (action.type === 'create_note_page') {
+            const blocks = markdownToNoteBlocks(action.markdown);
+            const now = new Date().toISOString();
+            const pageId = `page_ai_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+            await studio.mutateNotesWorkspace((prev) => ({
+              ...prev,
+              activePageId: pageId,
+              pages: [
+                {
+                  id: pageId,
+                  parentId: null,
+                  title: action.title,
+                  icon: action.icon || '📘',
+                  coverTone: 'none',
+                  tags: action.tags ?? [],
+                  pinned: false,
+                  blocks:
+                    blocks.length > 0
+                      ? blocks
+                      : [{ id: `blk_${Date.now()}`, type: 'paragraph', content: action.markdown }],
+                  createdAt: now,
+                  updatedAt: now,
+                },
+                ...prev.pages,
+              ],
+            }));
+            results.push(t(`已创建笔记「${action.title}」`, `Created note "${action.title}"`));
+          } else if (action.type === 'install_html_plugin') {
+            const record = await window.study.installAiHtmlPlugin({
+              id: action.id,
+              name: action.name,
+              sidebarTitle: action.sidebarTitle,
+              description: action.description,
+              icon: action.icon,
+              html: action.html,
+            });
+            await studio.reloadUserPlugins();
+            await studio.setPluginEnabled(record.manifest.id, true);
+            pluginInstalledId = record.manifest.id;
+            results.push(t(`已安装侧栏工具「${record.manifest.name}」`, `Installed widget "${record.manifest.name}"`));
+          }
+        } catch (err) {
+          toast.error(
+            t(
+              `执行定制动作失败：${err instanceof Error ? err.message : String(err)}`,
+              `Failed to apply action: ${err instanceof Error ? err.message : String(err)}`,
+            ),
+          );
+        }
+      }
+
+      if (memoryChanged) {
+        await studio.saveAiMemory(currentMemory);
+      }
+      if (pluginInstalledId) {
+        setActiveTab(`plugin:${pluginInstalledId}`);
+      }
+      if (results.length > 0) {
+        toast.success(
+          t(
+            `已应用 ${results.length} 项 AI 定制改动`,
+            `Applied ${results.length} AI workspace changes`,
+          ),
+        );
+      }
+      return results;
+    },
+    [studio, t],
+  );
+
   const topBarConfig = useMemo(() => {
     const sceneMeta = getSceneMeta(studio.config?.scene, lang);
     const labels = studio.config?.sidebarLabels;
@@ -2103,6 +2222,7 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
             onSaveAiMemory={studio.saveAiMemory}
             onOpenMemoryModal={() => setAiMemoryModalOpen(true)}
             diagnosticCounts={diagnosticCounts}
+            onApplyWorkspaceActions={handleApplyWorkspaceActions}
           />
         </div>
 
@@ -2193,6 +2313,9 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
             <OnboardingWizard
               config={studio.config}
               onSelectScene={(scene) => studio.applyScenePreset(scene, false)}
+              onUpdateConfig={studio.updateConfig}
+              onSetPluginEnabled={studio.setPluginEnabled}
+              onApplyWorkspaceActions={handleApplyWorkspaceActions}
               onChangeLanguage={(language) => studio.updateConfig({ language }, false)}
               onStartBiliImport={(url) => {
                 void (async () => {

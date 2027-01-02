@@ -41,6 +41,7 @@ const api: StudyApi = {
   listUserPlugins: () => ipcRenderer.invoke('study:listUserPlugins'),
   openPluginsFolder: () => ipcRenderer.invoke('study:openPluginsFolder'),
   scaffoldUserPlugin: (input) => ipcRenderer.invoke('study:scaffoldUserPlugin', input),
+  installAiHtmlPlugin: (input) => ipcRenderer.invoke('study:installAiHtmlPlugin', input),
   deleteUserPlugin: (pluginId) => ipcRenderer.invoke('study:deleteUserPlugin', pluginId),
   getDshStatus: () => ipcRenderer.invoke('study:getDshStatus'),
   updateDshBridge: (patch) => ipcRenderer.invoke('study:updateDshBridge', patch),

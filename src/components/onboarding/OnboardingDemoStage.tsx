@@ -41,7 +41,7 @@ const MODULE_STEPS: Record<OnboardingDemoModuleId, [StepMeta, StepMeta, StepMeta
   courses: [
     { zh: '① 贴链接自动排期', en: '1. Paste URL → Plan' },
     { zh: '② 全屏 + 框选截屏', en: '2. Fullscreen & Snip' },
-    { zh: '③ 随看随记 + 画中画', en: '3. Quick Note & PiP' },
+    { zh: '③ 记笔记 + 时间戳 + 画中画', en: '3. Notes + Timestamps + PiP' },
   ],
   notes: [
     { zh: '① 敲 / 插折叠块与公式', en: '1. Type / → Toggle' },
@@ -87,9 +87,14 @@ const DemoCursor: React.FC<{ x: number; y: number; click?: boolean }> = ({ x, y,
 
 export interface OnboardingDemoStageProps {
   moduleId: OnboardingDemoModuleId;
+  /** 大画幅纯动画模式（用于放大版点状步进新手引导） */
+  large?: boolean;
 }
 
-export const OnboardingDemoStage: React.FC<OnboardingDemoStageProps> = ({ moduleId }) => {
+export const OnboardingDemoStage: React.FC<OnboardingDemoStageProps> = ({
+  moduleId,
+  large = false,
+}) => {
   const { isEn, t } = useI18n();
   const reduceMotion = useReducedMotion();
   const [stepIdx, setStepIdx] = useState(0);
@@ -120,7 +125,9 @@ export const OnboardingDemoStage: React.FC<OnboardingDemoStageProps> = ({ module
 
   return (
     <div
-      className="flex h-full flex-col justify-between rounded-[16px] border border-[var(--border-subtle)] bg-[var(--surface-base)] p-3.5"
+      className={`flex h-full flex-col justify-between border border-[var(--border-subtle)] bg-[var(--surface-base)] ${
+        large ? 'rounded-[20px] p-5' : 'rounded-[16px] p-3.5'
+      }`}
       style={{ boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.04)' }}
     >
       {/* Miniature Window Header */}
@@ -139,7 +146,12 @@ export const OnboardingDemoStage: React.FC<OnboardingDemoStageProps> = ({ module
       </div>
 
       {/* Live Miniature Animated Screen */}
-      <div className="relative flex min-h-[212px] flex-1 items-center justify-center overflow-hidden rounded-[12px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] p-3.5">
+      <div
+        className={`relative flex flex-1 items-center justify-center overflow-hidden rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] ${
+          large ? 'min-h-[340px] p-6' : 'min-h-[212px] p-3.5'
+        }`}
+      >
+        <div className={large ? 'w-full max-w-[440px] origin-center sm:scale-[1.18]' : 'w-full'}>
         <AnimatePresence mode="wait">
           {/* 1. Courses & Unified Cinema */}
           {moduleId === 'courses' && (
@@ -591,10 +603,11 @@ export const OnboardingDemoStage: React.FC<OnboardingDemoStageProps> = ({ module
             </motion.div>
           )}
         </AnimatePresence>
+        </div>
       </div>
 
       {/* Interactive 3-Step Indicator Pills */}
-      <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+      <div className={`grid grid-cols-3 gap-2 ${large ? 'mt-4' : 'mt-2.5'}`}>
         {steps.map((st, idx) => (
           <button
             key={st.zh}
@@ -603,7 +616,9 @@ export const OnboardingDemoStage: React.FC<OnboardingDemoStageProps> = ({ module
               setStepIdx(idx);
               setPhase(0);
             }}
-            className={`cursor-pointer truncate rounded-[7px] px-2 py-1 text-center text-[10.5px] font-medium transition-colors ${
+            className={`cursor-pointer truncate rounded-[9px] px-2.5 text-center font-medium transition-colors ${
+              large ? 'py-1.5 text-[11.5px]' : 'py-1 text-[10.5px]'
+            } ${
               stepIdx === idx
                 ? 'bg-[var(--tab-underline)] text-[var(--surface-solid)]'
                 : 'bg-[var(--surface-solid)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'

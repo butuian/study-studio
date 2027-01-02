@@ -74,6 +74,15 @@ export interface ScaffoldUserPluginInput {
   webUrl?: string;
 }
 
+export interface InstallAiHtmlPluginInput {
+  id: string;
+  name: string;
+  sidebarTitle?: string;
+  description?: string;
+  icon?: PluginIconId;
+  html: string;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
@@ -665,6 +674,74 @@ export function scaffoldUserPlugin(
     }
     throw error;
   }
+
+  return scanPluginDirectory(targetDir, safeId, mediaOrigin);
+}
+
+/**
+ * 由 AI 可编程工作台安全安装/更新一个零编译 HTML 侧栏小工具到 PLUGINS_DIR/<safeId>/。
+ * 强制校验插件 ID 合法、目录为 PLUGINS_DIR 直接子目录且体积 <= 120KB。
+ */
+export function installAiHtmlPlugin(
+  input: InstallAiHtmlPluginInput,
+  mediaOrigin: string,
+): UserPluginRecord {
+  if (!input || typeof input !== 'object') throw new Error('插件信息无效');
+  ensureDataDirs();
+
+  const safeId = sanitizePluginId(input.id);
+  const name = typeof input.name === 'string' ? input.name.trim().slice(0, 48) : '';
+  if (!name) throw new Error('插件名称不能为空');
+
+  const rawHtml = typeof input.html === 'string' ? input.html.trim() : '';
+  if (!rawHtml || rawHtml.length > 120_000) {
+    throw new Error('HTML 内容为空或超过 120KB 安全限制');
+  }
+
+  const root = path.resolve(PLUGINS_DIR);
+  const targetDir = path.join(root, safeId);
+  if (!isDirectChild(root, targetDir)) {
+    throw new Error('插件目录无效');
+  }
+
+  const icon: PluginIconId =
+    input.icon && VALID_ICONS.has(input.icon) ? input.icon : 'puzzle';
+  const sidebarTitle = (input.sidebarTitle || name).trim().slice(0, 20) || name.slice(0, 20);
+  const description =
+    (input.description || `${name} · 由 AI 为你定制的侧栏学习小工具`).trim().slice(0, 200);
+
+  const manifest: StudyPluginManifest = {
+    id: safeId,
+    name,
+    version: '1.0.0',
+    description,
+    author: 'Study Studio AI',
+    builtin: false,
+    defaultEnabled: true,
+    category: 'user',
+    slots: ['sidebar'],
+    icon,
+    sidebarTitle,
+    keepAlive: true,
+    entryType: 'html-widget',
+    htmlFile: 'index.html',
+    tags: ['ai-widget', 'user'],
+  };
+
+  const themeBridge = rawHtml.includes('study-studio:theme')
+    ? ''
+    : `<script>(function(){window.addEventListener('message',function(e){if(e.data&&e.data.type==='study-studio:theme'&&e.data.vars){Object.entries(e.data.vars).forEach(function(kv){document.documentElement.style.setProperty(kv[0],String(kv[1]));});}});})();</script>`;
+  const finalHtml = rawHtml.includes('</body>')
+    ? rawHtml.replace('</body>', `${themeBridge}</body>`)
+    : `${rawHtml}\n${themeBridge}`;
+
+  fs.mkdirSync(targetDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(targetDir, 'manifest.json'),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+    'utf8',
+  );
+  fs.writeFileSync(path.join(targetDir, 'index.html'), finalHtml, 'utf8');
 
   return scanPluginDirectory(targetDir, safeId, mediaOrigin);
 }

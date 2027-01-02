@@ -105,6 +105,7 @@ import { DshBridgeManager, installDshSkill, uninstallDshSkill } from '../service
 import { importFilesIntoStudio, type FileImporterDeps } from '../services/fileImporter';
 import {
   deleteUserPlugin,
+  installAiHtmlPlugin,
   sanitizePluginId,
   scaffoldUserPlugin,
   scanUserPlugins,
@@ -1347,6 +1348,37 @@ export function registerPluginHandlers(scope: StudioHandlerScope): void {
       },
     ): Promise<UserPluginRecord> => {
       const record = scaffoldUserPlugin(input, scope.getMediaOrigin());
+      scope.refreshUserPlugins();
+      return record;
+    },
+  );
+
+  ipcMain.handle(
+    'study:installAiHtmlPlugin',
+    async (
+      _event,
+      input: {
+        id: string;
+        name: string;
+        sidebarTitle?: string;
+        description?: string;
+        icon?: string;
+        html: string;
+      },
+    ): Promise<UserPluginRecord> => {
+      const record = installAiHtmlPlugin(
+        {
+          ...input,
+          icon: input.icon as import('../../src/types/plugin').PluginIconId | undefined,
+        },
+        scope.getMediaOrigin(),
+      );
+      const prev = scope.getConfig();
+      const nextEnabled = { ...(prev.plugins?.enabledPlugins ?? {}), [record.manifest.id]: true };
+      scope.saveConfig({
+        ...prev,
+        plugins: { ...prev.plugins, enabledPlugins: nextEnabled },
+      });
       scope.refreshUserPlugins();
       return record;
     },

@@ -36,6 +36,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Wand2,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -66,6 +67,13 @@ import {
   isAppHelpQuestion,
   type StudioDiagnosticCounts,
 } from '../lib/appHelpManual';
+import {
+  buildAiWorkspaceCustomizationSystemPrompt,
+  extractWorkspaceActionPlan,
+  isWorkspaceCustomizationQuestion,
+  summarizeWorkspaceAction,
+  type WorkspaceActionPlan,
+} from '../lib/aiWorkspaceActions';
 import { useI18n } from '../lib/i18n';
 import { canUseInlineApi, formatNotionAiError } from '../lib/notionAi';
 import { SPRING_DRAWER } from '../lib/motion';
@@ -131,6 +139,8 @@ export interface AiDrawerProps {
   onOpenMemoryModal?: () => void;
   /** 脱敏统计快照（用于软件用法/排障答疑时自动给 AI 注入权威手册与当前配置） */
   diagnosticCounts?: StudioDiagnosticCounts;
+  /** 应用 AI 生成的可编程工作台定制动作方案 */
+  onApplyWorkspaceActions?: (plan: WorkspaceActionPlan) => Promise<string[]>;
   /** @deprecated 兼容保留 */
   dshBridgeEnabled?: boolean;
   /** @deprecated 兼容保留 */
@@ -223,6 +233,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
   onSaveAiMemory,
   onOpenMemoryModal,
   diagnosticCounts,
+  onApplyWorkspaceActions,
 }) => {
   const { isEn, lang, t } = useI18n();
   const reduceMotion = useReducedMotion();
@@ -256,6 +267,8 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
   }, [defaultDistillTarget]);
   const [distillingKey, setDistillingKey] = useState<string | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [applyingActionMsgId, setApplyingActionMsgId] = useState<string | null>(null);
+  const [appliedActionMsgIds, setAppliedActionMsgIds] = useState<Record<string, boolean>>({});
   const [webCaptureOpen, setWebCaptureOpen] = useState(false);
   const [webCaptureQuestion, setWebCaptureQuestion] = useState('');
   const [webCaptureAnswer, setWebCaptureAnswer] = useState('');
@@ -530,7 +543,12 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
               lang,
             )
           : '';
-        const combinedExtraSystem = [memoryBlock, helpBlock].filter(Boolean).join('\n\n');
+        const customizeBlock = isWorkspaceCustomizationQuestion(content)
+          ? buildAiWorkspaceCustomizationSystemPrompt(lang, config)
+          : '';
+        const combinedExtraSystem = [memoryBlock, helpBlock, customizeBlock]
+          .filter(Boolean)
+          .join('\n\n');
         const full = await streamOpenAiCompatibleChat({
           ai,
           messages: nextHistory,
@@ -809,22 +827,40 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
 
         <div className="flex shrink-0 items-center gap-1">
           {ai.mode === 'api' && (
-            <button
-              type="button"
-              onClick={() =>
-                setInputText(
-                  t(
-                    '我想咨询 Study Studio 的用法或设置问题：',
-                    'I have a Study Studio usage or settings question: ',
-                  ),
-                )
-              }
-              className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-[var(--surface-subtle)] px-2 text-[11px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-              title={t('提问 Study Studio 怎么用、设置在哪或排障，AI 会自动查阅内置软件操作手册', 'Ask about Study Studio settings, shortcuts, or troubleshooting with built-in manual')}
-            >
-              <Sparkles className="h-3 w-3 text-[var(--accent-primary)]" />
-              <span>{t('软件答疑', 'App Help')}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  setInputText(
+                    t(
+                      '请帮我定制工作台（可重命名侧边栏、加常驻网页/清单板、设快捷键、写起始笔记或做侧栏 HTML 小工具）：',
+                      'Please customize my Study Studio workspace (rename sidebar tabs, add web tools/boards, set shortcuts, create starter notes, or build an HTML sidebar widget): ',
+                    ),
+                  )
+                }
+                className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-[var(--accent-soft)] px-2 text-[11px] font-medium text-[var(--accent-primary)] hover:opacity-90"
+                title={t('让 AI 直接编程定制你的侧边栏名称、常驻网页、起始笔记或 HTML 学习小工具', 'Let AI customize sidebar labels, web tools, starter notes, or build HTML sidebar widgets')}
+              >
+                <Wand2 className="h-3 w-3" />
+                <span>{t('定制', 'Build')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setInputText(
+                    t(
+                      '我想咨询 Study Studio 的用法或设置问题：',
+                      'I have a Study Studio usage or settings question: ',
+                    ),
+                  )
+                }
+                className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-[var(--surface-subtle)] px-2 text-[11px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                title={t('提问 Study Studio 怎么用、设置在哪或排障，AI 会自动查阅内置软件操作手册', 'Ask about Study Studio settings, shortcuts, or troubleshooting with built-in manual')}
+              >
+                <Sparkles className="h-3 w-3 text-[var(--accent-primary)]" />
+                <span>{t('答疑', 'Help')}</span>
+              </button>
+            </>
           )}
           {aiMemoryEnabled && onOpenMemoryModal && (
             <button
@@ -1089,6 +1125,8 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
               {messages.map((msg, msgIdx) => {
                 const planJson =
                   msg.role === 'assistant' ? extractStudyPlanJson(msg.content) : null;
+                const actionPlan =
+                  msg.role === 'assistant' ? extractWorkspaceActionPlan(msg.content) : null;
                 const pairedQuestion =
                   msg.role === 'assistant' ? findPrecedingUserQuestion(msgIdx) : '';
                 const isDistillingThis = distillingKey === msg.id;
@@ -1220,6 +1258,62 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                             : t('一键应用为我的学习计划', 'Apply as My Study Plan')}
                         </span>
                       </button>
+                    )}
+
+                    {actionPlan && onApplyWorkspaceActions && (
+                      <div className="w-full max-w-[94%] rounded-[14px] border border-[var(--accent-primary)]/35 bg-[var(--surface-subtle)]/75 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink-primary)]">
+                            <Wand2 className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                            <span>
+                              {actionPlan.summary ||
+                                t('AI 工作台定制方案', 'AI Workspace Customization Plan')}
+                            </span>
+                          </span>
+                          <span className="rounded-full bg-[var(--surface-solid)] px-2 py-0.5 text-[10px] text-[var(--ink-muted)] tabular-nums">
+                            {t(`${actionPlan.actions.length} 项改动`, `${actionPlan.actions.length} actions`)}
+                          </span>
+                        </div>
+                        <ul className="mt-2 space-y-1 text-[11.5px] text-[var(--ink-secondary)]">
+                          {actionPlan.actions.map((act, idx) => (
+                            <li key={idx} className="flex items-start gap-1.5">
+                              <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-primary)]" />
+                              <span>{summarizeWorkspaceAction(act, lang)}</span>
+                            </li>
+                          ))}
+                        </ul>
+                        <div className="mt-2.5 flex items-center justify-end">
+                          <button
+                            type="button"
+                            disabled={applyingActionMsgId === msg.id}
+                            onClick={() => {
+                              void (async () => {
+                                setApplyingActionMsgId(msg.id);
+                                try {
+                                  await onApplyWorkspaceActions(actionPlan);
+                                  setAppliedActionMsgIds((prev) => ({ ...prev, [msg.id]: true }));
+                                } finally {
+                                  setApplyingActionMsgId(null);
+                                }
+                              })();
+                            }}
+                            className="cta-pill pressable inline-flex h-8 cursor-pointer items-center gap-1.5 px-3.5 text-[11.5px] font-medium disabled:opacity-50"
+                          >
+                            {applyingActionMsgId === msg.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : appliedActionMsgIds[msg.id] ? (
+                              <Check className="h-3.5 w-3.5" />
+                            ) : (
+                              <Wand2 className="h-3.5 w-3.5" />
+                            )}
+                            <span>
+                              {appliedActionMsgIds[msg.id]
+                                ? t('已应用（可再次应用）', 'Applied (Re-apply)')
+                                : t('一键应用到工作台', 'Apply to Workspace')}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
                     )}
                   </div>
                 );
