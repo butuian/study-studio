@@ -435,6 +435,8 @@ export interface StudioConfig {
   sidebarOrder?: string[];
   /** 左侧边栏自定义显示名称（key 如 plan / notes / video / study / mistakes / custom:<id>） */
   sidebarLabels?: Record<string, string>;
+  /** 用户自定义全局快捷键映射（actionId -> combo，'disabled' 表示关闭） */
+  shortcuts?: Record<string, string>;
   startDate: string; // YYYY-MM-DD
   targetDate: string; // YYYY-MM-DD
   dailyMinutes: number; // default 180 (3h)
@@ -463,7 +465,15 @@ export interface StudioConfig {
 
 export type StudioConfigPatch = Omit<
   Partial<StudioConfig>,
-  'ratios' | 'appearance' | 'ai' | 'plugins' | 'dshBridge' | 'studyPrefs' | 'labs' | 'sidebarLabels'
+  | 'ratios'
+  | 'appearance'
+  | 'ai'
+  | 'plugins'
+  | 'dshBridge'
+  | 'studyPrefs'
+  | 'labs'
+  | 'sidebarLabels'
+  | 'shortcuts'
 > & {
   ratios?: Partial<StudioConfig['ratios']>;
   appearance?: Partial<AppearanceConfig>;
@@ -473,6 +483,7 @@ export type StudioConfigPatch = Omit<
   studyPrefs?: Partial<StudyPrefsConfig>;
   labs?: Partial<LabsConfig>;
   sidebarLabels?: Record<string, string>;
+  shortcuts?: Record<string, string>;
 };
 
 export type TaskBlockType = 'lecture' | 'exercise' | 'drill' | 'review';

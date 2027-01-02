@@ -83,6 +83,7 @@ import { useI18n } from '../lib/i18n';
 import { studyEventBus } from '../core/eventBus';
 import { useStudyContext } from '../core/studyContext';
 import { TASK_TYPE_STYLE, TaskSidePeek } from './notion/TaskSidePeek';
+import { CompanionSidebar } from './common/CompanionSidebar';
 
 export interface PlanWorkspaceViewProps {
   schedule: ScheduleData;
@@ -1055,6 +1056,8 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [stageFilter, setStageFilter] = useState<StageId | 'all'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [sidebarCourseKey, setSidebarCourseKey] = useState<string | null>(null);
+  const [armedSidebarDeleteCourseKey, setArmedSidebarDeleteCourseKey] = useState<string | null>(null);
   const [overviewNewOpen, setOverviewNewOpen] = useState(false);
   // 批量管理（支持多选批量删 / 批量标完成 / 删整门课 / 清空计划，全部带撤销快照）
   const [batchMode, setBatchMode] = useState(false);
@@ -1328,6 +1331,80 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
   // Overview flattened + filtered tasks
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
+  const resolveCourseMeta = useCallback(
+    (block: TaskBlock, unit?: CourseUnit): { key: string; title: string; meta: string; tone: string } => {
+      const bvidFromUrl = block.webUrl?.match(/\/video\/(BV[0-9A-Za-z]+)/i)?.[1];
+      const bvid = block.biliBvid ?? bvidFromUrl;
+      if (block.webUrl) {
+        if (BILI_URL_RE.test(block.webUrl) || bvid) {
+          return {
+            key: `bili:${bvid ?? block.webUrl}`,
+            title: bvid
+              ? t(`B 站课程 · ${bvid}`, `Bilibili Course · ${bvid}`)
+              : t('B 站课程', 'Bilibili Course'),
+            meta: t('B 站分集', 'Bilibili Episodes'),
+            tone: '#FB7299',
+          };
+        }
+        let host = t('在线网页', 'Web Course');
+        try {
+          host = new URL(block.webUrl).hostname.replace(/^www\./, '') || host;
+        } catch {
+          // fallback
+        }
+        return {
+          key: `web:${host}`,
+          title: t(`网页课程 · ${host}`, `Web Course · ${host}`),
+          meta: t('在线视频', 'Online Video'),
+          tone: getCategoryColor(host),
+        };
+      }
+      if (unit) {
+        return {
+          key: `unit:${unit.id}`,
+          title: unit.title,
+          meta: `${unit.category} · ${stageMetaMap[unit.stage].shortLabel}`,
+          tone: getCategoryColor(unit.category),
+        };
+      }
+      return {
+        key: 'checklist',
+        title: t('自主学习清单', 'Self-Study Checklist'),
+        meta: t('自定义 / AI 规划', 'Custom / AI Planned'),
+        tone: 'var(--ink-secondary)',
+      };
+    },
+    [stageMetaMap, t],
+  );
+
+  /** 全量课程目录（供附属侧栏展示，不受搜索/筛选影响） */
+  const allCourseGroups = useMemo<CourseGroup[]>(() => {
+    const groups = new Map<string, CourseGroup>();
+    for (const day of schedule.days) {
+      for (const block of day.blocks) {
+        const unit = block.unitId ? unitMap.get(block.unitId) : undefined;
+        const info = resolveCourseMeta(block, unit);
+        let group = groups.get(info.key);
+        if (!group) {
+          group = { ...info, items: [], totalCount: 0, doneCount: 0 };
+          groups.set(info.key, group);
+        }
+        group.items.push({ day, block });
+        group.totalCount += 1;
+        if (block.done) group.doneCount += 1;
+      }
+    }
+    return Array.from(groups.values());
+  }, [resolveCourseMeta, schedule.days, unitMap]);
+
+  /** 附属侧栏近期日程快跳列表（围绕今日/选中日前后最多 10 天） */
+  const sidebarRecentDays = useMemo(() => {
+    if (schedule.days.length === 0) return [];
+    const anchorIdx = schedule.days.findIndex((d) => d.date >= today);
+    const start = anchorIdx >= 0 ? Math.max(0, anchorIdx - 2) : Math.max(0, schedule.days.length - 8);
+    return schedule.days.slice(start, start + 10);
+  }, [schedule.days, today]);
+
   const overviewEntries = useMemo(() => {
     const entries: Array<{ day: DayPlan; block: TaskBlock; unit?: CourseUnit }> = [];
     for (const day of schedule.days) {
@@ -1335,16 +1412,19 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
       for (const block of day.blocks) {
         if (statusFilter === 'pending' && block.done) continue;
         if (statusFilter === 'done' && !block.done) continue;
+        const unit = block.unitId ? unitMap.get(block.unitId) : undefined;
+        if (sidebarCourseKey && resolveCourseMeta(block, unit).key !== sidebarCourseKey) {
+          continue;
+        }
         if (normalizedQuery) {
           const hay = `${block.title} ${block.subtitle} ${day.date} ${day.title}`.toLowerCase();
           if (!hay.includes(normalizedQuery)) continue;
         }
-        const unit = block.unitId ? unitMap.get(block.unitId) : undefined;
         entries.push({ day, block, unit });
       }
     }
     return entries;
-  }, [schedule.days, stageFilter, statusFilter, normalizedQuery, unitMap]);
+  }, [schedule.days, stageFilter, statusFilter, sidebarCourseKey, resolveCourseMeta, normalizedQuery, unitMap]);
 
   const overviewSummary = useMemo(() => {
     let done = 0;
@@ -1360,56 +1440,18 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
   const courseGroups = useMemo<CourseGroup[]>(() => {
     const groups = new Map<string, CourseGroup>();
     for (const { day, block, unit } of overviewEntries) {
-      const bvidFromUrl = block.webUrl?.match(/\/video\/(BV[0-9A-Za-z]+)/i)?.[1];
-      const bvid = block.biliBvid ?? bvidFromUrl;
-      let key: string;
-      let title: string;
-      let meta: string;
-      let tone: string;
-
-      if (block.webUrl) {
-        if (BILI_URL_RE.test(block.webUrl) || bvid) {
-          key = `bili:${bvid ?? block.webUrl}`;
-          title = bvid
-            ? t(`B 站课程 · ${bvid}`, `Bilibili Course · ${bvid}`)
-            : t('B 站课程', 'Bilibili Course');
-          meta = t('B 站分集', 'Bilibili Episodes');
-          tone = '#FB7299';
-        } else {
-          let host = t('在线网页', 'Web Course');
-          try {
-            host = new URL(block.webUrl).hostname.replace(/^www\./, '') || host;
-          } catch {
-            // fallback
-          }
-          key = `web:${host}`;
-          title = t(`网页课程 · ${host}`, `Web Course · ${host}`);
-          meta = t('在线视频', 'Online Video');
-          tone = getCategoryColor(host);
-        }
-      } else if (unit) {
-        key = `unit:${unit.id}`;
-        title = unit.title;
-        meta = `${unit.category} · ${stageMetaMap[unit.stage].shortLabel}`;
-        tone = getCategoryColor(unit.category);
-      } else {
-        key = 'checklist';
-        title = t('自主学习清单', 'Self-Study Checklist');
-        meta = t('自定义 / AI 规划', 'Custom / AI Planned');
-        tone = 'var(--ink-secondary)';
-      }
-
-      let group = groups.get(key);
+      const info = resolveCourseMeta(block, unit);
+      let group = groups.get(info.key);
       if (!group) {
-        group = { key, title, meta, tone, items: [], totalCount: 0, doneCount: 0 };
-        groups.set(key, group);
+        group = { ...info, items: [], totalCount: 0, doneCount: 0 };
+        groups.set(info.key, group);
       }
       group.items.push({ day, block });
       group.totalCount += 1;
       if (block.done) group.doneCount += 1;
     }
     return Array.from(groups.values());
-  }, [overviewEntries, t, stageMetaMap]);
+  }, [overviewEntries, resolveCourseMeta]);
 
   const filteredUnits = useMemo(
     () =>
@@ -2633,6 +2675,20 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                 </option>
               ))}
             </select>
+
+            {sidebarCourseKey && (
+              <button
+                type="button"
+                onClick={() => setSidebarCourseKey(null)}
+                className="pressable inline-flex h-7.5 cursor-pointer items-center gap-1 rounded-[7px] border border-[var(--accent-primary)]/40 bg-[var(--accent-soft)] px-2.5 text-[11.5px] font-medium text-[var(--accent-primary)]"
+                title={t('点击清除课程筛选', 'Clear course filter')}
+              >
+                <span className="max-w-[140px] truncate">
+                  {allCourseGroups.find((g) => g.key === sidebarCourseKey)?.title ?? sidebarCourseKey}
+                </span>
+                <X className="h-3 w-3" />
+              </button>
+            )}
 
             {overviewMode === 'table' && hasScheduleDays && (
               <button
@@ -3877,27 +3933,266 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
     );
   };
 
-  return (
-    <div className="mx-auto w-full max-w-[1160px] space-y-5 px-7 py-7 pb-14">
-      {renderPageHeader()}
+  const todayRemainingCount = useMemo(() => {
+    const todayDay = dayMap.get(today) ?? dayMap.get(activeDate);
+    if (!todayDay) return 0;
+    return todayDay.blocks.filter((b) => !b.done).length;
+  }, [activeDate, dayMap, today]);
 
-      {!hasScheduleDays ? (
-        renderEmptyGuide()
-      ) : (
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={activeSubTab}
-            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
-            animate={reduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
-            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -3 }}
-            transition={{ duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT_STRONG }}
+  return (
+    <div className="flex h-full w-full overflow-hidden">
+      <CompanionSidebar
+        storageKey="study-studio:plan-sidebar"
+        title={t('计划导航', 'Plan Explorer')}
+        defaultWidth={240}
+        headerActions={
+          <button
+            type="button"
+            onClick={() => onOpenUnifiedImport()}
+            className="pressable flex h-6.5 w-6.5 cursor-pointer items-center justify-center rounded-[6px] text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+            title={t('导入新课程', 'Import Course')}
           >
-            {activeSubTab === 'today' && renderToday()}
-            {activeSubTab === 'overview' && renderOverview()}
-            {activeSubTab === 'calendar' && renderCalendar()}
-          </motion.div>
-        </AnimatePresence>
-      )}
+            <FolderPlus className="h-3.5 w-3.5" />
+          </button>
+        }
+      >
+        <div className="space-y-4">
+          {/* Section 1: Quick View Switcher */}
+          <div className="space-y-0.5">
+            <p className="px-2 pb-1 text-[10.5px] font-semibold tracking-wider text-[var(--ink-muted)] uppercase">
+              {t('视图', 'Views')}
+            </p>
+            {(
+              [
+                { id: 'today', label: t('今日执行', 'Today'), count: todayRemainingCount, Icon: CheckSquare },
+                { id: 'overview', label: t('计划总览', 'Overview'), count: schedule.summary.totalBlocks, Icon: Layers },
+                { id: 'calendar', label: t('月历视图', 'Calendar'), count: schedule.days.length, Icon: CalendarDays },
+              ] as const
+            ).map((item) => {
+              const active = activeSubTab === item.id;
+              const Icon = item.Icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectSubTab(item.id)}
+                  className={`pressable flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-[12px] transition-colors ${
+                    active
+                      ? 'bg-[var(--sidebar-active)] font-medium text-[var(--ink-primary)]'
+                      : 'text-[var(--ink-secondary)] hover:bg-[var(--sidebar-hover)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Icon className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  <span className="shrink-0 tabular-nums text-[10.5px] text-[var(--ink-muted)]">
+                    {item.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Section 2: Course Catalog with 1-Click Filter & Delete Whole Course */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between px-2 pb-0.5">
+              <span className="text-[10.5px] font-semibold tracking-wider text-[var(--ink-muted)] uppercase">
+                {t(`课程列表 (${allCourseGroups.length})`, `Courses (${allCourseGroups.length})`)}
+              </span>
+              {sidebarCourseKey && (
+                <button
+                  type="button"
+                  onClick={() => setSidebarCourseKey(null)}
+                  className="cursor-pointer text-[10.5px] text-[var(--accent-primary)] hover:underline"
+                >
+                  {t('全部', 'All')}
+                </button>
+              )}
+            </div>
+
+            {allCourseGroups.length === 0 ? (
+              <button
+                type="button"
+                onClick={() => onOpenUnifiedImport()}
+                className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[9px] border border-dashed border-[var(--border-subtle)] px-2.5 py-3 text-[11.5px] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{t('导入第一门课', 'Import first course')}</span>
+              </button>
+            ) : (
+              <div className="space-y-1">
+                {allCourseGroups.map((group) => {
+                  const active = sidebarCourseKey === group.key;
+                  const pct = group.totalCount > 0 ? Math.round((group.doneCount / group.totalCount) * 100) : 0;
+                  const isArmed = armedSidebarDeleteCourseKey === group.key;
+                  return (
+                    <div
+                      key={group.key}
+                      className={`group/course rounded-[8px] px-2 py-1.5 transition-colors ${
+                        active
+                          ? 'bg-[var(--accent-soft)]'
+                          : 'hover:bg-[var(--sidebar-hover)]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (active) {
+                              setSidebarCourseKey(null);
+                            } else {
+                              setSidebarCourseKey(group.key);
+                              onSelectSubTab('overview');
+                            }
+                          }}
+                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
+                          title={`${group.title} (${group.doneCount}/${group.totalCount})`}
+                        >
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: group.tone }}
+                          />
+                          <span
+                            className={`min-w-0 flex-1 truncate text-[12px] ${
+                              active
+                                ? 'font-medium text-[var(--accent-primary)]'
+                                : 'text-[var(--ink-primary)]'
+                            }`}
+                          >
+                            {group.title}
+                          </span>
+                        </button>
+
+                        {onMutateSchedule && (
+                          isArmed ? (
+                            <span className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const items = group.items.map((it) => ({
+                                    date: it.day.date,
+                                    blockId: it.block.id,
+                                  }));
+                                  setArmedSidebarDeleteCourseKey(null);
+                                  if (sidebarCourseKey === group.key) setSidebarCourseKey(null);
+                                  void runMutation(
+                                    { kind: 'delete_blocks', items },
+                                    t(`已删除「${group.title}」（${items.length} 项）`, `Deleted ${group.title} (${items.length})`),
+                                  );
+                                }}
+                                className="cursor-pointer rounded bg-[var(--m3-danger)] px-1.5 py-0.5 text-[10px] font-medium text-white"
+                              >
+                                {t('删', 'Del')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setArmedSidebarDeleteCourseKey(null)}
+                                className="cursor-pointer rounded px-1 py-0.5 text-[10px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setArmedSidebarDeleteCourseKey(group.key)}
+                              className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--ink-muted)] opacity-0 transition-opacity group-hover/course:opacity-100 hover:bg-[var(--m3-danger-soft)] hover:text-[var(--m3-danger)]"
+                              title={t('删除整门课程任务（可撤销）', 'Delete entire course (undoable)')}
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          )
+                        )}
+                      </div>
+                      <div className="mt-1 flex items-center gap-2 pl-4">
+                        <span className="h-1 flex-1 overflow-hidden rounded-full bg-[var(--border-subtle)]">
+                          <span
+                            className="block h-full rounded-full"
+                            style={{
+                              width: `${pct}%`,
+                              backgroundColor: pct >= 100 ? 'var(--tone-sage)' : group.tone,
+                            }}
+                          />
+                        </span>
+                        <span className="shrink-0 tabular-nums text-[10px] text-[var(--ink-muted)]">
+                          {group.doneCount}/{group.totalCount}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Section 3: Recent Schedule Quick-Jump Strip */}
+          {sidebarRecentDays.length > 0 && (
+            <div className="space-y-0.5">
+              <p className="px-2 pb-1 text-[10.5px] font-semibold tracking-wider text-[var(--ink-muted)] uppercase">
+                {t('近期日程', 'Recent Days')}
+              </p>
+              {sidebarRecentDays.map((day) => {
+                const isSelected = activeSubTab === 'today' && activeDate === day.date;
+                const isToday = day.date === today;
+                const doneCnt = day.blocks.filter((b) => b.done).length;
+                return (
+                  <button
+                    key={day.date}
+                    type="button"
+                    onClick={() => locateDay(day.date, false)}
+                    className={`pressable flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-[11.5px] transition-colors ${
+                      isSelected
+                        ? 'bg-[var(--sidebar-active)] font-medium text-[var(--ink-primary)]'
+                        : 'text-[var(--ink-secondary)] hover:bg-[var(--sidebar-hover)] hover:text-[var(--ink-primary)]'
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5 truncate">
+                      <span className="tabular-nums">{formatDateShort(day.date, lang)}</span>
+                      <span className="text-[10.5px] text-[var(--ink-muted)]">
+                        {isToday ? t('今天', 'Today') : weekdayOfIso(day.date, lang)}
+                      </span>
+                    </span>
+                    <span
+                      className={`shrink-0 tabular-nums text-[10.5px] ${
+                        doneCnt === day.blocks.length && day.blocks.length > 0
+                          ? 'text-[var(--tone-sage)]'
+                          : 'text-[var(--ink-muted)]'
+                      }`}
+                    >
+                      {doneCnt}/{day.blocks.length}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </CompanionSidebar>
+
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-[1160px] space-y-5 px-7 py-7 pb-14">
+          {renderPageHeader()}
+
+          {!hasScheduleDays ? (
+            renderEmptyGuide()
+          ) : (
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={activeSubTab}
+                initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                animate={reduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+                exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -3 }}
+                transition={{ duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT_STRONG }}
+              >
+                {activeSubTab === 'today' && renderToday()}
+                {activeSubTab === 'overview' && renderOverview()}
+                {activeSubTab === 'calendar' && renderCalendar()}
+              </motion.div>
+            </AnimatePresence>
+          )}
+        </div>
+      </div>
 
       {/* Notion Right Side-Peek Drawer */}
       <TaskSidePeek

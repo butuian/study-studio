@@ -238,6 +238,17 @@ function normalizeSidebarLabels(raw: unknown): Record<string, string> | undefine
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+function normalizeShortcuts(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = k.trim().slice(0, 48);
+    const val = typeof v === 'string' ? v.trim().slice(0, 32) : '';
+    if (key && val) out[key] = val;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function cleanHex(value: unknown, fallback: string): string {
   if (typeof value !== 'string') return fallback;
   const s = value.trim();
@@ -629,6 +640,7 @@ function normalizeConfig(raw: Partial<StudioConfig> | null | undefined): StudioC
     customTabs: normalizeCustomTabs(raw.customTabs),
     sidebarOrder: normalizeSidebarOrder(raw.sidebarOrder),
     sidebarLabels: normalizeSidebarLabels(raw.sidebarLabels),
+    shortcuts: normalizeShortcuts(raw.shortcuts),
     startDate:
       typeof raw.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.startDate)
         ? raw.startDate

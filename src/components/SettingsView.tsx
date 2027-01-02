@@ -13,6 +13,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
+  AlertTriangle,
   Bot,
   CalendarClock,
   Check,
@@ -25,6 +26,7 @@ import {
   FolderPlus,
   Globe,
   HardDrive,
+  Keyboard,
   Laptop,
   Layers,
   Moon,
@@ -77,12 +79,29 @@ import {
 } from '../lib/aiProviders';
 import { formatNotionAiError } from '../lib/notionAi';
 import { getSceneMeta } from '../lib/scenes';
+import {
+  SHORTCUT_DEFINITIONS,
+  SHORTCUT_DISABLED,
+  findShortcutConflicts,
+  formatShortcutBadge,
+  keyboardEventToCombo,
+  resolveShortcutMap,
+  type ShortcutActionId,
+  type ShortcutCategory,
+} from '../lib/shortcuts';
 import { daysBetween, formatDateShort } from '../lib/format';
 import { POPOVER_ENTER } from '../lib/motion';
 import { useI18n } from '../lib/i18n';
 import { API_KEY_GUIDE_LINKS, InfoHint } from './common/InfoHint';
 
-export type SettingsSectionId = 'appearance' | 'schedule' | 'notes' | 'ai' | 'library' | 'labs';
+export type SettingsSectionId =
+  | 'appearance'
+  | 'schedule'
+  | 'notes'
+  | 'shortcuts'
+  | 'ai'
+  | 'library'
+  | 'labs';
 
 export interface SettingsModalProps {
   initialSection?: SettingsSectionId;
@@ -141,6 +160,15 @@ const SECTION_NAV: Array<{
       'Default note layout scale, Toggle sync, and FSRS target retention',
     ],
     icon: NotebookPen,
+  },
+  {
+    id: 'shortcuts',
+    label: ['快捷键', 'Shortcuts'],
+    subtitle: [
+      '自由录制与自定义全局快捷键，实时冲突检测，一键还原默认',
+      'Record and customize global shortcuts with conflict detection and one-click reset',
+    ],
+    icon: Keyboard,
   },
   {
     id: 'ai',
@@ -378,6 +406,23 @@ export function SettingsModal({
   const weekdays = isEn ? WEEKDAYS_EN : WEEKDAYS_ZH;
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(initialSection);
   const [peeking, setPeeking] = useState(false);
+  const [recordingShortcutId, setRecordingShortcutId] = useState<ShortcutActionId | null>(null);
+
+  const resolvedShortcuts = useMemo(
+    () => resolveShortcutMap(config.shortcuts),
+    [config.shortcuts],
+  );
+  const shortcutConflicts = useMemo(
+    () => findShortcutConflicts(resolvedShortcuts),
+    [resolvedShortcuts],
+  );
+  const conflictingActionIds = useMemo(() => {
+    const set = new Set<ShortcutActionId>();
+    for (const c of shortcutConflicts) {
+      for (const id of c.actions) set.add(id);
+    }
+    return set;
+  }, [shortcutConflicts]);
 
   const appearance: AppearanceConfig = useMemo(
     () => ({ ...DEFAULT_APPEARANCE, ...(config.appearance ?? {}) }),
@@ -402,14 +447,34 @@ export function SettingsModal({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (recordingShortcutId) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+          setRecordingShortcutId(null);
+          return;
+        }
+        if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          void onUpdateConfig({ shortcuts: { [recordingShortcutId]: SHORTCUT_DISABLED } }, false);
+          setRecordingShortcutId(null);
+          toast.success(t('已禁用该快捷键', 'Shortcut disabled'));
+          return;
+        }
+        const combo = keyboardEventToCombo(e);
+        if (!combo) return;
+        void onUpdateConfig({ shortcuts: { [recordingShortcutId]: combo } }, false);
+        setRecordingShortcutId(null);
+        toast.success(t(`已更新快捷键：${combo}`, `Shortcut updated: ${combo}`));
+        return;
+      }
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [onClose, onUpdateConfig, recordingShortcutId, t]);
 
   useEffect(() => {
     if (!peeking) return;
@@ -2468,6 +2533,197 @@ export function SettingsModal({
                       {t('已保存并生效', 'Saved & applied')}
                     </span>
                   )}
+                </div>
+              </div>
+            )}
+
+            {/* ==================== TAB: 快捷键 ==================== */}
+            {activeSection === 'shortcuts' && (
+              <div className="space-y-4 pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-4">
+                  <div className="min-w-0">
+                    <p className="text-[12.5px] font-semibold text-[var(--ink-primary)]">
+                      {t('自定义全局快捷键', 'Customize Global Shortcuts')}
+                    </p>
+                    <p className="mt-0.5 text-[11.5px] text-[var(--ink-muted)]">
+                      {t(
+                        '点击右侧键帽开始录制新组合键（需含 Ctrl / Alt 或 F1–F12）；录制时按 Esc 取消，按 Backspace 禁用。',
+                        'Click any badge to record a new combo (requires Ctrl / Alt or F1–F12). Press Esc to cancel or Backspace to disable.',
+                      )}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const resetPatch: Record<string, string> = {};
+                      for (const def of SHORTCUT_DEFINITIONS) {
+                        resetPatch[def.id] = '';
+                      }
+                      setRecordingShortcutId(null);
+                      void onUpdateConfig({ shortcuts: resetPatch }, false);
+                      toast.success(t('已全部恢复默认快捷键', 'All shortcuts reset to defaults'));
+                    }}
+                    className="pressable soft-pill-inset inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium text-[var(--ink-primary)]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>{t('恢复全部默认', 'Reset All')}</span>
+                  </button>
+                </div>
+
+                {shortcutConflicts.length > 0 && (
+                  <div className="flex items-start gap-2.5 rounded-[12px] border border-[var(--m3-danger)]/35 bg-[var(--m3-danger-soft)] px-3.5 py-2.5 text-[11.5px] text-[var(--ink-primary)]">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--m3-danger)]" />
+                    <div>
+                      <p className="font-semibold">
+                        {t('检测到重复快捷键绑定', 'Duplicate shortcut bindings detected')}
+                      </p>
+                      <p className="mt-0.5 text-[var(--ink-secondary)]">
+                        {shortcutConflicts
+                          .map((c) => {
+                            const names = c.actions
+                              .map((id) => {
+                                const def = SHORTCUT_DEFINITIONS.find((d) => d.id === id);
+                                return def ? (isEn ? def.labelEn : def.labelZh) : id;
+                              })
+                              .join(' / ');
+                            return `${c.combo} → ${names}`;
+                          })
+                          .join('；')}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {(
+                  [
+                    { id: 'capture', zh: '截屏与随手记', en: 'Capture & Quick Notes' },
+                    { id: 'workspace', zh: '工作台与抽屉', en: 'Workspace & Panels' },
+                    { id: 'navigation', zh: '页面快速跳转', en: 'Navigation' },
+                  ] as Array<{ id: ShortcutCategory; zh: string; en: string }>
+                ).map((group) => {
+                  const items = SHORTCUT_DEFINITIONS.filter((d) => d.category === group.id);
+                  return (
+                    <div
+                      key={group.id}
+                      className="overflow-hidden rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-solid)]"
+                    >
+                      <div className="border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 px-4 py-2 text-[11.5px] font-semibold text-[var(--ink-secondary)]">
+                        {t(group.zh, group.en)}
+                      </div>
+                      <div className="divide-y divide-[var(--border-subtle)]/70">
+                        {items.map((def) => {
+                          const currentCombo = resolvedShortcuts[def.id];
+                          const isRecording = recordingShortcutId === def.id;
+                          const isCustom =
+                            Boolean(config.shortcuts?.[def.id]) && currentCombo !== def.defaultCombo;
+                          const isConflict = conflictingActionIds.has(def.id);
+                          const isDisabled = currentCombo === SHORTCUT_DISABLED;
+                          return (
+                            <div
+                              key={def.id}
+                              className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[12.5px] font-medium text-[var(--ink-primary)]">
+                                    {t(def.labelZh, def.labelEn)}
+                                  </span>
+                                  {isConflict && (
+                                    <span className="rounded-full bg-[var(--m3-danger-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--m3-danger)]">
+                                      {t('冲突', 'Conflict')}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                                  {t(def.descZh, def.descEn)}
+                                </p>
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRecordingShortcutId((cur) => (cur === def.id ? null : def.id))
+                                  }
+                                  className={`pressable inline-flex h-7.5 min-w-[110px] cursor-pointer items-center justify-center rounded-[8px] border px-2.5 font-mono text-[11.5px] font-medium transition-colors ${
+                                    isRecording
+                                      ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                                      : isConflict
+                                        ? 'border-[var(--m3-danger)]/60 bg-[var(--m3-danger-soft)] text-[var(--m3-danger)]'
+                                        : isDisabled
+                                          ? 'border-[var(--border-subtle)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] line-through'
+                                          : 'border-[var(--border-subtle)] bg-[var(--surface-subtle)] text-[var(--ink-primary)] hover:border-[var(--border-strong)]'
+                                  }`}
+                                  title={t('点击后按下新快捷键组合', 'Click then press new key combo')}
+                                >
+                                  {isRecording
+                                    ? t('请按键…', 'Press keys…')
+                                    : formatShortcutBadge(currentCombo, isEn)}
+                                </button>
+
+                                {!isDisabled ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRecordingShortcutId(null);
+                                      void onUpdateConfig(
+                                        { shortcuts: { [def.id]: SHORTCUT_DISABLED } },
+                                        false,
+                                      );
+                                    }}
+                                    className="pressable h-7.5 cursor-pointer rounded-[8px] px-2 text-[11px] text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+                                    title={t('禁用此快捷键', 'Disable this shortcut')}
+                                  >
+                                    {t('禁用', 'Off')}
+                                  </button>
+                                ) : null}
+
+                                {isCustom && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRecordingShortcutId(null);
+                                      void onUpdateConfig({ shortcuts: { [def.id]: '' } }, false);
+                                    }}
+                                    className="pressable flex h-7.5 w-7.5 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+                                    title={t(`恢复默认 (${def.defaultCombo})`, `Reset (${def.defaultCombo})`)}
+                                  >
+                                    <RotateCcw className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* In-View Built-in Shortcuts Reference */}
+                <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 p-4">
+                  <p className="text-[12px] font-semibold text-[var(--ink-primary)]">
+                    {t('视图内原生快捷交互（无需配置，开箱即用）', 'Built-in In-View Shortcuts')}
+                  </p>
+                  <div className="mt-2.5 grid grid-cols-1 gap-2 text-[11.5px] sm:grid-cols-2">
+                    {[
+                      ['/', t('笔记内呼出块类型斜杠菜单', 'Slash command menu in Notes')],
+                      ['[[', t('笔记内插入双向链接', 'Insert [[WikiLink]] in Notes')],
+                      ['Ctrl+Shift+A', t('笔记内呼出原地 AI 续写 / 提炼', 'Inline Notion AI in Notes')],
+                      ['Ctrl+B / I / E', t('笔记选中文本加粗 / 斜体 / 行内代码', 'Bold / Italic / Code selection')],
+                      ['Space / ← / →', t('放映室播放暂停与快退快进 5 秒', 'Play/pause & seek ±5s in Cinema')],
+                      ['F / Esc', t('放映室沉浸全屏与一步退出全屏', 'Cinema fullscreen & single-Esc exit')],
+                      ['Space / 1–4', t('FSRS 刷卡翻面与四档记忆评分', 'Flip & rate 1–4 in FSRS Review')],
+                      ['Ctrl+V', t('笔记与 AI 抽屉直接粘贴剪贴板图片', 'Paste clipboard image into Notes/AI')],
+                    ].map(([kbd, desc]) => (
+                      <div key={kbd} className="flex items-center justify-between gap-2 rounded-[9px] bg-[var(--surface-solid)] px-3 py-1.5">
+                        <span className="text-[var(--ink-secondary)]">{desc}</span>
+                        <kbd className="shrink-0 rounded-[5px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--ink-primary)]">
+                          {kbd}
+                        </kbd>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
             )}

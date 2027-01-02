@@ -854,6 +854,18 @@ export function registerCoreHandlers(scope: StudioHandlerScope): void {
                 return Object.keys(merged).length > 0 ? merged : undefined;
               })()
             : prev.sidebarLabels,
+        shortcuts:
+          safePatch.shortcuts !== undefined
+            ? (() => {
+                const merged: Record<string, string> = { ...(prev.shortcuts ?? {}) };
+                for (const [k, v] of Object.entries(safePatch.shortcuts)) {
+                  const clean = (v || '').trim().slice(0, 32);
+                  if (clean) merged[k] = clean;
+                  else delete merged[k];
+                }
+                return Object.keys(merged).length > 0 ? merged : undefined;
+              })()
+            : prev.shortcuts,
       };
 
       const saved = scope.saveConfig(nextConfig);

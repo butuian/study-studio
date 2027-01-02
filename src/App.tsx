@@ -21,7 +21,6 @@ import type {
   AskAiPayload,
   BiliCoursePreview,
   CaptureRect,
-  CoreNavTab,
   DayPlan,
   DshBridgeStatus,
   FocusTarget,
@@ -48,6 +47,7 @@ import {
 } from './lib/aiDistill';
 import { resolveWikiTargetPage } from './lib/knowledgeGraph';
 import { getSceneMeta } from './lib/scenes';
+import { matchesShortcut, resolveShortcutMap } from './lib/shortcuts';
 import { I18nProvider, useI18n } from './lib/i18n';
 import { VIEW_SWAP_TRANSITION } from './lib/motion';
 import { useStudioData, type StudioDataState } from './hooks/useStudioData';
@@ -291,16 +291,10 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
   }, [focusTimerRunning, studio.addFocusSeconds]);
 
   useEffect(() => {
-    const CORE_TABS_BY_DIGIT: Record<string, CoreNavTab> = {
-      '1': 'plan',
-      '2': 'notes',
-      '3': 'video',
-      '4': 'study',
-      '5': 'mistakes',
-    };
+    const shortcuts = resolveShortcutMap(studio.config?.shortcuts);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 's' || e.key === 'S')) {
+      if (matchesShortcut(e, shortcuts.capture_region)) {
         e.preventDefault();
         if (globalRegionCaptureOpen) {
           setGlobalRegionCaptureOpen(false);
@@ -311,7 +305,7 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
           setRegionPresetVideoRect(null);
           setGlobalRegionCaptureOpen(true);
         }
-      } else if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'n' || e.key === 'N')) {
+      } else if (matchesShortcut(e, shortcuts.toggle_quick_note)) {
         e.preventDefault();
         setQuickNoteOpen((v) => !v);
       } else if (
@@ -335,24 +329,34 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
             void window.study.windowControl('exit-fullscreen');
           }
         }
-      } else if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+      } else if (matchesShortcut(e, shortcuts.command_palette)) {
         e.preventDefault();
         setCommandPaletteOpen((v) => !v);
-      } else if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+      } else if (matchesShortcut(e, shortcuts.open_settings)) {
         e.preventDefault();
         setSettingsSection('appearance');
         setSettingsOpen((v) => !v);
-      } else if ((e.ctrlKey || e.metaKey) && (e.key === 'j' || e.key === 'J')) {
+      } else if (matchesShortcut(e, shortcuts.toggle_ai_drawer)) {
         e.preventDefault();
         drawer.toggle();
-      } else if (
-        (e.ctrlKey || e.metaKey) &&
-        !e.shiftKey &&
-        !e.altKey &&
-        CORE_TABS_BY_DIGIT[e.key]
-      ) {
+      } else if (matchesShortcut(e, shortcuts.toggle_sidebar)) {
         e.preventDefault();
-        setActiveTab(CORE_TABS_BY_DIGIT[e.key]);
+        setRailExpanded((v) => !v);
+      } else if (matchesShortcut(e, shortcuts.nav_plan)) {
+        e.preventDefault();
+        setActiveTab('plan');
+      } else if (matchesShortcut(e, shortcuts.nav_notes)) {
+        e.preventDefault();
+        setActiveTab('notes');
+      } else if (matchesShortcut(e, shortcuts.nav_video)) {
+        e.preventDefault();
+        setActiveTab('video');
+      } else if (matchesShortcut(e, shortcuts.nav_study)) {
+        e.preventDefault();
+        setActiveTab('study');
+      } else if (matchesShortcut(e, shortcuts.nav_mistakes)) {
+        e.preventDefault();
+        setActiveTab('mistakes');
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -366,6 +370,7 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
     quickNoteOpen,
     rescheduleOpen,
     settingsOpen,
+    studio.config?.shortcuts,
     unifiedImportOpen,
     windowCaptureOpen,
     workshopOpen,
@@ -1901,7 +1906,11 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -4 }}
                     transition={VIEW_SWAP_TRANSITION}
-                    className="h-full w-full overflow-y-auto"
+                    className={
+                      activeTab === 'plan' || activeTab === 'mistakes'
+                        ? 'h-full w-full overflow-hidden'
+                        : 'h-full w-full overflow-y-auto'
+                    }
                   >
                     {activePluginId && pluginUnavailable && (
                       <div className="flex h-full w-full items-center justify-center p-8 text-center">
@@ -1978,6 +1987,7 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
                           mediaOrigin={studio.mediaOrigin}
                           mistakes={studio.mistakes}
                           filterTab={mistakesFilter}
+                          onSelectFilterTab={setMistakesFilter}
                           scene={studio.config.scene}
                           fsrsTargetRetention={studio.config.studyPrefs?.fsrsTargetRetention ?? 0.9}
                           onAddMistake={(item) => void studio.addMistake(item)}
