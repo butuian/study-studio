@@ -9,7 +9,6 @@
     "dist-electron/**/*",
     "assets/icon.ico",
     "assets/icon.png",
-    "assets/sample-lesson.webm",
     "skills/**/*",
     "docs/SCHEDULE_SCHEMA.md",
     "templates/**/*",

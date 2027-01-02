@@ -16,7 +16,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react';
 import { toast } from 'sonner';
 import {
-  Bookmark,
+  ALargeSmall,
   Calendar,
   Check,
   ChevronRight,
@@ -24,14 +24,13 @@ import {
   Download,
   FilePlus2,
   FileText,
-  Film,
   Hash,
   Image,
+  Layers,
   ListTree,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
-  Play,
   Plus,
   Search,
   Sparkles,
@@ -42,16 +41,20 @@ import {
 import type {
   AiConfig,
   FocusTarget,
+  MistakeItem,
   NoteBlock,
   NoteCoverTone,
+  NoteJumpSignal,
   NotePage,
   NotesWorkspaceData,
   ScheduleData,
   TaskBlock,
   VideoNote,
 } from '../types/studio';
-import { formatDateShort, formatTimecode } from '../lib/format';
-import { POPOVER_ENTER, SPRING_PILL } from '../lib/motion';
+import { formatDateShort, todayIso } from '../lib/format';
+import { isMistakeDue } from '../lib/fsrs';
+import { resolveWikiTargetPage } from '../lib/knowledgeGraph';
+import { POPOVER_ENTER } from '../lib/motion';
 import { useI18n } from '../lib/i18n';
 import type { NotionAiActionId } from '../lib/notionAi';
 import {
@@ -61,18 +64,68 @@ import {
   createNoteBlock,
   type NotionBlockEditorHandle,
 } from './notion/NotionBlockEditor';
+import { NoteConnectionsPanel } from './notion/NoteConnectionsPanel';
+import { InfoHint } from './common/InfoHint';
+
+type NoteWidthMode = 'standard' | 'wide' | 'full';
+type NoteScalePct = 90 | 100 | 110 | 120;
+
+const NOTES_WIDTH_STORAGE_KEY = 'study-studio:notes-width';
+const NOTES_SCALE_STORAGE_KEY = 'study-studio:notes-scale';
+const NOTES_SIDEBAR_W_STORAGE_KEY = 'study-studio:notes-sidebar-w';
+
+function readStoredWidthMode(): NoteWidthMode {
+  try {
+    const v = window.localStorage.getItem(NOTES_WIDTH_STORAGE_KEY);
+    if (v === 'standard' || v === 'wide' || v === 'full') return v;
+  } catch {
+    // ignore
+  }
+  return 'standard';
+}
+
+function readStoredNoteScale(): NoteScalePct {
+  try {
+    const n = Number(window.localStorage.getItem(NOTES_SCALE_STORAGE_KEY));
+    if (n === 90 || n === 100 || n === 110 || n === 120) return n;
+  } catch {
+    // ignore
+  }
+  return 100;
+}
+
+function readStoredSidebarWidth(): number {
+  try {
+    const n = Number(window.localStorage.getItem(NOTES_SIDEBAR_W_STORAGE_KEY));
+    if (Number.isFinite(n) && n >= 196 && n <= 340) return Math.round(n);
+  } catch {
+    // ignore
+  }
+  return 236;
+}
 
 export interface NotionNotesViewProps {
   workspace: NotesWorkspaceData;
-  onSaveWorkspace: (next: NotesWorkspaceData) => Promise<void> | void;
+  externalVersion?: number;
+  isVisible?: boolean;
+  mediaOrigin?: string;
+  mistakes?: MistakeItem[];
+  onSaveWorkspace: (next: NotesWorkspaceData, immediate?: boolean) => Promise<void> | void;
   onExportMarkdown: (title: string, markdown: string) => Promise<string | null> | void;
-  videoNotes: VideoNote[];
+  videoNotes?: VideoNote[];
   schedule: ScheduleData;
   onOpenFocus: (target: FocusTarget) => void;
+  onJumpToPdf?: (bookId: string, page?: number) => void;
+  onJumpToMistake?: (mistakeId: string, startSession?: boolean) => void;
+  onStartDueReview?: () => void;
+  onSyncToggleFlashcard?: (page: NotePage, block: NoteBlock) => Promise<string | null>;
+  onSaveNoteImage?: (dataUrl: string) => Promise<string | null>;
   onAskAi: (prompt: string) => void;
   aiConfig?: AiConfig;
   onOpenAiSettings?: () => void;
   onQuickSaveAiConfig?: (patch: Partial<AiConfig>) => Promise<void> | void;
+  aiMemoryPrompt?: string;
+  focusNoteSignal?: NoteJumpSignal | null;
   focusTaskNoteSignal?: {
     id: number;
     date: string;
@@ -210,88 +263,67 @@ function pageMatchesQuery(page: NotePage, q: string): boolean {
 
 export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
   workspace,
+  isVisible = true,
+  mediaOrigin = '',
+  mistakes = [],
   onSaveWorkspace,
   onExportMarkdown,
-  videoNotes,
   schedule,
   onOpenFocus,
+  onJumpToPdf,
+  onJumpToMistake,
+  onStartDueReview,
+  onSyncToggleFlashcard,
+  onSaveNoteImage,
   onAskAi,
   aiConfig,
   onOpenAiSettings,
   onQuickSaveAiConfig,
+  aiMemoryPrompt,
+  focusNoteSignal,
   focusTaskNoteSignal,
 }) => {
   const { t } = useI18n();
 
-  // Optimistic local workspace state + debounced disk persistence for silky 60fps typing
-  const [localWorkspace, setLocalWorkspace] = useState<NotesWorkspaceData>(workspace);
-  const localWorkspaceRef = useRef<NotesWorkspaceData>(localWorkspace);
-  localWorkspaceRef.current = localWorkspace;
+  // 单一事实来源（SSOT）：直接以 useStudioData.notesWorkspace 为准，杜绝双层防抖互相覆写丢字
+  const workspaceRef = useRef<NotesWorkspaceData>(workspace);
+  workspaceRef.current = workspace;
 
   const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
-  const pendingSaveTimerRef = useRef<number | null>(null);
-  const dirtyRef = useRef(false);
+  const saveStatusTimerRef = useRef<number | null>(null);
   const onSaveRef = useRef(onSaveWorkspace);
   onSaveRef.current = onSaveWorkspace;
 
-  // Sync external workspace prop updates when there are no unsaved local edits
   useEffect(() => {
-    if (dirtyRef.current) return;
-    setLocalWorkspace(workspace);
-  }, [workspace]);
-
-  const flushSaveNow = useCallback(async (snapshot?: NotesWorkspaceData) => {
-    if (pendingSaveTimerRef.current !== null) {
-      window.clearTimeout(pendingSaveTimerRef.current);
-      pendingSaveTimerRef.current = null;
-    }
-    const payload = snapshot ?? localWorkspaceRef.current;
-    dirtyRef.current = false;
-    setSaveState('saving');
-    try {
-      await onSaveRef.current(payload);
-    } finally {
-      setSaveState('saved');
-    }
+    return () => {
+      if (saveStatusTimerRef.current !== null) {
+        window.clearTimeout(saveStatusTimerRef.current);
+      }
+    };
   }, []);
 
   const commitWorkspace = useCallback(
     (updater: (prev: NotesWorkspaceData) => NotesWorkspaceData, immediate = false) => {
-      const next = updater(localWorkspaceRef.current);
-      localWorkspaceRef.current = next;
-      setLocalWorkspace(next);
-      dirtyRef.current = true;
+      const next = updater(workspaceRef.current);
+      workspaceRef.current = next;
       setSaveState('saving');
-
-      if (pendingSaveTimerRef.current !== null) {
-        window.clearTimeout(pendingSaveTimerRef.current);
-        pendingSaveTimerRef.current = null;
+      if (saveStatusTimerRef.current !== null) {
+        window.clearTimeout(saveStatusTimerRef.current);
+        saveStatusTimerRef.current = null;
       }
-
-      if (immediate) {
-        void flushSaveNow(next);
-      } else {
-        pendingSaveTimerRef.current = window.setTimeout(() => {
-          void flushSaveNow(localWorkspaceRef.current);
-        }, 380);
-      }
+      void Promise.resolve(onSaveRef.current(next, immediate)).finally(() => {
+        if (immediate) {
+          setSaveState('saved');
+        } else {
+          saveStatusTimerRef.current = window.setTimeout(() => {
+            saveStatusTimerRef.current = null;
+            setSaveState('saved');
+          }, 240);
+        }
+      });
     },
-    [flushSaveNow],
+    [],
   );
-
-  // Flush any pending keystrokes on unmount
-  useEffect(() => {
-    return () => {
-      if (pendingSaveTimerRef.current !== null) {
-        window.clearTimeout(pendingSaveTimerRef.current);
-        pendingSaveTimerRef.current = null;
-      }
-      if (dirtyRef.current) {
-        dirtyRef.current = false;
-        void onSaveRef.current(localWorkspaceRef.current);
-      }
-    };
-  }, []);
 
   // Theme detection for cover banner light/dark adaptive gradients
   const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() =>
@@ -313,7 +345,11 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
 
   // Sidebar & UI states
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [sidebarTab, setSidebarTab] = useState<'pages' | 'video'>('pages');
+  const [sidebarWidth, setSidebarWidth] = useState<number>(readStoredSidebarWidth);
+  const [resizingSidebar, setResizingSidebar] = useState(false);
+  const [noteWidthMode, setNoteWidthMode] = useState<NoteWidthMode>(readStoredWidthMode);
+  const [noteScale, setNoteScale] = useState<NoteScalePct>(readStoredNoteScale);
+  const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [pageMenuState, setPageMenuState] = useState<{
@@ -321,6 +357,52 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
     top: number;
     left: number;
   } | null>(null);
+
+  const updateWidthMode = useCallback((mode: NoteWidthMode) => {
+    setNoteWidthMode(mode);
+    try {
+      window.localStorage.setItem(NOTES_WIDTH_STORAGE_KEY, mode);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const updateNoteScale = useCallback((scale: NoteScalePct) => {
+    setNoteScale(scale);
+    try {
+      window.localStorage.setItem(NOTES_SCALE_STORAGE_KEY, String(scale));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const startSidebarResize = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = sidebarWidth;
+      setResizingSidebar(true);
+      const onMove = (mv: MouseEvent) => {
+        const nextW = Math.max(196, Math.min(340, Math.round(startW + (mv.clientX - startX))));
+        setSidebarWidth(nextW);
+      };
+      const onUp = (up: MouseEvent) => {
+        const finalW = Math.max(196, Math.min(340, Math.round(startW + (up.clientX - startX))));
+        setSidebarWidth(finalW);
+        setResizingSidebar(false);
+        try {
+          window.localStorage.setItem(NOTES_SIDEBAR_W_STORAGE_KEY, String(finalW));
+        } catch {
+          // ignore
+        }
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    },
+    [sidebarWidth],
+  );
 
   // Right canvas popover states
   const [tocOpen, setTocOpen] = useState(false);
@@ -348,15 +430,16 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
       if (pageMenuState && !t.closest('[data-notion-page-menu]')) setPageMenuState(null);
       if (tocOpen && !t.closest('[data-notion-toc]')) setTocOpen(false);
       if (aiMenuOpen && !t.closest('[data-notion-ai-menu]')) setAiMenuOpen(false);
+      if (layoutMenuOpen && !t.closest('[data-notion-layout-menu]')) setLayoutMenuOpen(false);
       if (emojiPickerOpen && !t.closest('[data-notion-emoji-picker]')) setEmojiPickerOpen(false);
       if (coverPickerOpen && !t.closest('[data-notion-cover-picker]')) setCoverPickerOpen(false);
     };
     window.addEventListener('mousedown', handleOutside);
     return () => window.removeEventListener('mousedown', handleOutside);
-  }, [aiMenuOpen, coverPickerOpen, emojiPickerOpen, pageMenuState, tocOpen]);
+  }, [aiMenuOpen, coverPickerOpen, emojiPickerOpen, layoutMenuOpen, pageMenuState, tocOpen]);
 
   // Active page resolution
-  const pages = localWorkspace.pages;
+  const pages = workspace.pages;
   const pageMap = useMemo(() => {
     const m = new Map<string, NotePage>();
     for (const p of pages) m.set(p.id, p);
@@ -365,11 +448,13 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
 
   const activePage = useMemo<NotePage | null>(() => {
     if (pages.length === 0) return null;
-    if (localWorkspace.activePageId && pageMap.has(localWorkspace.activePageId)) {
-      return pageMap.get(localWorkspace.activePageId)!;
+    if (workspace.activePageId && pageMap.has(workspace.activePageId)) {
+      return pageMap.get(workspace.activePageId)!;
     }
     return pages[0];
-  }, [localWorkspace.activePageId, pageMap, pages]);
+  }, [workspace.activePageId, pageMap, pages]);
+  const activePageIdRef = useRef<string | null>(activePage?.id ?? null);
+  activePageIdRef.current = activePage?.id ?? null;
 
   // Ancestor breadcrumbs for active page
   const breadcrumbs = useMemo<NotePage[]>(() => {
@@ -411,6 +496,83 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
     return { date: day.date, block };
   }, [activePage?.linkedTaskBlockId, activePage?.linkedTaskDate, schedule.days]);
 
+  // Handle `focusNoteSignal` (from Backlinks, AI Distill toast, Ctrl+K, MistakesView)
+  const lastHandledNoteJumpNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!focusNoteSignal) return;
+    if (lastHandledNoteJumpNonceRef.current === focusNoteSignal.nonce) return;
+    lastHandledNoteJumpNonceRef.current = focusNoteSignal.nonce;
+
+    const target = workspaceRef.current.pages.find((p) => p.id === focusNoteSignal.pageId);
+    if (!target) {
+      toast(t('目标笔记页已不存在或已被删除', 'Target note page no longer exists'));
+      return;
+    }
+
+    // 展开祖先目录树
+    const parentsToExpand: Record<string, boolean> = {};
+    let curParent = target.parentId;
+    const seen = new Set<string>();
+    while (curParent && !seen.has(curParent)) {
+      seen.add(curParent);
+      parentsToExpand[curParent] = true;
+      curParent = workspaceRef.current.pages.find((p) => p.id === curParent)?.parentId ?? null;
+    }
+    if (Object.keys(parentsToExpand).length > 0) {
+      setExpandedIds((prev) => ({ ...prev, ...parentsToExpand }));
+    }
+
+    if (workspaceRef.current.activePageId !== target.id) {
+      commitWorkspace((prev) => ({ ...prev, activePageId: target.id }), true);
+    }
+
+    if (focusNoteSignal.blockId) {
+      const targetBlockId = focusNoteSignal.blockId;
+      window.setTimeout(() => {
+        editorApiRef.current?.scrollToBlock(targetBlockId);
+      }, 90);
+    }
+  }, [commitWorkspace, focusNoteSignal, t]);
+
+  const handleOpenOrCreateWikiPage = useCallback(
+    (targetTitle: string) => {
+      const clean = targetTitle.trim();
+      if (!clean) return;
+      const existing = resolveWikiTargetPage(clean, workspaceRef.current.pages);
+      if (existing) {
+        commitWorkspace((prev) => ({ ...prev, activePageId: existing.id }), true);
+        return;
+      }
+      const created = createFreshPage({ title: clean, icon: '📝' });
+      commitWorkspace(
+        (prev) => ({
+          pages: [created, ...prev.pages],
+          activePageId: created.id,
+        }),
+        true,
+      );
+      toast.success(t(`已新建双链页「${clean}」`, `Created linked note "${clean}"`));
+    },
+    [commitWorkspace, t],
+  );
+
+  const handleJumpWithinNotes = useCallback(
+    (targetPageId: string, blockId?: string) => {
+      const exists = workspaceRef.current.pages.some((p) => p.id === targetPageId);
+      if (!exists) {
+        toast(t('目标笔记页已不存在', 'Target note page no longer exists'));
+        return;
+      }
+      commitWorkspace((prev) => ({ ...prev, activePageId: targetPageId }), true);
+      if (blockId) {
+        window.setTimeout(() => {
+          editorApiRef.current?.scrollToBlock(blockId);
+        }, 90);
+      }
+    },
+    [commitWorkspace, t],
+  );
+
   // Handle `focusTaskNoteSignal` from PlanWorkspaceView / Side-Peek
   const lastHandledSignalIdRef = useRef<number | null>(null);
   useEffect(() => {
@@ -419,7 +581,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
     lastHandledSignalIdRef.current = focusTaskNoteSignal.id;
 
     const { date, blockId, title, subtitle } = focusTaskNoteSignal;
-    const existing = localWorkspaceRef.current.pages.find(
+    const existing = workspaceRef.current.pages.find(
       (p) => p.linkedTaskDate === date && p.linkedTaskBlockId === blockId,
     );
 
@@ -488,7 +650,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
 
   const selectPage = useCallback(
     (pageId: string) => {
-      if (localWorkspaceRef.current.activePageId === pageId) return;
+      if (workspaceRef.current.activePageId === pageId) return;
       commitWorkspace((prev) => ({ ...prev, activePageId: pageId }), true);
       setTocOpen(false);
       setAiMenuOpen(false);
@@ -578,7 +740,6 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
         }),
         true,
       );
-      setSidebarTab('pages');
       requestAnimationFrame(() => {
         titleInputRef.current?.focus();
         titleInputRef.current?.select();
@@ -589,8 +750,8 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
 
   const updateActivePage = useCallback(
     (patch: Partial<NotePage>, immediate = false) => {
-      if (!activePage) return;
-      const targetId = activePage.id;
+      const targetId = activePageIdRef.current;
+      if (!targetId) return;
       const now = new Date().toISOString();
       commitWorkspace(
         (prev) => ({
@@ -602,7 +763,14 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
         immediate,
       );
     },
-    [activePage, commitWorkspace],
+    [commitWorkspace],
+  );
+
+  const handleBlocksChange = useCallback(
+    (nextBlocks: NoteBlock[]) => {
+      updateActivePage({ blocks: nextBlocks });
+    },
+    [updateActivePage],
   );
 
   const updatePageById = useCallback(
@@ -656,6 +824,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
     (pageId: string) => {
       const target = pageMap.get(pageId);
       if (!target) return;
+      const snapshotBeforeDelete = workspaceRef.current;
       // Re-parent direct children to target.parentId so nested notes are never silently lost
       commitWorkspace((prev) => {
         const remaining = prev.pages
@@ -671,7 +840,14 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
         };
       }, true);
       setPageMenuState(null);
-      toast.success(t('已删除笔记页面', 'Note page deleted'));
+      toast.success(t(`已删除「${target.title || '无标题页面'}」`, `Deleted "${target.title || 'Untitled'}"`), {
+        action: {
+          label: t('撤销', 'Undo'),
+          onClick: () => {
+            commitWorkspace(() => snapshotBeforeDelete, true);
+          },
+        },
+      });
     },
     [commitWorkspace, pageMap, t],
   );
@@ -695,50 +871,21 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
     [onExportMarkdown, t],
   );
 
-  const handleInsertVideoNoteToActivePage = useCallback(
-    (note: VideoNote) => {
-      const bookmarkBlock = createNoteBlock('bookmark', {
-        content:
-          note.text?.trim() ||
-          note.lessonTitle ||
-          t('放映室时间戳笔记', 'Cinema timestamp note'),
-        videoId: note.source === 'bilibili' ? undefined : note.videoId,
-        url: note.webUrl,
-        timestampSec: note.timestampSec,
-      });
-
-      if (!activePage) {
-        const fresh = createFreshPage({
-          title: note.lessonTitle || t('课程时间戳笔记', 'Lecture Timestamp Notes'),
-          icon: '🎬',
-          blocks: [bookmarkBlock, createNoteBlock('paragraph')],
-        });
-        commitWorkspace(
-          (prev) => ({
-            pages: [fresh, ...prev.pages],
-            activePageId: fresh.id,
-          }),
-          true,
-        );
-        toast.success(
-          t('已新建笔记并插入时间戳卡片', 'Created a note and inserted the timestamp card'),
-        );
-        return;
-      }
-
-      editorApiRef.current?.insertBlockAtEnd(bookmarkBlock);
-      toast.success(
-        t(
-          `已插入 [${formatTimecode(note.timestampSec)}] 时间戳到当前笔记`,
-          `Inserted [${formatTimecode(note.timestampSec)}] timestamp into the current note`,
-        ),
-      );
-    },
-    [activePage, commitWorkspace, t],
-  );
-
   const handleOpenBookmark = useCallback(
     (block: NoteBlock) => {
+      if (block.bookId) {
+        if (onJumpToPdf) {
+          onJumpToPdf(block.bookId, block.pdfPage ?? 1);
+        } else {
+          onOpenFocus({
+            mode: 'pdf',
+            primaryBookId: block.bookId,
+            pdfPage: block.pdfPage ?? 1,
+            jumpNonce: Date.now(),
+          });
+        }
+        return;
+      }
       if (typeof block.timestampSec === 'number' || block.videoId) {
         onOpenFocus({
           mode: 'video',
@@ -756,7 +903,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
         }
       }
     },
-    [onOpenFocus],
+    [onJumpToPdf, onOpenFocus],
   );
 
   const handleOpenLinkedTask = useCallback(() => {
@@ -819,19 +966,6 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
     if (!normalizedQuery) return [];
     return pages.filter((p) => pageMatchesQuery(p, normalizedQuery));
   }, [normalizedQuery, pages]);
-
-  const sortedVideoNotes = useMemo(() => {
-    const list = [...videoNotes].sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-    );
-    if (!normalizedQuery) return list;
-    return list.filter(
-      (n) =>
-        n.text.toLowerCase().includes(normalizedQuery) ||
-        (n.lessonTitle && n.lessonTitle.toLowerCase().includes(normalizedQuery)) ||
-        n.videoId.toLowerCase().includes(normalizedQuery),
-    );
-  }, [normalizedQuery, videoNotes]);
 
   const openPageContextMenu = useCallback(
     (pageId: string, anchor: HTMLElement) => {
@@ -1001,18 +1135,18 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
   return (
     <div className="flex h-full min-h-0 flex-1 overflow-hidden">
       {/* ==================================================================== */}
-      {/*  Left Collapsible Notion Page Tree & Video Notes Sidebar (236px)     */}
+      {/*  Left Collapsible & Resizable Notion Page Tree Sidebar               */}
       {/* ==================================================================== */}
       <AnimatePresence initial={false}>
         {sidebarOpen && (
           <motion.aside
             initial={{ width: 0, opacity: 0 }}
-            animate={{ width: 236, opacity: 1 }}
+            animate={{ width: sidebarWidth, opacity: 1 }}
             exit={{ width: 0, opacity: 0 }}
-            transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
-            className="flex h-full shrink-0 flex-col overflow-hidden border-r border-[var(--border-subtle)] bg-[var(--surface-base)]/75"
+            transition={resizingSidebar ? { duration: 0 } : { duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+            className="relative flex h-full shrink-0 flex-col overflow-hidden border-r border-[var(--border-subtle)] bg-[var(--surface-base)]/75"
           >
-            <div className="flex h-full w-[236px] flex-col">
+            <div className="flex h-full flex-col" style={{ width: sidebarWidth }}>
               {/* Top Compact Search + New Page */}
               <div className="flex items-center gap-1.5 px-2.5 pt-2.5 pb-2">
                 <div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
@@ -1045,60 +1179,22 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                 </button>
               </div>
 
-              {/* Monochrome Underline Switcher: 页面目录 / 放映室时间戳 */}
-              <div className="flex items-center gap-3 border-b border-[var(--border-subtle)] px-3">
-                <button
-                  type="button"
-                  onClick={() => setSidebarTab('pages')}
-                  className={`relative flex cursor-pointer items-center gap-1.5 py-2 text-[12px] transition-colors ${
-                    sidebarTab === 'pages'
-                      ? 'font-semibold text-[var(--ink-primary)]'
-                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]'
-                  }`}
-                >
+              {/* Clean Page Tree Header (已移除低频放映室笔记标签页，保持知识库专注) */}
+              <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-2">
+                <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--ink-secondary)]">
                   <FileText className="h-3.5 w-3.5" />
-                  <span>{t('页面', 'Pages')}</span>
-                  <span className="text-[10.5px] tabular-nums opacity-65">
+                  <span>{t('全部页面', 'All Pages')}</span>
+                  <span className="text-[10.5px] font-normal tabular-nums text-[var(--ink-muted)]">
                     {pages.length}
                   </span>
-                  {sidebarTab === 'pages' && (
-                    <motion.span
-                      layoutId="notes-sidebar-underline"
-                      transition={SPRING_PILL}
-                      className="tab-indicator absolute right-0 bottom-0 left-0 h-[2px] rounded-full"
-                    />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setSidebarTab('video')}
-                  className={`relative flex cursor-pointer items-center gap-1.5 py-2 text-[12px] transition-colors ${
-                    sidebarTab === 'video'
-                      ? 'font-semibold text-[var(--ink-primary)]'
-                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]'
-                  }`}
-                >
-                  <Film className="h-3.5 w-3.5" />
-                  <span>{t('放映室笔记', 'Cinema Notes')}</span>
-                  {videoNotes.length > 0 && (
-                    <span className="text-[10.5px] tabular-nums opacity-65">
-                      {videoNotes.length}
-                    </span>
-                  )}
-                  {sidebarTab === 'video' && (
-                    <motion.span
-                      layoutId="notes-sidebar-underline"
-                      transition={SPRING_PILL}
-                      className="tab-indicator absolute right-0 bottom-0 left-0 h-[2px] rounded-full"
-                    />
-                  )}
-                </button>
+                </span>
+                <span className="text-[10.5px] text-[var(--ink-muted)]">
+                  {t('支持 [[双链]]', '[[Links]]')}
+                </span>
               </div>
 
               {/* Sidebar Body */}
-              {sidebarTab === 'pages' ? (
-                <div className="scroll-thin flex-1 space-y-3 p-2">
+              <div className="scroll-thin flex-1 space-y-3 p-2">
                   {/* Search Results Flat Mode */}
                   {normalizedQuery ? (
                     <div className="space-y-1">
@@ -1204,98 +1300,57 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                     </>
                   )}
                 </div>
-              ) : (
-                /* Video Timestamp Notes Aggregator Panel */
-                <div className="scroll-thin flex-1 space-y-2 p-2.5">
-                  {sortedVideoNotes.length === 0 ? (
-                    <div className="flex flex-col items-center px-3 py-10 text-center">
-                      <Film className="h-6 w-6 text-[var(--ink-muted)]/60" />
-                      <p className="mt-2 text-[12px] font-medium text-[var(--ink-secondary)]">
-                        {t('暂无放映室时间戳笔记', 'No cinema timestamp notes yet')}
-                      </p>
-                      <p className="mt-1 text-[11px] leading-relaxed text-[var(--ink-muted)]">
-                        {t(
-                          '在「放映室」看课时随时记时间戳，这里会自动同步并支持一键插入到 Notion 笔记。',
-                          'Jot timestamps while watching in Cinema — they sync here automatically and can be inserted into any note with one click.',
-                        )}
-                      </p>
-                    </div>
-                  ) : (
-                    sortedVideoNotes.map((note) => (
-                      <div
-                        key={note.id}
-                        className="notion-surface card-hover rounded-[10px] p-2.5"
+
+              {/* Bottom Quick Footer inside Sidebar: FSRS Due Flashcards Entry */}
+              {(() => {
+                const today = todayIso();
+                const dueCards = mistakes.filter((m) => isMistakeDue(m, today)).length;
+                if (!onStartDueReview && !onJumpToMistake) return null;
+                return (
+                  <div className="border-t border-[var(--border-subtle)] p-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onStartDueReview) onStartDueReview();
+                        else if (mistakes[0]) onJumpToMistake?.(mistakes[0].id, true);
+                      }}
+                      className="pressable flex w-full cursor-pointer items-center justify-between rounded-[8px] px-2.5 py-1.5 text-[11.5px] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Layers className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                        <span>{t('FSRS 闪卡复盘', 'FSRS Review Deck')}</span>
+                      </span>
+                      <span
+                        className="rounded-full px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums"
+                        style={{
+                          backgroundColor:
+                            dueCards > 0 ? 'var(--m3-danger-soft)' : 'var(--surface-subtle)',
+                          color: dueCards > 0 ? 'var(--m3-danger)' : 'var(--ink-muted)',
+                        }}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenFocus({
-                                mode: 'video',
-                                videoId:
-                                  note.source === 'bilibili' ? undefined : note.videoId,
-                                webUrl: note.webUrl,
-                                seekSec: note.timestampSec,
-                              })
-                            }
-                            className="pressable inline-flex cursor-pointer items-center gap-1 rounded-[6px] px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums"
-                            style={{
-                              backgroundColor: 'var(--tab-underline)',
-                              color: 'var(--surface-solid)',
-                            }}
-                            title={t('点击直达放映室对应秒数', 'Jump to this moment in Cinema')}
-                          >
-                            <Play className="h-2.5 w-2.5 fill-current" />
-                            <span>{formatTimecode(note.timestampSec)}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleInsertVideoNoteToActivePage(note)}
-                            className="pressable inline-flex cursor-pointer items-center gap-1 rounded-[6px] bg-[var(--surface-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-primary)] hover:bg-[var(--m3-fill-strong)]"
-                            title={t(
-                              '将此时间戳卡片插入到当前笔记末尾',
-                              'Insert this timestamp card at the end of the current note',
-                            )}
-                          >
-                            <Bookmark className="h-3 w-3" />
-                            <span>{t('插入当前笔记', 'Insert into note')}</span>
-                          </button>
-                        </div>
-
-                        {note.lessonTitle && (
-                          <div className="mt-1.5 truncate text-[11px] font-medium text-[var(--ink-muted)]">
-                            {note.lessonTitle}
-                          </div>
-                        )}
-                        <p className="selectable mt-1 line-clamp-3 text-[12px] leading-relaxed text-[var(--ink-primary)]">
-                          {note.text}
-                        </p>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
-
-              {/* Bottom Quick Footer inside Sidebar */}
-              {sidebarTab === 'pages' && videoNotes.length > 0 && (
-                <div className="border-t border-[var(--border-subtle)] p-2">
-                  <button
-                    type="button"
-                    onClick={() => setSidebarTab('video')}
-                    className="pressable flex w-full cursor-pointer items-center justify-between rounded-[8px] px-2.5 py-1.5 text-[11.5px] text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                  >
-                    <span className="inline-flex items-center gap-1.5">
-                      <Film className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-                      <span>{t('放映室时间戳笔记', 'Cinema timestamp notes')}</span>
-                    </span>
-                    <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums">
-                      {videoNotes.length}
-                    </span>
-                  </button>
-                </div>
-              )}
+                        {dueCards > 0 ? t(`${dueCards} 待复习`, `${dueCards} due`) : mistakes.length}
+                      </span>
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
+            {/* Resizable drag handle along sidebar edge */}
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              onMouseDown={startSidebarResize}
+              onDoubleClick={() => {
+                setSidebarWidth(236);
+                try {
+                  window.localStorage.setItem(NOTES_SIDEBAR_W_STORAGE_KEY, '236');
+                } catch {
+                  // ignore
+                }
+              }}
+              title={t('拖拽调节目录宽度（双击还原）', 'Drag to resize sidebar (double-click to reset)')}
+              className="absolute top-0 right-0 bottom-0 z-10 w-1.5 cursor-col-resize transition-colors hover:bg-[var(--accent-primary)]/35"
+            />
           </motion.aside>
         )}
       </AnimatePresence>
@@ -1461,6 +1516,110 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                   )}
                 </AnimatePresence>
               </div>
+
+              {/* Document Width & Typography Zoom Popover */}
+              <div className="relative" data-notion-layout-menu>
+                <button
+                  type="button"
+                  onClick={() => setLayoutMenuOpen((v) => !v)}
+                  className={`pressable flex h-7 cursor-pointer items-center gap-1 rounded-[7px] px-2 text-[11.5px] transition-colors ${
+                    layoutMenuOpen || noteWidthMode !== 'standard' || noteScale !== 100
+                      ? 'bg-[var(--surface-subtle)] font-medium text-[var(--ink-primary)]'
+                      : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
+                  }`}
+                  title={t('调节页面宽度与字号缩放', 'Adjust page width and typography scale')}
+                >
+                  <ALargeSmall className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline tabular-nums">{noteScale}%</span>
+                </button>
+
+                <AnimatePresence>
+                  {layoutMenuOpen && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 5, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 3, scale: 0.98 }}
+                      transition={POPOVER_ENTER}
+                      className="notion-popover absolute right-0 top-9 z-40 w-[238px] space-y-3 rounded-[12px] p-3"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-medium text-[var(--ink-muted)]">
+                          {t('页面宽度', 'Page width')}
+                        </div>
+                        <div className="grid grid-cols-3 gap-1">
+                          {(
+                            [
+                              { id: 'standard', label: t('标准', 'Standard') },
+                              { id: 'wide', label: t('宽幅', 'Wide') },
+                              { id: 'full', label: t('铺满', 'Full') },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => updateWidthMode(opt.id)}
+                              className={`pressable cursor-pointer rounded-[7px] py-1.5 text-[11.5px] font-medium transition-colors ${
+                                noteWidthMode === opt.id
+                                  ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                                  : 'bg-[var(--surface-subtle)]/70 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] font-medium text-[var(--ink-muted)]">
+                          <span>{t('阅读与编辑缩放', 'Reading & editing scale')}</span>
+                          {(noteScale !== 100 || noteWidthMode !== 'standard') && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                updateWidthMode('standard');
+                                updateNoteScale(100);
+                              }}
+                              className="cursor-pointer text-[10.5px] text-[var(--accent-primary)] hover:underline"
+                            >
+                              {t('还原', 'Reset')}
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-4 gap-1">
+                          {([90, 100, 110, 120] as const).map((pct) => (
+                            <button
+                              key={pct}
+                              type="button"
+                              onClick={() => updateNoteScale(pct)}
+                              className={`pressable cursor-pointer rounded-[7px] py-1.5 text-[11.5px] font-medium tabular-nums transition-colors ${
+                                noteScale === pct
+                                  ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                                  : 'bg-[var(--surface-subtle)]/70 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                              }`}
+                            >
+                              {pct}%
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
+              <InfoHint
+                title={t('块级笔记小贴士', 'Block Notes Tips')}
+                text={t(
+                  '每一行都是独立可拖拽的知识块，可双向关联资料、视频与 FSRS 间隔复盘。',
+                  'Every line is a draggable knowledge block connected to PDFs, videos, and FSRS review.',
+                )}
+                tips={[
+                  t('输入 / 插入标题、折叠闪卡、代码块、图片或唤起 AI', 'Type / for blocks, toggles, code, images, or AI'),
+                  t('输入 [[ 关联其他笔记页，底部自动生成反向链接', 'Type [[ to link pages with automatic backlinks'),
+                  t('任意处 Ctrl+V 直接贴入截图；已关联闪卡的折叠块修改后自动同步', 'Ctrl+V pastes screenshots; linked toggles auto-sync to FSRS'),
+                ]}
+              />
 
               {/* Export .md */}
               <button
@@ -1737,8 +1896,17 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
               </div>
             )}
 
-            {/* Centered Notion Document Column */}
-            <div className="mx-auto flex w-full max-w-[780px] flex-1 flex-col px-8 pb-8">
+            {/* Responsive Scaled Notion Document Column */}
+            <div
+              className={`mx-auto flex w-full flex-1 flex-col px-5 pb-8 sm:px-8 ${
+                noteWidthMode === 'full'
+                  ? 'max-w-none'
+                  : noteWidthMode === 'wide'
+                    ? 'max-w-[1040px]'
+                    : 'max-w-[780px]'
+              }`}
+              style={{ '--note-scale': String(noteScale / 100) } as React.CSSProperties}
+            >
               {/* Page Header: Ghost controls + Icon + Title + Properties */}
               <div
                 className={`group/header relative pl-11 ${
@@ -1865,7 +2033,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                     }
                   }}
                   placeholder={t('无标题页面', 'Untitled Page')}
-                  className="selectable mt-3 w-full border-0 bg-transparent text-[32px] font-bold leading-[1.22] tracking-[-0.025em] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]/45"
+                  className="selectable mt-3 w-full border-0 bg-transparent text-[calc(32px*var(--note-scale,1))] font-bold leading-[1.22] tracking-[-0.025em] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]/45"
                 />
 
                 {/* Compact Properties Strip: Linked Task Badge + Tags */}
@@ -1938,7 +2106,7 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                 pageId={activePage.id}
                 pageTitle={activePage.title}
                 blocks={activePage.blocks}
-                onChange={(nextBlocks) => updateActivePage({ blocks: nextBlocks })}
+                onChange={handleBlocksChange}
                 onOpenBookmark={handleOpenBookmark}
                 onAskAi={onAskAi}
                 editorApiRef={editorApiRef}
@@ -1946,6 +2114,47 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                 onOpenAiSettings={onOpenAiSettings}
                 onQuickSaveAiConfig={onQuickSaveAiConfig}
                 externalAiRequest={externalAiRequest}
+                mediaOrigin={mediaOrigin}
+                allPages={pages}
+                mistakes={mistakes}
+                onOpenWikiLink={handleOpenOrCreateWikiPage}
+                onSyncToggleFlashcard={
+                  onSyncToggleFlashcard
+                    ? (block) => onSyncToggleFlashcard(activePage, block)
+                    : undefined
+                }
+                onJumpToMistake={(id) => onJumpToMistake?.(id)}
+                onSaveNoteImage={onSaveNoteImage}
+                fontScale={isVisible ? noteScale : noteScale + 0.001}
+                aiMemoryPrompt={aiMemoryPrompt}
+              />
+
+              {/* Backlinks, Linked FSRS Flashcards & Outgoing Resource Anchors */}
+              <NoteConnectionsPanel
+                activePage={activePage}
+                allPages={pages}
+                mistakes={mistakes}
+                onJumpToPage={handleJumpWithinNotes}
+                onOpenOrCreateWikiPage={handleOpenOrCreateWikiPage}
+                onJumpToMistake={(id) => onJumpToMistake?.(id)}
+                onJumpToPdf={(bookId, page) => {
+                  if (onJumpToPdf) onJumpToPdf(bookId, page);
+                  else
+                    onOpenFocus({
+                      mode: 'pdf',
+                      primaryBookId: bookId,
+                      pdfPage: page ?? 1,
+                      jumpNonce: Date.now(),
+                    });
+                }}
+                onJumpToVideo={(target) =>
+                  onOpenFocus({
+                    mode: 'video',
+                    videoId: target.videoId,
+                    webUrl: target.webUrl,
+                    seekSec: target.seekSec,
+                  })
+                }
               />
 
               {/* Generous Click-Anywhere Bottom Canvas (Notion signature feel) */}

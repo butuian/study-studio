@@ -255,18 +255,23 @@ export function extractStudyPlanJson(markdown: string): string | null {
 export async function streamOpenAiCompatibleChat(options: {
   ai: AiConfig;
   messages: AiChatMessage[];
+  /** 由 AI 伴学记忆插件等按需附加的系统上下文（关闭插件时为空） */
+  extraSystemPrompt?: string;
   signal?: AbortSignal;
   onDelta: (chunkText: string) => void;
 }): Promise<string> {
-  const { ai, messages, signal, onDelta } = options;
+  const { ai, messages, extraSystemPrompt, signal, onDelta } = options;
   const baseUrl = (ai.apiBaseUrl || 'https://api.deepseek.com/v1').replace(/\/+$/, '');
   const endpoint = baseUrl.endsWith('/chat/completions')
     ? baseUrl
     : `${baseUrl}/chat/completions`;
 
   const apiMessages: Array<{ role: string; content: unknown }> = [];
-  if (ai.systemPrompt.trim()) {
-    apiMessages.push({ role: 'system', content: ai.systemPrompt.trim() });
+  const systemParts: string[] = [];
+  if (ai.systemPrompt.trim()) systemParts.push(ai.systemPrompt.trim());
+  if (extraSystemPrompt && extraSystemPrompt.trim()) systemParts.push(extraSystemPrompt.trim());
+  if (systemParts.length > 0) {
+    apiMessages.push({ role: 'system', content: systemParts.join('\n\n') });
   }
 
   for (const msg of messages.slice(-24)) {

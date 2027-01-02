@@ -742,6 +742,8 @@ export interface StreamNotionInlineAiOptions {
   fullPageMarkdown?: string;
   refineInstruction?: string;
   previousOutput?: string;
+  /** 由 AI 伴学记忆插件按需提供的精简记忆背景 */
+  extraSystemPrompt?: string;
   signal?: AbortSignal;
   onDelta: (chunkText: string) => void;
 }
@@ -1019,6 +1021,7 @@ export async function streamNotionInlineAi(
   return streamOpenAiCompatibleChat({
     ai: scopedAi,
     messages,
+    extraSystemPrompt: options.extraSystemPrompt,
     signal,
     onDelta,
   });

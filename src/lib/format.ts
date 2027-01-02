@@ -181,3 +181,8 @@ export function mistakeImageUrl(mediaOrigin: string, imageFile?: string): string
   if (!imageFile) return undefined;
   return `${mediaOrigin}/mistake-image?file=${encodeURIComponent(imageFile)}`;
 }
+
+export function noteImageUrl(mediaOrigin: string, imageFile?: string): string | undefined {
+  if (!imageFile) return undefined;
+  return `${mediaOrigin}/note-image?file=${encodeURIComponent(imageFile)}`;
+}

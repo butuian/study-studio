@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type {
   AiChatMessage,
+  AiMemoryData,
   AskAiPayload,
   BiliScheduleImportOptions,
   CatalogData,
@@ -34,6 +35,7 @@ import type {
   UserPluginRecord,
 } from '../types/studio';
 import { applyAppearanceToDocument, DEFAULT_APPEARANCE } from '../lib/appearance';
+import { createDefaultAiMemory, normalizeAiMemoryData } from '../lib/aiMemory';
 import { getSceneMeta } from '../lib/scenes';
 import { pluginRegistry } from '../core/pluginRegistry';
 
@@ -63,8 +65,11 @@ export interface StudioDataState {
   progress: ProgressData | null;
   mistakes: MistakeItem[];
   aiMessages: AiChatMessage[];
+  aiMemory: AiMemoryData;
   customBoards: CustomBoardsData;
   notesWorkspace: NotesWorkspaceData;
+  /** 仅当外部（AI 沉淀 / PDF 记页 / 重载）改写笔记时递增，供编辑器安全合并绝不丢字 */
+  notesExternalVersion: number;
   userPlugins: UserPluginRecord[];
   dshStatus: DshBridgeStatus | null;
   resolvedTheme: ResolvedTheme;
@@ -89,7 +94,11 @@ export interface StudioDataState {
   addCustomTab: (tab: Omit<CustomTabItem, 'id'>) => Promise<CustomTabItem | null>;
   removeCustomTab: (tabId: string) => Promise<void>;
   saveCustomBoard: (tabId: string, cards: CustomBoardCard[]) => Promise<void>;
-  saveNotesWorkspace: (data: NotesWorkspaceData) => Promise<void>;
+  saveNotesWorkspace: (data: NotesWorkspaceData, immediate?: boolean) => Promise<void>;
+  mutateNotesWorkspace: (
+    updater: (prev: NotesWorkspaceData) => NotesWorkspaceData,
+  ) => Promise<NotesWorkspaceData>;
+  saveNoteImage: (dataUrl: string) => Promise<string | null>;
   exportNoteMarkdown: (title: string, markdown: string) => Promise<string | null>;
   setPluginEnabled: (pluginId: string, enabled: boolean) => Promise<void>;
   reloadUserPlugins: () => Promise<void>;
@@ -116,10 +125,12 @@ export interface StudioDataState {
   ) => Promise<void>;
   deleteVideoNote: (noteId: string) => Promise<void>;
   addFocusSeconds: (date: string, deltaSec: number) => Promise<void>;
-  addMistake: (item: NewMistakeInput) => Promise<void>;
+  addMistake: (item: NewMistakeInput) => Promise<MistakeItem | null>;
   updateMistake: (id: string, patch: Partial<MistakeItem>) => Promise<void>;
   deleteMistake: (id: string) => Promise<void>;
+  deleteMistakesBatch: (ids: string[]) => Promise<void>;
   setAndSaveAiMessages: (messages: AiChatMessage[]) => void;
+  saveAiMemory: (next: AiMemoryData) => Promise<void>;
   askAi: (payload: AskAiPayload) => Promise<AskAiResult>;
 }
 
@@ -141,8 +152,11 @@ export function useStudioData(): StudioDataState {
   const [progress, setProgress] = useState<ProgressData | null>(null);
   const [mistakes, setMistakes] = useState<MistakeItem[]>([]);
   const [aiMessages, setAiMessages] = useState<AiChatMessage[]>([]);
+  const [aiMemory, setAiMemory] = useState<AiMemoryData>(() => createDefaultAiMemory());
   const [customBoards, setCustomBoards] = useState<CustomBoardsData>({});
   const [notesWorkspace, setNotesWorkspace] = useState<NotesWorkspaceData>({ pages: [] });
+  const notesWorkspaceRef = useRef<NotesWorkspaceData>({ pages: [] });
+  const [notesExternalVersion, setNotesExternalVersion] = useState(0);
   const [userPlugins, setUserPlugins] = useState<UserPluginRecord[]>([]);
   const [dshStatus, setDshStatus] = useState<DshBridgeStatus | null>(null);
   const [schedulePulseKey, setSchedulePulseKey] = useState(0);
@@ -206,8 +220,12 @@ export function useStudioData(): StudioDataState {
         setProgress(boot.progress);
         setMistakes(boot.mistakes);
         setAiMessages(boot.aiMessages ?? []);
+        setAiMemory(normalizeAiMemoryData(boot.aiMemory));
         setCustomBoards(boot.customBoards ?? {});
-        setNotesWorkspace(boot.notesWorkspace ?? { pages: [] });
+        const bootNotes = boot.notesWorkspace ?? { pages: [] };
+        notesWorkspaceRef.current = bootNotes;
+        setNotesWorkspace(bootNotes);
+        setNotesExternalVersion((v) => v + 1);
         applyUserPlugins(boot.userPlugins ?? []);
         setDshStatus(boot.dshStatus ?? null);
         setLoading(false);
@@ -350,7 +368,12 @@ export function useStudioData(): StudioDataState {
     setProgress(boot.progress);
     setMistakes(boot.mistakes);
     setAiMessages(boot.aiMessages ?? []);
+    setAiMemory(normalizeAiMemoryData(boot.aiMemory));
     setCustomBoards(boot.customBoards ?? {});
+    const bootNotes = boot.notesWorkspace ?? { pages: [] };
+    notesWorkspaceRef.current = bootNotes;
+    setNotesWorkspace(bootNotes);
+    setNotesExternalVersion((v) => v + 1);
     applyUserPlugins(boot.userPlugins ?? []);
     setDshStatus(boot.dshStatus ?? null);
     setSchedulePulseKey((k) => k + 1);
@@ -368,7 +391,7 @@ export function useStudioData(): StudioDataState {
     setCatalog(res.catalog);
     setSchedule(res.schedule);
     setSchedulePulseKey((k) => k + 1);
-    toast.success('已载入 7 天示例计划与演示视频');
+    toast.success('已载入 7 天 B 站示例计划');
   }, []);
 
   const mutateSchedule = useCallback(
@@ -562,17 +585,81 @@ export function useStudioData(): StudioDataState {
   }, []);
 
   const notesSaveTimerRef = useRef<number | null>(null);
-  const saveNotesWorkspace = useCallback(async (data: NotesWorkspaceData) => {
+  const pendingNotesToFlushRef = useRef<NotesWorkspaceData | null>(null);
+
+  // 关窗前强制把尚未落盘的防抖笔记写入磁盘，杜绝最后几百毫秒丢字
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      if (notesSaveTimerRef.current !== null) {
+        window.clearTimeout(notesSaveTimerRef.current);
+        notesSaveTimerRef.current = null;
+      }
+      if (pendingNotesToFlushRef.current) {
+        const snapshot = pendingNotesToFlushRef.current;
+        pendingNotesToFlushRef.current = null;
+        void window.study.saveNotesWorkspace(snapshot);
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, []);
+
+  const saveNotesWorkspace = useCallback(async (data: NotesWorkspaceData, immediate = false) => {
+    notesWorkspaceRef.current = data;
     setNotesWorkspace(data);
     if (notesSaveTimerRef.current !== null) {
       window.clearTimeout(notesSaveTimerRef.current);
+      notesSaveTimerRef.current = null;
     }
+    if (immediate) {
+      pendingNotesToFlushRef.current = null;
+      try {
+        await window.study.saveNotesWorkspace(data);
+      } catch (err) {
+        console.warn('[useStudioData] 立即保存笔记失败：', err);
+      }
+      return;
+    }
+    pendingNotesToFlushRef.current = data;
     notesSaveTimerRef.current = window.setTimeout(() => {
       notesSaveTimerRef.current = null;
-      void window.study.saveNotesWorkspace(data).catch((err) => {
+      const snapshot = pendingNotesToFlushRef.current ?? data;
+      pendingNotesToFlushRef.current = null;
+      void window.study.saveNotesWorkspace(snapshot).catch((err) => {
         console.warn('[useStudioData] 保存笔记失败：', err);
       });
-    }, 240);
+    }, 180);
+  }, []);
+
+  /** 外部安全合并改写笔记（AI 精简入笔记 / PDF 记页 / 闪卡同步）：始终基于最新快照原子落盘 */
+  const mutateNotesWorkspace = useCallback(
+    async (updater: (prev: NotesWorkspaceData) => NotesWorkspaceData): Promise<NotesWorkspaceData> => {
+      if (notesSaveTimerRef.current !== null) {
+        window.clearTimeout(notesSaveTimerRef.current);
+        notesSaveTimerRef.current = null;
+      }
+      const next = updater(notesWorkspaceRef.current);
+      notesWorkspaceRef.current = next;
+      pendingNotesToFlushRef.current = null;
+      setNotesWorkspace(next);
+      setNotesExternalVersion((v) => v + 1);
+      try {
+        await window.study.saveNotesWorkspace(next);
+      } catch (err) {
+        console.warn('[useStudioData] 外部合并写入笔记失败：', err);
+      }
+      return next;
+    },
+    [],
+  );
+
+  const saveNoteImage = useCallback(async (dataUrl: string): Promise<string | null> => {
+    try {
+      return await window.study.saveNoteImage(dataUrl);
+    } catch (err) {
+      console.warn('[useStudioData] 保存笔记图片失败：', err);
+      return null;
+    }
   }, []);
 
   const exportNoteMarkdown = useCallback(async (title: string, markdown: string): Promise<string | null> => {
@@ -731,9 +818,10 @@ export function useStudioData(): StudioDataState {
     setProgress(updated);
   }, []);
 
-  const addMistake = useCallback(async (item: NewMistakeInput) => {
+  const addMistake = useCallback(async (item: NewMistakeInput): Promise<MistakeItem | null> => {
     const nextList = await window.study.addMistake(item);
     setMistakes(nextList);
+    return nextList[0] ?? null;
   }, []);
 
   const updateMistake = useCallback(async (id: string, patch: Partial<MistakeItem>) => {
@@ -746,10 +834,27 @@ export function useStudioData(): StudioDataState {
     setMistakes(nextList);
   }, []);
 
+  const deleteMistakesBatch = useCallback(async (ids: string[]) => {
+    if (ids.length === 0) return;
+    const nextList = await window.study.deleteMistakesBatch(ids);
+    setMistakes(nextList);
+  }, []);
+
   const setAndSaveAiMessages = useCallback((messages: AiChatMessage[]) => {
     const trimmed = messages.slice(-80);
     setAiMessages(trimmed);
     void window.study.saveAiMessages(trimmed);
+  }, []);
+
+  const saveAiMemory = useCallback(async (next: AiMemoryData) => {
+    const clean = normalizeAiMemoryData(next);
+    setAiMemory(clean);
+    try {
+      const saved = await window.study.saveAiMemory(clean);
+      setAiMemory(normalizeAiMemoryData(saved));
+    } catch (err) {
+      console.warn('[useStudioData] 保存 AI 伴学记忆失败：', err);
+    }
   }, []);
 
   const askAi = useCallback(async (payload: AskAiPayload): Promise<AskAiResult> => {
@@ -775,8 +880,10 @@ export function useStudioData(): StudioDataState {
       progress,
       mistakes,
       aiMessages,
+      aiMemory,
       customBoards,
       notesWorkspace,
+      notesExternalVersion,
       userPlugins,
       dshStatus,
       resolvedTheme,
@@ -800,6 +907,8 @@ export function useStudioData(): StudioDataState {
       removeCustomTab,
       saveCustomBoard,
       saveNotesWorkspace,
+      mutateNotesWorkspace,
+      saveNoteImage,
       exportNoteMarkdown,
       setPluginEnabled,
       reloadUserPlugins,
@@ -819,7 +928,9 @@ export function useStudioData(): StudioDataState {
       addMistake,
       updateMistake,
       deleteMistake,
+      deleteMistakesBatch,
       setAndSaveAiMessages,
+      saveAiMemory,
       askAi,
     }),
     [
@@ -833,8 +944,10 @@ export function useStudioData(): StudioDataState {
       progress,
       mistakes,
       aiMessages,
+      aiMemory,
       customBoards,
       notesWorkspace,
+      notesExternalVersion,
       userPlugins,
       dshStatus,
       resolvedTheme,
@@ -858,6 +971,8 @@ export function useStudioData(): StudioDataState {
       removeCustomTab,
       saveCustomBoard,
       saveNotesWorkspace,
+      mutateNotesWorkspace,
+      saveNoteImage,
       exportNoteMarkdown,
       setPluginEnabled,
       reloadUserPlugins,
@@ -877,7 +992,9 @@ export function useStudioData(): StudioDataState {
       addMistake,
       updateMistake,
       deleteMistake,
+      deleteMistakesBatch,
       setAndSaveAiMessages,
+      saveAiMemory,
       askAi,
     ],
   );

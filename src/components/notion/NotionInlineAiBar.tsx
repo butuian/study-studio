@@ -66,6 +66,8 @@ export interface NotionInlineAiBarProps {
   /** 在笔记内就地保存 API 密钥或本地 Ollama 配置，保存即刻可用无需跳转 */
   onQuickSaveAiConfig?: (patch: Partial<AiConfig>) => Promise<void> | void;
   onSendToSidebar?: (prompt: string) => void;
+  /** AI 伴学记忆插件注入的系统背景（关闭时为空） */
+  aiMemoryPrompt?: string;
 }
 
 type BarPhase = 'idle' | 'streaming' | 'done';
@@ -400,6 +402,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
   onOpenAiSettings,
   onQuickSaveAiConfig,
   onSendToSidebar,
+  aiMemoryPrompt,
 }) => {
   const { lang, t } = useI18n();
   const prefersReducedMotion = useReducedMotion();
@@ -558,6 +561,7 @@ export const NotionInlineAiBar: React.FC<NotionInlineAiBarProps> = ({
           fullPageMarkdown,
           refineInstruction: params.refineInstruction,
           previousOutput: params.previousOutput,
+          extraSystemPrompt: aiMemoryPrompt,
           signal: controller.signal,
           onDelta: (chunk) => {
             if (!mountedRef.current || controller.signal.aborted) return;

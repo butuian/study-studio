@@ -29,6 +29,7 @@ const api: StudyApi = {
   saveCustomBoard: (tabId, cards) => ipcRenderer.invoke('study:saveCustomBoard', tabId, cards),
   loadNotesWorkspace: () => ipcRenderer.invoke('study:loadNotesWorkspace'),
   saveNotesWorkspace: (data) => ipcRenderer.invoke('study:saveNotesWorkspace', data),
+  saveNoteImage: (dataUrl) => ipcRenderer.invoke('study:saveNoteImage', dataUrl),
   exportNoteMarkdown: (title, markdown) =>
     ipcRenderer.invoke('study:exportNoteMarkdown', title, markdown),
   resolveBiliCourse: (urlOrBvid) => ipcRenderer.invoke('study:resolveBiliCourse', urlOrBvid),
@@ -66,12 +67,18 @@ const api: StudyApi = {
   addMistake: (item) => ipcRenderer.invoke('study:addMistake', item),
   updateMistake: (id, patch) => ipcRenderer.invoke('study:updateMistake', id, patch),
   deleteMistake: (id) => ipcRenderer.invoke('study:deleteMistake', id),
+  deleteMistakesBatch: (ids) => ipcRenderer.invoke('study:deleteMistakesBatch', ids),
   saveAiMessages: (messages) => ipcRenderer.invoke('study:saveAiMessages', messages),
+  loadAiMemory: () => ipcRenderer.invoke('study:loadAiMemory'),
+  saveAiMemory: (data) => ipcRenderer.invoke('study:saveAiMemory', data),
   openExternalFile: (filePath) => ipcRenderer.invoke('study:openExternalFile', filePath),
   openDataFolder: () => ipcRenderer.invoke('study:openDataFolder'),
   prepareAskAi: (payload) => ipcRenderer.invoke('study:prepareAskAi', payload),
   setClipboardText: (text) => ipcRenderer.invoke('study:setClipboardText', text),
+  readClipboardText: () => ipcRenderer.invoke('study:readClipboardText'),
   restoreClipboard: () => ipcRenderer.invoke('study:restoreClipboard'),
+  listCaptureSources: () => ipcRenderer.invoke('study:listCaptureSources'),
+  captureSourceImage: (sourceId) => ipcRenderer.invoke('study:captureSourceImage', sourceId),
   windowControl: (action) => ipcRenderer.invoke('study:windowControl', action),
   getWindowState: () => ipcRenderer.invoke('study:getWindowState'),
 
@@ -97,12 +104,23 @@ const api: StudyApi = {
   onWindowStateChange: (listener) => {
     const handler = (
       _event: Electron.IpcRendererEvent,
-      state: { isMaximized: boolean },
+      state: { isMaximized: boolean; isFullScreen: boolean },
     ): void => {
       listener(state);
     };
     ipcRenderer.on('study:window-state', handler);
     return () => ipcRenderer.removeListener('study:window-state', handler);
+  },
+
+  onGuestShortcut: (listener) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      action: 'capture' | 'toggle-ai' | 'command-palette' | 'toggle-quick-note' | 'escape',
+    ): void => {
+      listener(action);
+    };
+    ipcRenderer.on('study:guest-shortcut', handler);
+    return () => ipcRenderer.removeListener('study:guest-shortcut', handler);
   },
 
   onScheduleExternalUpdate: (listener) => {

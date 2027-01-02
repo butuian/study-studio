@@ -43,6 +43,13 @@ const BUILTIN_PLUGIN_EN_OVERRIDES: Record<
     sidebarTitle: 'AI Companion',
     tags: ['OpenAI-Compatible', 'Local AI', 'Web AI'],
   },
+  'ai-memory': {
+    name: 'AI Study Memory',
+    description:
+      'Persist your study profile, weak points, and explanation preferences locally in data/ai-memory.json, and inject only relevant token-budgeted context into AI.',
+    sidebarTitle: 'AI Memory',
+    tags: ['Memory', 'Local JSON', 'Optional'],
+  },
   'timestamp-notes': {
     name: 'Cinema Timestamp Notes',
     description:
@@ -121,19 +128,35 @@ export const BUILTIN_PLUGIN_MANIFESTS: StudyPluginManifest[] = [
     tags: ['豆包', 'DeepSeek', 'OpenAI 兼容'],
   },
   {
+    id: 'ai-memory',
+    name: 'AI 伴学记忆',
+    version: '2.0.0',
+    description:
+      '把你的学习画像、易错薄弱点、讲解偏好与长期目标单独保存在本机，按相关度与字数预算轻量注入 AI 对话与笔记写作；随时可编辑、置顶或关闭。',
+    author: 'Study Studio',
+    builtin: true,
+    defaultEnabled: true,
+    category: 'ai-bridge',
+    slots: ['ai-drawer', 'workshop-card'],
+    icon: 'brain',
+    sidebarTitle: 'AI 记忆',
+    entryType: 'builtin',
+    tags: ['长期记忆', '学习画像', '可开关'],
+  },
+  {
     id: 'timestamp-notes',
     name: '放映室时间戳笔记',
     version: '2.0.0',
     description:
-      '在放映室看到关键处一键记下带秒数的笔记，点击时间戳即可跳回视频对应位置，并可随时发给 AI 复盘。',
+      '可选扩展：在放映室看到关键处记下带秒数的碎片笔记，默认关闭以保持看课界面简洁，需要时可在此开启。',
     author: 'Study Studio',
     builtin: true,
-    defaultEnabled: true,
+    defaultEnabled: false,
     category: 'core-extension',
     slots: ['player-toolbar', 'workshop-card'],
     icon: 'clock',
     entryType: 'builtin',
-    tags: ['时间戳', '放映室', '复盘'],
+    tags: ['时间戳', '放映室', '可选'],
   },
   {
     id: 'dsh-bridge',

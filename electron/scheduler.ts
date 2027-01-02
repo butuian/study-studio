@@ -99,44 +99,17 @@ export function createEmptySchedule(config: StudioConfig): ScheduleData {
  */
 export const SAMPLE_DEMO_VIDEO_ID = 'sample_demo_video_01';
 export const SAMPLE_DEMO_UNIT_ID = 'sample_demo_unit_01';
+export const SAMPLE_BILI_DEMO_URL = 'https://www.bilibili.com/video/BV1xE2tzoEfa';
+export const SAMPLE_BILI_DEMO_BVID = 'BV1xE2tzoEfa';
 
-export function ensureSampleVideoInCatalog(
-  catalog: CatalogData,
-  sampleVideoPath: string,
-): CatalogData {
-  const exists = catalog.videos.some((v) => v.id === SAMPLE_DEMO_VIDEO_ID);
-  if (exists) return catalog;
-
-  const sampleVideo: VideoItem = {
-    id: SAMPLE_DEMO_VIDEO_ID,
-    title: 'Study Studio 7 天示例演示课（含边缘氛围光与截帧问 AI 演示）',
-    fileName: 'sample-lesson.webm',
-    path: sampleVideoPath,
-    durationSec: 12,
-    stage: 'warmup',
-    category: '示例演示',
-    unitNum: 1,
-    kind: 'lecture',
-    orderKey: '0000_sample',
-  };
-  const sampleUnit: CourseUnit = {
-    id: SAMPLE_DEMO_UNIT_ID,
-    stage: 'warmup',
-    category: '示例演示',
-    unitNum: 1,
-    title: '7 天示例演示单元',
-    orderKey: '0000_sample',
-    lectureVideoIds: [SAMPLE_DEMO_VIDEO_ID],
-    exerciseVideoIds: [],
-    drillVideoIds: [],
-    totalVideoSec: 12,
-  };
-
-  const videos = [sampleVideo, ...catalog.videos];
-  const units = catalog.units.some((u) => u.id === SAMPLE_DEMO_UNIT_ID)
-    ? catalog.units
-    : [sampleUnit, ...catalog.units];
-
+/** 移除早期版本遗留在 catalog.json 中的 12 秒旧本地演示视频 */
+export function stripLegacySampleVideoFromCatalog(catalog: CatalogData): CatalogData {
+  const hasLegacy =
+    catalog.videos.some((v) => v.id === SAMPLE_DEMO_VIDEO_ID) ||
+    catalog.units.some((u) => u.id === SAMPLE_DEMO_UNIT_ID);
+  if (!hasLegacy) return catalog;
+  const videos = catalog.videos.filter((v) => v.id !== SAMPLE_DEMO_VIDEO_ID);
+  const units = catalog.units.filter((u) => u.id !== SAMPLE_DEMO_UNIT_ID);
   return {
     ...catalog,
     videos,
@@ -155,7 +128,7 @@ export function ensureSampleVideoInCatalog(
 
 export function createSampleSchedule(
   config: StudioConfig,
-  includeSampleVideo = false,
+  includeSampleVideo = true,
 ): ScheduleData {
   const start = parseIsoDate(config.startDate);
   type DayTpl = {
@@ -479,8 +452,9 @@ export function createSampleSchedule(
       title: b.title,
       subtitle: b.subtitle,
       estimatedMin: b.estimatedMin,
-      unitId: includeSampleVideo && b.type === 'lecture' ? SAMPLE_DEMO_UNIT_ID : undefined,
-      videoIds: includeSampleVideo && b.type === 'lecture' ? [SAMPLE_DEMO_VIDEO_ID] : undefined,
+      webUrl: includeSampleVideo && b.type === 'lecture' ? SAMPLE_BILI_DEMO_URL : undefined,
+      biliBvid: includeSampleVideo && b.type === 'lecture' ? SAMPLE_BILI_DEMO_BVID : undefined,
+      biliPart: includeSampleVideo && b.type === 'lecture' ? 1 : undefined,
       done: false,
     }));
     return {
@@ -1262,6 +1236,59 @@ export function mutateSchedulePlan(
     const day = dayMap.get(action.date);
     if (day) {
       day.blocks = day.blocks.filter((b) => b.id !== action.blockId);
+    }
+  } else if (action.kind === 'delete_blocks') {
+    const byDate = new Map<string, Set<string>>();
+    for (const item of action.items) {
+      if (!item?.date || !item?.blockId) continue;
+      let set = byDate.get(item.date);
+      if (!set) {
+        set = new Set();
+        byDate.set(item.date, set);
+      }
+      set.add(item.blockId);
+    }
+    for (const [date, ids] of byDate.entries()) {
+      const day = dayMap.get(date);
+      if (day) {
+        day.blocks = day.blocks.filter((b) => !ids.has(b.id));
+      }
+    }
+  } else if (action.kind === 'set_blocks_done') {
+    const byDate = new Map<string, Set<string>>();
+    for (const item of action.items) {
+      if (!item?.date || !item?.blockId) continue;
+      let set = byDate.get(item.date);
+      if (!set) {
+        set = new Set();
+        byDate.set(item.date, set);
+      }
+      set.add(item.blockId);
+    }
+    for (const [date, ids] of byDate.entries()) {
+      const day = dayMap.get(date);
+      if (day) {
+        day.blocks = day.blocks.map((b) => (ids.has(b.id) ? { ...b, done: action.done } : b));
+      }
+    }
+  } else if (action.kind === 'delete_day') {
+    const day = dayMap.get(action.date);
+    if (day) {
+      if (action.onlyUndone) {
+        day.blocks = day.blocks.filter((b) => b.done);
+      } else {
+        day.blocks = [];
+        day.isBufferDay = false;
+      }
+    }
+  } else if (action.kind === 'clear_schedule') {
+    if (action.keepCompleted) {
+      for (const day of dayMap.values()) {
+        day.blocks = day.blocks.filter((b) => b.done);
+        if (day.blocks.length === 0) day.isBufferDay = false;
+      }
+    } else {
+      dayMap.clear();
     }
   }
 

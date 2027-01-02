@@ -19,8 +19,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { app, BrowserWindow, session } from 'electron';
-import { DATA_DIR, ensureDataDirs, MISTAKES_DIR, PLUGINS_DIR } from './store';
+import { app, BrowserWindow, screen, session } from 'electron';
+import { DATA_DIR, ensureDataDirs, MISTAKES_DIR, NOTE_IMAGES_DIR, PLUGINS_DIR } from './store';
 import { registerAllIpcHandlers, type StudioRuntime } from './ipc/registerHandlers';
 
 // Isolate Chromium userData cleanly inside local data/profile
@@ -32,6 +32,11 @@ try {
   // ignore
 }
 
+// 允许内嵌 B 站 / 课程 <webview> 在站内跳转后正常有声播放，避免被 Chromium 强制静音或暂停
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+// 禁用 guest <webview> 会触发 Chromium bad_message 123 杀进程的 Document PiP，让 B 站平滑回退到标准 video.requestPictureInPicture()
+app.commandLine.appendSwitch('disable-blink-features', 'DocumentPictureInPictureAPI');
+
 const PROJECT_DIR = path.resolve(__dirname, '..');
 const ASSETS_DIR = path.join(PROJECT_DIR, 'assets');
 
@@ -39,6 +44,134 @@ let mainWindow: BrowserWindow | null = null;
 let mediaServer: http.Server | null = null;
 let mediaOrigin = '';
 let runtime: StudioRuntime | null = null;
+
+/**
+ * Windows 无边框透明窗口下 Electron 原生 isFullScreen() 恒返回 false，且退出 HTML 全屏时
+ * 不会自动恢复窗口尺寸；这里用单一幂等状态机统一维护全屏态与退出前窗口坐标。
+ */
+let seamlessFullScreen = false;
+let lastNormalBounds: Electron.Rectangle | null = null;
+let wasMaximizedBeforeFs = false;
+const attachedWebviewGuests = new Set<Electron.WebContents>();
+
+function emitCurrentWindowState(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('study:window-state', {
+    isMaximized: mainWindow.isMaximized(),
+    isFullScreen: seamlessFullScreen,
+  });
+}
+
+function capturePreFullscreenWindowMetrics(win: BrowserWindow): void {
+  if (seamlessFullScreen || win.isDestroyed()) return;
+  wasMaximizedBeforeFs = win.isMaximized();
+  if (!wasMaximizedBeforeFs) {
+    try {
+      const b = win.getNormalBounds();
+      if (b.width >= 600 && b.height >= 400) {
+        lastNormalBounds = { ...b };
+      }
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function setSeamlessFullScreen(enable: boolean, fromHtmlEvent = false): void {
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return;
+
+  if (enable) {
+    if (!seamlessFullScreen) {
+      capturePreFullscreenWindowMetrics(win);
+      seamlessFullScreen = true;
+      if (process.platform === 'win32') {
+        const ensureCoversMonitor = () => {
+          if (!seamlessFullScreen || win.isDestroyed()) return;
+          try {
+            const display = screen.getDisplayMatching(win.getBounds());
+            const cur = win.getBounds();
+            if (
+              Math.abs(cur.width - display.bounds.width) > 4 ||
+              Math.abs(cur.height - display.bounds.height) > 4 ||
+              cur.x !== display.bounds.x ||
+              cur.y !== display.bounds.y
+            ) {
+              if (win.isMaximized()) win.unmaximize();
+              win.setBounds(display.bounds, false);
+            }
+          } catch {
+            // ignore
+          }
+        };
+        if (fromHtmlEvent) {
+          // 让 Chromium 自己先完成 HTML 全屏切换，60ms 后若未铺满再温和补齐
+          setTimeout(ensureCoversMonitor, 60);
+        } else {
+          ensureCoversMonitor();
+        }
+      } else if (!fromHtmlEvent) {
+        win.setFullScreen(true);
+      }
+    }
+    emitCurrentWindowState();
+    return;
+  }
+
+  // 幂等退出全屏
+  const wasFs = seamlessFullScreen;
+  seamlessFullScreen = false;
+
+  // 若是按 Esc / 点按钮主动退出，一步同步退出 B 站原生全屏与网页全屏，绝不用再点第二次
+  if (!fromHtmlEvent) {
+    for (const guest of attachedWebviewGuests) {
+      if (!guest.isDestroyed()) {
+        void guest
+          .executeJavaScript(
+            `(() => {
+              if (typeof window.__studyBiliExitAllFull === 'function') {
+                window.__studyBiliExitAllFull();
+              } else {
+                if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+                if (document.body && document.body.classList.contains('webscreen-fix')) {
+                  const wb = document.querySelector('.bpx-player-ctrl-web');
+                  if (wb) wb.click();
+                }
+              }
+            })()`,
+            true,
+          )
+          .catch(() => {});
+      }
+    }
+  }
+
+  if (wasFs) {
+    const restoreBounds = () => {
+      if (seamlessFullScreen || win.isDestroyed()) return;
+      try {
+        if (win.isFullScreen()) win.setFullScreen(false);
+        if (process.platform === 'win32') {
+          if (wasMaximizedBeforeFs) {
+            win.maximize();
+          } else if (lastNormalBounds) {
+            win.setBounds(lastNormalBounds, false);
+          }
+        }
+      } catch {
+        // ignore
+      }
+      emitCurrentWindowState();
+    };
+    if (fromHtmlEvent) {
+      // 等 Chromium 完成内部 leave-html-full-screen 后再把窗口精准还原回全屏前尺寸
+      setTimeout(restoreBounds, 40);
+    } else {
+      restoreBounds();
+    }
+  }
+  emitCurrentWindowState();
+}
 
 const MEDIA_MIME_MAP: Record<string, string> = {
   '.mp4': 'video/mp4',
@@ -137,6 +270,7 @@ function isPathAllowedForMedia(requestedPath: string): boolean {
   const allowedDirs = [
     ...(runtime?.getMediaRoots() ?? []),
     MISTAKES_DIR,
+    NOTE_IMAGES_DIR,
     PLUGINS_DIR,
     ASSETS_DIR,
   ];
@@ -177,6 +311,11 @@ function startMediaServer(): Promise<string> {
           const file = reqUrl.searchParams.get('file');
           if (file && !file.includes('..') && !file.includes('/') && !file.includes('\\')) {
             targetPath = path.join(MISTAKES_DIR, file);
+          }
+        } else if (reqUrl.pathname === '/note-image') {
+          const file = reqUrl.searchParams.get('file');
+          if (file && !file.includes('..') && !file.includes('/') && !file.includes('\\')) {
+            targetPath = path.join(NOTE_IMAGES_DIR, file);
           }
         }
 
@@ -282,13 +421,39 @@ async function createMainWindow(): Promise<void> {
     },
   });
 
-  const emitWindowState = () => {
-    if (!win.isDestroyed()) {
-      win.webContents.send('study:window-state', { isMaximized: win.isMaximized() });
+  const emitWindowState = () => emitCurrentWindowState();
+  const trackNormalBounds = () => {
+    if (seamlessFullScreen || win.isDestroyed() || win.isMaximized()) return;
+    try {
+      const b = win.getBounds();
+      const display = screen.getDisplayMatching(b);
+      // 忽略已经等于整块显示器尺寸的瞬态 resize（可能是 Chromium 正在进全屏）
+      const looksLikeMonitorFull =
+        Math.abs(b.width - display.bounds.width) <= 4 &&
+        Math.abs(b.height - display.bounds.height) <= 4;
+      if (!looksLikeMonitorFull && b.width >= 600 && b.height >= 400) {
+        lastNormalBounds = { ...b };
+      }
+    } catch {
+      // ignore
     }
   };
-  win.on('maximize', emitWindowState);
-  win.on('unmaximize', emitWindowState);
+  win.on('ready-to-show', trackNormalBounds);
+  win.on('move', trackNormalBounds);
+  win.on('resize', trackNormalBounds);
+  win.on('maximize', () => {
+    if (!seamlessFullScreen) wasMaximizedBeforeFs = true;
+    emitWindowState();
+  });
+  win.on('unmaximize', () => {
+    if (!seamlessFullScreen) {
+      wasMaximizedBeforeFs = false;
+      trackNormalBounds();
+    }
+    emitWindowState();
+  });
+  win.webContents.on('enter-html-full-screen', () => setSeamlessFullScreen(true, true));
+  win.webContents.on('leave-html-full-screen', () => setSeamlessFullScreen(false, true));
 
   // Ensure every <webview> allows popups so setWindowOpenHandler can redirect target="_blank" in-place
   win.webContents.on('will-attach-webview', (_event, _webPreferences, params) => {
@@ -323,12 +488,80 @@ async function createMainWindow(): Promise<void> {
       }
       return { action: 'deny' };
     });
+    // B 站等内嵌 <webview> 进入/退出 HTML 全屏时由主进程无缝接管，解决 Windows 透明窗全屏失灵
+    attachedWebviewGuests.add(guestContents);
+    guestContents.once('destroyed', () => {
+      attachedWebviewGuests.delete(guestContents);
+    });
+    guestContents.on('enter-html-full-screen', () => {
+      setSeamlessFullScreen(true, true);
+    });
+    guestContents.on('leave-html-full-screen', () => {
+      setSeamlessFullScreen(false, true);
+    });
+    // 焦点在 B 站 <webview> 内时，仍把核心学习快捷键透传给 Study Studio 主渲染进程（全屏/网页全屏也能随时截屏、记笔记、问 AI、Esc 一步退出）
+    guestContents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown' || win.isDestroyed()) return;
+      const key = (input.key || '').toLowerCase();
+      const mod = input.control || input.meta;
+      if (mod && input.shift && key === 's') {
+        event.preventDefault();
+        win.webContents.send('study:guest-shortcut', 'capture');
+      } else if (mod && !input.shift && !input.alt && key === 'j') {
+        event.preventDefault();
+        win.webContents.send('study:guest-shortcut', 'toggle-ai');
+      } else if (mod && !input.shift && !input.alt && key === 'k') {
+        event.preventDefault();
+        win.webContents.send('study:guest-shortcut', 'command-palette');
+      } else if (input.alt && !mod && key === 'n') {
+        event.preventDefault();
+        win.webContents.send('study:guest-shortcut', 'toggle-quick-note');
+      } else if (key === 'escape' && !mod && !input.alt && !input.shift) {
+        if (seamlessFullScreen) {
+          event.preventDefault();
+          setSeamlessFullScreen(false, false);
+        }
+        win.webContents.send('study:guest-shortcut', 'escape');
+      }
+    });
+    guestContents.on('render-process-gone', (_ev, details) => {
+      if (details.reason === 'clean-exit') return;
+      console.warn('[Study Studio] 内嵌网页进程异常，自动重载恢复：', details.reason);
+      setTimeout(() => {
+        if (!guestContents.isDestroyed()) {
+          try {
+            guestContents.reload();
+          } catch {
+            // ignore
+          }
+        }
+      }, 500);
+    });
   });
 
   mainWindow = win;
   win.once('ready-to-show', () => win.show());
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
+  });
+
+  // 极限稳定性兜底：渲染进程意外崩掉时自动尝试温和重载，不留死白屏
+  let recoveryAttempts = 0;
+  win.webContents.on('render-process-gone', (_event, details) => {
+    if (details.reason === 'clean-exit') return;
+    console.error('[Study Studio] 渲染进程异常退出：', details.reason);
+    if (recoveryAttempts < 2 && !win.isDestroyed()) {
+      recoveryAttempts += 1;
+      setTimeout(() => {
+        if (!win.isDestroyed()) {
+          win.webContents.reloadIgnoringCache();
+        }
+      }, 600);
+    }
+  });
+
+  win.on('unresponsive', () => {
+    console.warn('[Study Studio] 主窗口短暂无响应，等待恢复…');
   });
 
   const devUrl = process.env.STUDY_DEV_URL;
@@ -372,6 +605,14 @@ if (!gotSingleInstanceLock) {
         assetsDir: ASSETS_DIR,
         getMainWindow: () => mainWindow,
         getMediaOrigin: () => mediaOrigin,
+        isFullScreen: () =>
+          Boolean(
+            seamlessFullScreen ||
+              (mainWindow &&
+                !mainWindow.isDestroyed() &&
+                (mainWindow.isFullScreen() || mainWindow.isSimpleFullScreen())),
+          ),
+        setFullScreen: (enable: boolean) => setSeamlessFullScreen(enable),
       });
 
       await createMainWindow();

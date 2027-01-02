@@ -36,12 +36,40 @@ const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 
 const extraArgs = process.argv.slice(2);
-const child = spawn(String(electronBinary), ['.', ...extraArgs], {
-  cwd: rootDir,
-  stdio: 'inherit',
-  env,
-});
+const WINDOWS_SANDBOX_EXIT_CODES = new Set([2147483651, -2147483645]); // 0x80000003 STATUS_BREAKPOINT
 
-child.on('exit', (code) => {
-  process.exit(code ?? 0);
-});
+function launchElectron(args, allowSandboxFallback) {
+  const startedAt = Date.now();
+  const child = spawn(String(electronBinary), args, {
+    cwd: rootDir,
+    stdio: 'inherit',
+    env,
+  });
+
+  child.on('exit', (code) => {
+    const exitCode = code ?? 0;
+    const elapsedMs = Date.now() - startedAt;
+    const alreadyNoSandbox = args.includes('--no-sandbox');
+
+    if (
+      allowSandboxFallback &&
+      process.platform === 'win32' &&
+      !alreadyNoSandbox &&
+      elapsedMs < 3500 &&
+      WINDOWS_SANDBOX_EXIT_CODES.has(exitCode)
+    ) {
+      console.log(
+        '[Study Studio] 检测到当前 Windows 终端权限导致 Chromium 沙箱初始化失败，自动以兼容模式重新启动…',
+      );
+      launchElectron(['--no-sandbox', ...args], false);
+      return;
+    }
+
+    if (exitCode !== 0) {
+      console.error(`[Study Studio] 进程异常退出（exit code: ${exitCode}）`);
+    }
+    process.exit(exitCode);
+  });
+}
+
+launchElectron(['.', ...extraArgs], true);

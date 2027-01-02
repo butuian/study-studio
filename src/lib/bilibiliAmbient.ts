@@ -119,11 +119,17 @@ html[data-ss-bili-ambient="1"] :is(
 
 html[data-ss-bili-ambient="1"] :is(.bili-header, .bili-header__bar, .mini-header) {
   position: relative !important;
-  z-index: 2147482000 !important;
+  z-index: 1000 !important;
   background: rgba(6, 8, 12, 0.56) !important;
   border-color: rgba(255, 255, 255, 0.08) !important;
   backdrop-filter: blur(22px) saturate(1.25) !important;
   -webkit-backdrop-filter: blur(22px) saturate(1.25) !important;
+}
+
+/* B 站网页全屏 / 原生全屏时彻底让位给播放器，绝不让顶栏漂浮遮挡视频 */
+html[data-ss-bili-fullscreen="1"] :is(.bili-header, .bili-header__bar, .mini-header, #ss-web-ambient-root) {
+  display: none !important;
+  opacity: 0 !important;
 }
 
 html[data-ss-bili-ambient="1"] :is(.bili-header .nav-search-content, .bili-header .nav-search-input) {
@@ -154,8 +160,7 @@ html[data-ss-bili-focus="1"] :is(
   .bili-comment,
   .reply-box,
   .video-ai-assistant,
-  .bili-header__channel,
-  .bili-mini-mask
+  .bili-header__channel
 ) {
   display: none !important;
 }
@@ -270,16 +275,48 @@ export function buildBiliAmbientScript(opts: BiliAmbientOptions): string {
         }
       };
 
+      const isWebFullScreen = () => {
+        if (document.body?.classList.contains('webscreen-fix')) return true;
+        const player = document.querySelector('.bpx-player-container');
+        if (player?.getAttribute('data-screen') === 'web') return true;
+        return Boolean(document.querySelector('.bpx-state-web-fullscreen, .mode-webfullscreen'));
+      };
+
+      const isAnyFullScreen = () => {
+        if (document.fullscreenElement) return true;
+        if (isWebFullScreen()) return true;
+        const player = document.querySelector('.bpx-player-container');
+        if (player?.getAttribute('data-screen') === 'full') return true;
+        return Boolean(document.querySelector('.mode-fullscreen'));
+      };
+
+      const isPipOrMini = () => {
+        if (document.pictureInPictureElement) return true;
+        return Boolean(document.querySelector('.bpx-state-mini, .bpx-player-mini-warp'));
+      };
+
+      let lastReportedWebFs = null;
+
       const syncFlags = () => {
         const site = getSite();
         const onVideo = isVideoPage();
-        const showAmbient = state.ambient && onVideo && !document.fullscreenElement;
+        const webFs = isWebFullScreen();
+        const inFull = isAnyFullScreen();
+        const pip = isPipOrMini();
+        const showAmbient = state.ambient && onVideo && !inFull && !pip;
 
         if (site === 'bilibili') {
+          if (inFull) document.documentElement.setAttribute('data-ss-bili-fullscreen', '1');
+          else document.documentElement.removeAttribute('data-ss-bili-fullscreen');
           if (showAmbient) document.documentElement.setAttribute('data-ss-bili-ambient', '1');
           else document.documentElement.removeAttribute('data-ss-bili-ambient');
-          if (state.focus && onVideo) document.documentElement.setAttribute('data-ss-bili-focus', '1');
+          if (state.focus && onVideo && !inFull) document.documentElement.setAttribute('data-ss-bili-focus', '1');
           else document.documentElement.removeAttribute('data-ss-bili-focus');
+
+          if (lastReportedWebFs !== webFs) {
+            lastReportedWebFs = webFs;
+            console.debug('__SS_BILI_WEB_FS__:' + (webFs ? '1' : '0'));
+          }
         }
 
         if (!showAmbient) {
@@ -290,7 +327,16 @@ export function buildBiliAmbientScript(opts: BiliAmbientOptions): string {
       const tick = (now) => {
         state.rafId = requestAnimationFrame(tick);
         const onVideo = isVideoPage();
-        if (!state.ambient || !onVideo || document.hidden || document.fullscreenElement) {
+        const webFs = isWebFullScreen();
+        const inFull = isAnyFullScreen();
+        const pip = isPipOrMini();
+        if (
+          inFull !== (document.documentElement.getAttribute('data-ss-bili-fullscreen') === '1') ||
+          lastReportedWebFs !== webFs
+        ) {
+          syncFlags();
+        }
+        if (!state.ambient || !onVideo || document.hidden || inFull || pip) {
           root.style.opacity = '0';
           return;
         }
@@ -348,6 +394,60 @@ export function buildBiliAmbientScript(opts: BiliAmbientOptions): string {
         state.hasDrawn = false;
         syncFlags();
       });
+
+      // 供 Study Studio 主进程/渲染进程调用：一步干净退出 B 站全屏与网页全屏，绝不需要二次点击
+      window.__studyBiliExitAllFull = () => {
+        const hadAppFs = document.documentElement.getAttribute('data-ss-app-fs') === '1';
+        document.documentElement.removeAttribute('data-ss-app-fs');
+        if (document.fullscreenElement) {
+          document.exitFullscreen().catch(() => {});
+        }
+        if (isWebFullScreen()) {
+          const wb = document.querySelector('.bpx-player-ctrl-web');
+          if (wb) wb.click();
+        }
+        if (hadAppFs) {
+          console.debug('__SS_BILI_APP_FS__:0');
+        }
+        setTimeout(syncFlags, 50);
+      };
+
+      // 拦截 B 站原生「全屏」按钮：改走“网页全屏铺满 webview + Study Studio 无缝铺满显示器”
+      // 彻底避免 Chromium Top-Layer 锁死，使全屏看课时依然能框选视频截屏、侧滑记笔记、调 AI 伴学，且点一次/按 Esc 一步彻底退出
+      document.addEventListener(
+        'click',
+        (e) => {
+          const target = e.target;
+          if (!target || !target.closest) return;
+
+          const fullBtn = target.closest('.bpx-player-ctrl-full');
+          if (fullBtn) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            const inAppFs = document.documentElement.getAttribute('data-ss-app-fs') === '1';
+            const wb = document.querySelector('.bpx-player-ctrl-web');
+            if (inAppFs) {
+              document.documentElement.removeAttribute('data-ss-app-fs');
+              if (isWebFullScreen() && wb) wb.click();
+              console.debug('__SS_BILI_APP_FS__:0');
+            } else {
+              if (!isWebFullScreen() && wb) wb.click();
+              document.documentElement.setAttribute('data-ss-app-fs', '1');
+              console.debug('__SS_BILI_APP_FS__:1');
+            }
+            setTimeout(syncFlags, 60);
+            return;
+          }
+
+          // 若当前处于整屏全屏态，点击网页全屏按钮也一步彻底退出全屏，绝不出现“要点两次”的反逻辑
+          const webBtn = target.closest('.bpx-player-ctrl-web');
+          if (webBtn && document.documentElement.getAttribute('data-ss-app-fs') === '1') {
+            document.documentElement.removeAttribute('data-ss-app-fs');
+            console.debug('__SS_BILI_APP_FS__:0');
+          }
+        },
+        true,
+      );
 
       let lastHref = location.href;
       setInterval(() => {

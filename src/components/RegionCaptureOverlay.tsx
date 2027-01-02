@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { BookmarkPlus, RotateCcw, Sparkles, X } from 'lucide-react';
+import { AppWindow, BookmarkPlus, Film, NotebookPen, RotateCcw, Sparkles, X } from 'lucide-react';
 import type { CaptureRect } from '../types/studio';
 import { POPOVER_ENTER, POPOVER_EXIT } from '../lib/motion';
 import { useI18n } from '../lib/i18n';
@@ -16,14 +16,23 @@ import { useI18n } from '../lib/i18n';
 export interface RegionCaptureOverlayProps {
   active: boolean;
   onCancel: () => void;
-  onConfirm: (rect: CaptureRect, action: 'ask' | 'mistake') => void;
+  onConfirm: (rect: CaptureRect, action: 'ask' | 'mistake' | 'note') => void;
+  onSwitchToWindowPicker?: () => void;
+  /** 可选：放映室自动探测到的纯视频画面矩形，点一下直接套框只截纯视频帧 */
+  presetVideoRect?: CaptureRect | null;
 }
 
 const MIN_SELECTION_PX = 16;
-const TOOLBAR_EST_WIDTH = 384;
+const TOOLBAR_EST_WIDTH = 496;
 const TOOLBAR_EST_HEIGHT = 48;
 
-export function RegionCaptureOverlay({ active, onCancel, onConfirm }: RegionCaptureOverlayProps) {
+export function RegionCaptureOverlay({
+  active,
+  onCancel,
+  onConfirm,
+  onSwitchToWindowPicker,
+  presetVideoRect,
+}: RegionCaptureOverlayProps) {
   const { t } = useI18n();
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const startPointRef = useRef<{ x: number; y: number } | null>(null);
@@ -167,7 +176,45 @@ export function RegionCaptureOverlay({ active, onCancel, onConfirm }: RegionCapt
         >
           {/* Dim mask: single light backdrop when idle, 4-panel cutout while selecting */}
           {!rect || rect.width === 0 || rect.height === 0 ? (
-            <div className="pointer-events-none absolute inset-0 bg-black/28" />
+            <>
+              <div className="pointer-events-none absolute inset-0 bg-black/28" />
+              <div
+                data-capture-toolbar="true"
+                className="fixed top-5 left-1/2 z-50 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-full border px-4 py-1.5 text-xs shadow-xl backdrop-blur-md"
+                style={{
+                  backgroundColor: 'var(--surface-elevated)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--ink-primary)',
+                }}
+              >
+                <span>{t('拖动鼠标框选任意区域 · Esc 取消', 'Drag to select any region · Esc to cancel')}</span>
+                {presetVideoRect &&
+                  presetVideoRect.width >= MIN_SELECTION_PX &&
+                  presetVideoRect.height >= MIN_SELECTION_PX && (
+                    <button
+                      type="button"
+                      onClick={() => setRect(presetVideoRect)}
+                      className="pressable inline-flex cursor-pointer items-center gap-1 rounded-full bg-[var(--accent-primary)] px-2.5 py-0.5 text-[11px] font-medium text-white hover:opacity-90"
+                    >
+                      <Film className="h-3 w-3" />
+                      <span>{t('一键框住纯视频画面', 'Snap to Video')}</span>
+                    </button>
+                  )}
+                {onSwitchToWindowPicker && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetSelection();
+                      onSwitchToWindowPicker();
+                    }}
+                    className="pressable inline-flex cursor-pointer items-center gap-1 rounded-full bg-[var(--surface-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                  >
+                    <AppWindow className="h-3 w-3" />
+                    <span>{t('选择其他桌面窗口', 'Other Window')}</span>
+                  </button>
+                )}
+              </div>
+            </>
           ) : (
             <>
               <div
@@ -292,24 +339,37 @@ export function RegionCaptureOverlay({ active, onCancel, onConfirm }: RegionCapt
                 <button
                   type="button"
                   onClick={() => onConfirm(rect, 'ask')}
-                  className="pressable inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-92"
+                  className="pressable inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-92"
                   style={{ backgroundColor: 'var(--accent-primary)' }}
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>{t('截此区域问 AI', 'Snip to AI')}</span>
+                  <span>{t('问 AI', 'Ask AI')}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => onConfirm(rect, 'mistake')}
-                  className="pressable inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors"
+                  onClick={() => onConfirm(rect, 'note')}
+                  className="pressable inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors"
                   style={{
                     borderColor: 'var(--border-subtle)',
                     backgroundColor: 'var(--surface-subtle)',
                     color: 'var(--ink-primary)',
                   }}
                 >
-                  <BookmarkPlus className="h-3.5 w-3.5" style={{ color: 'var(--accent-warm)' }} />
-                  <span>{t('截此题存错题本', 'Save to Mistakes')}</span>
+                  <NotebookPen className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                  <span>{t('贴入当前笔记', 'Paste to Note')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onConfirm(rect, 'mistake')}
+                  className="pressable inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--surface-subtle)',
+                    color: 'var(--ink-primary)',
+                  }}
+                >
+                  <BookmarkPlus className="h-3.5 w-3.5" style={{ color: 'var(--tone-ochre)' }} />
+                  <span>{t('存复盘', 'Save Review')}</span>
                 </button>
                 <div className="mx-0.5 h-5 w-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
                 <button

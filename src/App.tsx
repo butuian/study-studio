@@ -20,11 +20,17 @@ import { Toaster, toast } from 'sonner';
 import type {
   AskAiPayload,
   BiliCoursePreview,
+  CaptureRect,
+  CoreNavTab,
   DayPlan,
   DshBridgeStatus,
   FocusTarget,
+  MistakeJumpSignal,
   MistakesFilterTab,
   NavTab,
+  NoteBlock,
+  NoteJumpSignal,
+  NotePage,
   PlanSubTab,
   StudioConfigPatch,
   StudySubTab,
@@ -33,6 +39,14 @@ import type {
   VideoSubTab,
 } from './types/studio';
 import { todayIso } from './lib/format';
+import { isMistakeDue } from './lib/fsrs';
+import {
+  appendDistilledBlocksToWorkspace,
+  distillQaToNoteBlocks,
+  extractDistillSourceFromStudyContext,
+  heuristicDistillQaToBlocks,
+} from './lib/aiDistill';
+import { resolveWikiTargetPage } from './lib/knowledgeGraph';
 import { getSceneMeta } from './lib/scenes';
 import { I18nProvider, useI18n } from './lib/i18n';
 import { VIEW_SWAP_TRANSITION } from './lib/motion';
@@ -65,6 +79,16 @@ import { WorkshopModal, type WorkshopTabId } from './components/WorkshopModal';
 import { SettingsModal, type SettingsSectionId } from './components/SettingsView';
 import { AiDrawer, type AiAutoInjection } from './components/AiDrawer';
 import { UserPluginView } from './plugins/UserPluginView';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { CommandPalette } from './components/common/CommandPalette';
+import {
+  WindowCaptureModal,
+  type CaptureDeliveryAction,
+} from './components/common/WindowCaptureModal';
+import { RegionCaptureOverlay } from './components/RegionCaptureOverlay';
+import { QuickNoteDrawer, type QuickNoteLessonInfo } from './components/common/QuickNoteDrawer';
+import { AiMemoryModal } from './components/common/AiMemoryModal';
+import { buildAiMemoryPromptBlock } from './lib/aiMemory';
 
 // 内置导入器与内置插件清单在模块加载时幂等注册一次（重复调用安全）
 registerBuiltinImporters();
@@ -157,6 +181,7 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
   const [onboardingAutoChecked, setOnboardingAutoChecked] = useState(false);
   const [workshopOpen, setWorkshopOpen] = useState(false);
   const [workshopInitialTab, setWorkshopInitialTab] = useState<WorkshopTabId>('plugins');
+  const [aiMemoryModalOpen, setAiMemoryModalOpen] = useState(false);
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const [unifiedImportOpen, setUnifiedImportOpen] = useState(false);
   const [unifiedImportTab, setUnifiedImportTab] = useState<UnifiedImportTabId>('bilibili');
@@ -165,16 +190,26 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
   const [mountedWebTabIds, setMountedWebTabIds] = useState<string[]>([]);
   const [mountedPluginIds, setMountedPluginIds] = useState<string[]>([]);
   const [isMaximized, setIsMaximized] = useState(false);
+  const [isFullScreen, setIsFullScreen] = useState(false);
+  const [windowCaptureOpen, setWindowCaptureOpen] = useState(false);
+  const [globalRegionCaptureOpen, setGlobalRegionCaptureOpen] = useState(false);
+  const [regionPresetVideoRect, setRegionPresetVideoRect] = useState<CaptureRect | null>(null);
+  const [quickNoteOpen, setQuickNoteOpen] = useState(false);
+  const [cinemaExitFsSignal, setCinemaExitFsSignal] = useState(0);
+  const [cinemaCaptureSignal, setCinemaCaptureSignal] = useState(0);
   const [selectedDate, setSelectedDate] = useState<string>(() => todayIso());
 
   const [planSubTab, setPlanSubTab] = useState<PlanSubTab>('today');
-  const [videoSubTab, setVideoSubTab] = useState<VideoSubTab>('local');
+  const [videoSubTab, setVideoSubTab] = useState<VideoSubTab>('bilibili');
   const [studySubTab, setStudySubTab] = useState<StudySubTab>('textbook');
   const [mistakesFilter, setMistakesFilter] = useState<MistakesFilterTab>('all');
 
   const [videoTarget, setVideoTarget] = useState<FocusTarget | null>(null);
   const [studyTarget, setStudyTarget] = useState<FocusTarget | null>(null);
   const [pendingInjection, setPendingInjection] = useState<AiAutoInjection | null>(null);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [focusNoteSignal, setFocusNoteSignal] = useState<NoteJumpSignal | null>(null);
+  const [focusMistakeSignal, setFocusMistakeSignal] = useState<MistakeJumpSignal | null>(null);
   /** 从任务计划一键跳转到 Notion 笔记对应页面的信号 */
   const [focusTaskNoteSignal, setFocusTaskNoteSignal] = useState<{
     id: number;
@@ -221,9 +256,15 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
   useEffect(() => {
     let active = true;
     void window.study.getWindowState().then((st) => {
-      if (active) setIsMaximized(st.isMaximized);
+      if (active) {
+        setIsMaximized(st.isMaximized);
+        setIsFullScreen(Boolean(st.isFullScreen));
+      }
     });
-    const unsub = window.study.onWindowStateChange((st) => setIsMaximized(st.isMaximized));
+    const unsub = window.study.onWindowStateChange((st) => {
+      setIsMaximized(st.isMaximized);
+      setIsFullScreen(Boolean(st.isFullScreen));
+    });
     return () => {
       active = false;
       unsub();
@@ -249,19 +290,136 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
   }, [focusTimerRunning, studio.addFocusSeconds]);
 
   useEffect(() => {
+    const CORE_TABS_BY_DIGIT: Record<string, CoreNavTab> = {
+      '1': 'plan',
+      '2': 'notes',
+      '3': 'video',
+      '4': 'study',
+      '5': 'mistakes',
+    };
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+      if (e.isComposing || e.keyCode === 229) return;
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 's' || e.key === 'S')) {
+        e.preventDefault();
+        if (globalRegionCaptureOpen) {
+          setGlobalRegionCaptureOpen(false);
+          setRegionPresetVideoRect(null);
+        } else if (activeTab === 'video') {
+          setCinemaCaptureSignal((n) => n + 1);
+        } else {
+          setRegionPresetVideoRect(null);
+          setGlobalRegionCaptureOpen(true);
+        }
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'n' || e.key === 'N')) {
+        e.preventDefault();
+        setQuickNoteOpen((v) => !v);
+      } else if (
+        e.key === 'Escape' &&
+        !commandPaletteOpen &&
+        !windowCaptureOpen &&
+        !globalRegionCaptureOpen &&
+        !settingsOpen &&
+        !workshopOpen &&
+        !aiMemoryModalOpen &&
+        !unifiedImportOpen &&
+        !rescheduleOpen
+      ) {
+        if (quickNoteOpen) {
+          e.preventDefault();
+          setQuickNoteOpen(false);
+        } else if (isFullScreen || activeTab === 'video') {
+          setCinemaExitFsSignal((n) => n + 1);
+          if (isFullScreen) {
+            e.preventDefault();
+            void window.study.windowControl('exit-fullscreen');
+          }
+        }
+      } else if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === ',') {
         e.preventDefault();
         setSettingsSection('appearance');
         setSettingsOpen((v) => !v);
       } else if ((e.ctrlKey || e.metaKey) && (e.key === 'j' || e.key === 'J')) {
         e.preventDefault();
         drawer.toggle();
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        CORE_TABS_BY_DIGIT[e.key]
+      ) {
+        e.preventDefault();
+        setActiveTab(CORE_TABS_BY_DIGIT[e.key]);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [drawer]);
+  }, [
+    activeTab,
+    commandPaletteOpen,
+    drawer,
+    globalRegionCaptureOpen,
+    isFullScreen,
+    quickNoteOpen,
+    rescheduleOpen,
+    settingsOpen,
+    unifiedImportOpen,
+    windowCaptureOpen,
+    workshopOpen,
+    aiMemoryModalOpen,
+  ]);
+
+  // 接收来自 B 站等内嵌 <webview> 的快捷键透传（焦点在视频里也能照常截屏、随看随记、问 AI、一步 Esc 退全屏）
+  useEffect(() => {
+    let unsub: (() => void) | undefined;
+    try {
+      unsub = window.study.onGuestShortcut((action) => {
+        if (action === 'capture') {
+          if (globalRegionCaptureOpen) {
+            setGlobalRegionCaptureOpen(false);
+            setRegionPresetVideoRect(null);
+          } else if (activeTab === 'video') {
+            setCinemaCaptureSignal((n) => n + 1);
+          } else {
+            setRegionPresetVideoRect(null);
+            setGlobalRegionCaptureOpen(true);
+          }
+        } else if (action === 'toggle-ai') {
+          drawer.toggle();
+        } else if (action === 'command-palette') {
+          setCommandPaletteOpen((v) => !v);
+        } else if (action === 'toggle-quick-note') {
+          setQuickNoteOpen((v) => !v);
+        } else if (action === 'escape') {
+          if (commandPaletteOpen) {
+            setCommandPaletteOpen(false);
+          } else if (globalRegionCaptureOpen) {
+            setGlobalRegionCaptureOpen(false);
+            setRegionPresetVideoRect(null);
+          } else if (windowCaptureOpen) {
+            setWindowCaptureOpen(false);
+          } else if (quickNoteOpen) {
+            setQuickNoteOpen(false);
+          } else {
+            setCinemaExitFsSignal((n) => n + 1);
+            void window.study.windowControl('exit-fullscreen');
+          }
+        }
+      });
+    } catch {
+      unsub = undefined;
+    }
+    return () => unsub?.();
+  }, [
+    activeTab,
+    commandPaletteOpen,
+    drawer,
+    globalRegionCaptureOpen,
+    quickNoteOpen,
+    windowCaptureOpen,
+  ]);
 
   // 首次启动自动弹出一屏极简新手引导
   useEffect(() => {
@@ -271,6 +429,51 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
       setOnboardingOpen(true);
     }
   }, [onboardingAutoChecked, studio.loading, studio.config]);
+
+  // 根治 Windows Electron <webview> 隐藏层抢焦点导致「笔记/输入框偶尔卡住输不了字」的问题：
+  // 切到原生交互视图或弹出浮层时，强行失焦离场 webview 并将 OS 级 WebContents 焦点交回主渲染进程
+  useEffect(() => {
+    const isNativeTextSurface =
+      activeTab === 'notes' ||
+      activeTab === 'plan' ||
+      activeTab === 'mistakes' ||
+      quickNoteOpen ||
+      commandPaletteOpen ||
+      settingsOpen ||
+      workshopOpen ||
+      aiMemoryModalOpen ||
+      unifiedImportOpen ||
+      rescheduleOpen;
+    if (!isNativeTextSurface) return;
+    try {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl && (activeEl.tagName === 'WEBVIEW' || activeEl.tagName === 'IFRAME')) {
+        activeEl.blur();
+      }
+      if (activeTab !== 'video') {
+        document.querySelectorAll('webview').forEach((wv) => {
+          try {
+            (wv as HTMLElement).blur();
+          } catch {
+            // ignore
+          }
+        });
+      }
+      window.focus();
+      void window.study.windowControl('focus-main');
+    } catch {
+      // ignore
+    }
+  }, [
+    activeTab,
+    commandPaletteOpen,
+    quickNoteOpen,
+    rescheduleOpen,
+    settingsOpen,
+    unifiedImportOpen,
+    workshopOpen,
+    aiMemoryModalOpen,
+  ]);
 
   // 把当前主导航同步进全局学习上下文（插件与 DSH Bridge 可实时感知）
   useEffect(() => {
@@ -493,10 +696,12 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
   const handleOpenFocus = useCallback((target: FocusTarget) => {
     if (target.mode === 'video') {
       setVideoTarget(target);
+      if (target.webUrl) setVideoSubTab('bilibili');
+      else if (target.videoId) setVideoSubTab('local');
       setActiveTab('video');
     } else {
       if (target.studySubTab) setStudySubTab(target.studySubTab);
-      setStudyTarget(target);
+      setStudyTarget({ ...target, jumpNonce: target.jumpNonce ?? Date.now() });
       setActiveTab('study');
     }
   }, []);
@@ -504,16 +709,326 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
   const handleJumpToStudy = useCallback(
     (unitId: string | undefined, subTab: StudySubTab, bookId?: string) => {
       setStudySubTab(subTab);
-      setStudyTarget({ mode: 'pdf', unitId, primaryBookId: bookId, studySubTab: subTab });
+      setStudyTarget({
+        mode: 'pdf',
+        unitId,
+        primaryBookId: bookId,
+        studySubTab: subTab,
+        jumpNonce: Date.now(),
+      });
       setActiveTab('study');
     },
     [],
+  );
+
+  const handleJumpToPdf = useCallback(
+    (bookId: string, page?: number) => {
+      const exists = studio.catalog?.books.some((b) => b.id === bookId);
+      if (!exists) {
+        toast(t('关联的 PDF 资料已不存在或已被移走', 'Linked PDF document was not found'));
+        return;
+      }
+      setStudySubTab('all');
+      setStudyTarget({
+        mode: 'pdf',
+        primaryBookId: bookId,
+        pdfPage: page && page >= 1 ? Math.floor(page) : undefined,
+        jumpNonce: Date.now(),
+      });
+      setActiveTab('study');
+    },
+    [studio.catalog?.books, t],
   );
 
   const handleJumpToVideo = useCallback((unitId: string) => {
     setVideoTarget({ mode: 'video', unitId });
     setActiveTab('video');
   }, []);
+
+  const handleJumpToVideoTarget = useCallback(
+    (target: { videoId?: string; webUrl?: string; seekSec?: number }) => {
+      if (target.webUrl) setVideoSubTab('bilibili');
+      else if (target.videoId) setVideoSubTab('local');
+      setVideoTarget({
+        mode: 'video',
+        videoId: target.videoId,
+        webUrl: target.webUrl,
+        seekSec: target.seekSec,
+      });
+      setActiveTab('video');
+    },
+    [],
+  );
+
+  const handleJumpToNote = useCallback((pageId: string, blockId?: string) => {
+    setFocusNoteSignal({ nonce: Date.now(), pageId, blockId });
+    setActiveTab('notes');
+  }, []);
+
+  const handleOpenOrCreateWikiPage = useCallback(
+    (targetTitle: string) => {
+      const clean = targetTitle.trim();
+      if (!clean) return;
+      const existing = resolveWikiTargetPage(clean, studio.notesWorkspace.pages);
+      if (existing) {
+        handleJumpToNote(existing.id);
+        return;
+      }
+      const newPageId = `note_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const now = new Date().toISOString();
+      const created: NotePage = {
+        id: newPageId,
+        parentId: null,
+        title: clean,
+        icon: '📝',
+        coverTone: 'none',
+        tags: [],
+        pinned: false,
+        blocks: [{ id: `blk_${Date.now().toString(36)}_0`, type: 'paragraph', content: '' }],
+        createdAt: now,
+        updatedAt: now,
+      };
+      void studio
+        .mutateNotesWorkspace((prev) => ({
+          pages: [created, ...prev.pages],
+          activePageId: created.id,
+        }))
+        .then(() => {
+          handleJumpToNote(created.id);
+          toast.success(t(`已新建双链笔记「${clean}」`, `Created linked note "${clean}"`));
+        });
+    },
+    [handleJumpToNote, studio, t],
+  );
+
+  const handleJumpToMistake = useCallback((mistakeId: string, startSession = false) => {
+    setMistakesFilter('all');
+    setFocusMistakeSignal({ nonce: Date.now(), mistakeId, startSession });
+    setActiveTab('mistakes');
+  }, []);
+
+  const handleStartDueReview = useCallback(() => {
+    setMistakesFilter('due');
+    setFocusMistakeSignal({ nonce: Date.now(), mistakeId: '', startSession: true });
+    setActiveTab('mistakes');
+  }, []);
+
+  const handleCreateQuickNote = useCallback(() => {
+    const newPageId = `note_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const now = new Date().toISOString();
+    const created: NotePage = {
+      id: newPageId,
+      parentId: null,
+      title: '',
+      icon: '📝',
+      coverTone: 'none',
+      tags: [],
+      pinned: false,
+      blocks: [{ id: `blk_${Date.now().toString(36)}_0`, type: 'paragraph', content: '' }],
+      createdAt: now,
+      updatedAt: now,
+    };
+    void studio
+      .mutateNotesWorkspace((prev) => ({
+        pages: [created, ...prev.pages],
+        activePageId: created.id,
+      }))
+      .then(() => {
+        setActiveTab('notes');
+      });
+  }, [studio]);
+
+  const handleJumpToTask = useCallback((date: string) => {
+    setSelectedDate(date);
+    setPlanSubTab('today');
+    setActiveTab('plan');
+  }, []);
+
+  /** PDF 阅读器一键记页码入当前笔记 */
+  const handleSavePdfPageToNote = useCallback(
+    (input: { bookId: string; bookTitle: string; page: number }) => {
+      const anchorBlock: NoteBlock = {
+        id: `blk_pdf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        type: 'bookmark',
+        content: `${input.bookTitle} · ${isEn ? `Page ${input.page}` : `第 ${input.page} 页`}`,
+        bookId: input.bookId,
+        bookTitle: input.bookTitle,
+        pdfPage: input.page,
+        origin: 'pdf',
+      };
+      let targetPageId = '';
+      let targetPageTitle = '';
+      void studio
+        .mutateNotesWorkspace((prev) => {
+          const merged = appendDistilledBlocksToWorkspace(prev, {
+            blocks: [anchorBlock],
+            targetMode: 'active',
+            lang,
+          });
+          targetPageId = merged.targetPageId;
+          targetPageTitle = merged.targetPageTitle;
+          return merged.nextWorkspace;
+        })
+        .then(() => {
+          toast.success(
+            t(
+              `已记入「${targetPageTitle}」（P.${input.page}）`,
+              `Pinned P.${input.page} into "${targetPageTitle}"`,
+            ),
+            {
+              action: {
+                label: t('查看笔记', 'View Note'),
+                onClick: () => handleJumpToNote(targetPageId, anchorBlock.id),
+              },
+            },
+          );
+        });
+    },
+    [handleJumpToNote, isEn, lang, studio, t],
+  );
+
+  /** 笔记 Toggle 折叠回忆卡 <-> FSRS 闪卡双向同步 */
+  const handleSyncToggleFlashcard = useCallback(
+    async (page: NotePage, block: NoteBlock): Promise<string | null> => {
+      const front = block.content.trim();
+      const back = (block.childrenText ?? '').trim();
+      if (!front) {
+        toast.error(t('请先填写折叠卡题面', 'Enter a toggle question first'));
+        return null;
+      }
+
+      if (block.mistakeId) {
+        const existing = studio.mistakes.find((m) => m.id === block.mistakeId);
+        if (existing) {
+          await studio.updateMistake(existing.id, {
+            title: front,
+            answer: back,
+            sourceNotePageId: page.id,
+            sourceNoteBlockId: block.id,
+          });
+          toast.success(t('已同步修改到关联闪卡', 'Synced edits to linked flashcard'));
+          return existing.id;
+        }
+      }
+
+      const created = await studio.addMistake({
+        title: front,
+        answer: back,
+        cardKind: 'flashcard',
+        stage: 'foundation',
+        category: page.tags[0] || (isEn ? 'Notes' : '笔记闪卡'),
+        unitLabel: page.title || t('未命名笔记', 'Untitled Note'),
+        source: '其他',
+        tags: page.tags.length > 0 ? page.tags.slice(0, 4) : [t('闪卡', 'Flashcard')],
+        note: '',
+        sourceNotePageId: page.id,
+        sourceNoteBlockId: block.id,
+      });
+
+      if (created) {
+        toast.success(t('已加入 FSRS 闪卡复盘队列', 'Added to FSRS Review Deck'), {
+          action: {
+            label: t('去刷卡', 'Review'),
+            onClick: () => handleJumpToMistake(created.id),
+          },
+        });
+        return created.id;
+      }
+      return null;
+    },
+    [handleJumpToMistake, isEn, studio, t],
+  );
+
+  /** 右侧 AI 问完一键精简提炼沉淀进笔记（自动附带 PDF / 视频上下文溯源） */
+  const handleDistillAiToNotes = useCallback(
+    async (input: {
+      question: string;
+      answer: string;
+      targetMode: 'active' | 'ai-inbox';
+    }) => {
+      const source = extractDistillSourceFromStudyContext(activeContext);
+      const distilled = await distillQaToNoteBlocks({
+        ai: studio.config?.ai,
+        question: input.question,
+        answer: input.answer,
+        source,
+        lang,
+      });
+
+      let targetPageId = '';
+      let targetPageTitle = '';
+      let firstBlockId = '';
+
+      await studio.mutateNotesWorkspace((prev) => {
+        const merged = appendDistilledBlocksToWorkspace(prev, {
+          blocks: distilled.blocks,
+          targetMode: input.targetMode,
+          lang,
+        });
+        targetPageId = merged.targetPageId;
+        targetPageTitle = merged.targetPageTitle;
+        firstBlockId = merged.firstBlockId;
+        return merged.nextWorkspace;
+      });
+
+      toast.success(
+        t(
+          `已${distilled.usedAi ? '智能精简' : '精简整理'}写入「${targetPageTitle}」`,
+          `Distilled & saved to "${targetPageTitle}"`,
+        ),
+        {
+          action: {
+            label: t('查看笔记', 'View Note'),
+            onClick: () => handleJumpToNote(targetPageId, firstBlockId),
+          },
+        },
+      );
+    },
+    [activeContext, handleJumpToNote, lang, studio, t],
+  );
+
+  /** 右侧 AI 回答一键存为 FSRS 主动回忆闪卡 */
+  const handleSaveQaFlashcard = useCallback(
+    async (input: { question: string; answer: string }) => {
+      const source = extractDistillSourceFromStudyContext(activeContext);
+      const quick = heuristicDistillQaToBlocks({
+        question: input.question,
+        answer: input.answer,
+        source,
+        lang,
+      });
+      const created = await studio.addMistake({
+        title: quick.flashcardFront,
+        answer: quick.flashcardBack,
+        cardKind: 'flashcard',
+        stage: 'foundation',
+        category: isEn ? 'AI Q&A' : 'AI 答疑',
+        unitLabel: source?.bookTitle || source?.lessonTitle || '',
+        source: '其他',
+        tags: [t('AI闪卡', 'AI Card')],
+        note: '',
+        ...(source?.bookId
+          ? { sourceBookId: source.bookId, sourcePdfPage: source.pdfPage ?? 1 }
+          : {}),
+        ...(source?.videoId || source?.webUrl
+          ? {
+              sourceVideoId: source.videoId,
+              sourceVideoSec: source.timestampSec,
+              sourceWebUrl: source.webUrl,
+            }
+          : {}),
+      });
+      if (created) {
+        toast.success(t('已存入 FSRS 主动回忆闪卡', 'Saved to FSRS Flashcards'), {
+          action: {
+            label: t('去查看', 'View'),
+            onClick: () => handleJumpToMistake(created.id),
+          },
+        });
+      }
+    },
+    [activeContext, handleJumpToMistake, isEn, lang, studio, t],
+  );
 
   const handleAskAi = useCallback(
     async (payloadOrText: AskAiPayload | string) => {
@@ -552,10 +1067,356 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
 
   const mistakeDueCount = useMemo(() => {
     const today = todayIso();
-    return studio.mistakes.filter((m) => !m.mastered && m.nextReviewDate <= today).length;
+    return studio.mistakes.filter((m) => isMistakeDue(m, today)).length;
   }, [studio.mistakes]);
 
+  const activeNoteTitle = useMemo(() => {
+    const pages = studio.notesWorkspace.pages;
+    const found =
+      (studio.notesWorkspace.activePageId &&
+        pages.find((p) => p.id === studio.notesWorkspace.activePageId)) ||
+      pages[0];
+    return found?.title || '';
+  }, [studio.notesWorkspace.activePageId, studio.notesWorkspace.pages]);
+
   const focusSecondsToday = studio.progress?.dailyFocusSec[todayIso()] ?? 0;
+  const aiMemoryEnabled = isPluginOn('ai-memory');
+  const noteAiMemoryPrompt = useMemo(() => {
+    if (!aiMemoryEnabled || studio.aiMemory.items.length === 0) return undefined;
+    return buildAiMemoryPromptBlock(studio.aiMemory.items, activeNoteTitle, 900, lang) || undefined;
+  }, [activeNoteTitle, aiMemoryEnabled, lang, studio.aiMemory.items]);
+
+  const handleSetAppFullScreen = useCallback((enable: boolean) => {
+    void window.study.windowControl(enable ? 'enter-fullscreen' : 'exit-fullscreen');
+  }, []);
+
+  /** 随看随记感知当前正在播放的课程任务，一键关联或新建专属课程笔记 */
+  const activeLessonForQuickNote = useMemo<QuickNoteLessonInfo | null>(() => {
+    if (videoTarget?.taskDate && videoTarget?.taskBlockId && studio.schedule) {
+      const day = studio.schedule.days.find((d) => d.date === videoTarget.taskDate);
+      const blk = day?.blocks.find((b) => b.id === videoTarget.taskBlockId);
+      if (blk) {
+        return {
+          date: day?.date,
+          blockId: blk.id,
+          title: blk.title,
+          subtitle: blk.subtitle,
+          webUrl: blk.webUrl ?? videoTarget.webUrl,
+          videoId: blk.videoIds?.[0] ?? videoTarget.videoId,
+        };
+      }
+    }
+    if (videoTarget?.videoId && studio.catalog) {
+      const vid = studio.catalog.videos.find((v) => v.id === videoTarget.videoId);
+      if (vid) {
+        return { title: vid.title, videoId: vid.id };
+      }
+    }
+    return null;
+  }, [studio.catalog, studio.schedule, videoTarget]);
+
+  const handleCreateLessonNoteFromQuickNote = useCallback(
+    async (lesson: QuickNoteLessonInfo) => {
+      const now = new Date().toISOString();
+      const pageId = `page_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const blocks: NoteBlock[] = [];
+      if (lesson.webUrl || lesson.videoId) {
+        blocks.push({
+          id: `blk_src_${Date.now().toString(36)}`,
+          type: 'bookmark',
+          content: lesson.title,
+          url: lesson.webUrl,
+          videoId: lesson.webUrl ? undefined : lesson.videoId,
+        });
+      }
+      blocks.push({
+        id: `blk_h2_${Date.now().toString(36)}`,
+        type: 'heading2',
+        content: isEn ? 'Key Takeaways' : '核心要点与推导',
+      });
+      blocks.push({
+        id: `blk_p_${Date.now().toString(36)}`,
+        type: 'paragraph',
+        content: '',
+      });
+      const created: NotePage = {
+        id: pageId,
+        parentId: null,
+        title: lesson.title,
+        icon: '🎬',
+        coverTone: 'mist',
+        tags: [isEn ? 'Lecture Notes' : '课程笔记'],
+        pinned: false,
+        linkedTaskDate: lesson.date,
+        linkedTaskBlockId: lesson.blockId,
+        blocks,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await studio.mutateNotesWorkspace((prev) => ({
+        pages: [created, ...prev.pages],
+        activePageId: created.id,
+      }));
+      toast.success(
+        isEn ? `Created lesson note "${lesson.title}"` : `已新建课程笔记《${lesson.title}》`,
+      );
+    },
+    [isEn, studio],
+  );
+
+  /** 随看随记：往指定笔记页追加一条正文 / 要点 / Toggle 闪卡（可选自动同步 FSRS） */
+  const handleQuickNoteAppendBlock = useCallback(
+    async (
+      pageId: string,
+      block: NoteBlock,
+      options?: { alsoSyncFlashcard?: boolean },
+    ) => {
+      let targetPage: NotePage | undefined;
+      await studio.mutateNotesWorkspace((prev) => {
+        const now = new Date().toISOString();
+        const nextPages = prev.pages.map((p) => {
+          if (p.id !== pageId) return p;
+          const trimmed = [...p.blocks];
+          while (
+            trimmed.length > 0 &&
+            trimmed[trimmed.length - 1].type === 'paragraph' &&
+            !trimmed[trimmed.length - 1].content.trim()
+          ) {
+            trimmed.pop();
+          }
+          const updated: NotePage = {
+            ...p,
+            blocks: [
+              ...trimmed,
+              block,
+              { id: `blk_tail_${Date.now().toString(36)}`, type: 'paragraph', content: '' },
+            ],
+            updatedAt: now,
+          };
+          targetPage = updated;
+          return updated;
+        });
+        return { ...prev, pages: nextPages, activePageId: pageId };
+      });
+
+      if (options?.alsoSyncFlashcard && block.type === 'toggle' && targetPage) {
+        const createdId = await handleSyncToggleFlashcard(targetPage, block);
+        if (createdId) {
+          await studio.mutateNotesWorkspace((prev) => ({
+            ...prev,
+            pages: prev.pages.map((p) =>
+              p.id === pageId
+                ? {
+                    ...p,
+                    blocks: p.blocks.map((b) =>
+                      b.id === block.id ? { ...b, mistakeId: createdId } : b,
+                    ),
+                  }
+                : p,
+            ),
+          }));
+        }
+      } else {
+        toast.success(t('已写入当前笔记页', 'Added to note'));
+      }
+    },
+    [handleSyncToggleFlashcard, studio, t],
+  );
+
+  /** 把截好的图片直接落盘进 data/note-images/ 并追加图片块到当前笔记页 */
+  const saveCapturedDataUrlToNote = useCallback(
+    async (
+      dataUrl: string,
+      caption: string,
+      pdfMeta?: { bookId?: string; bookTitle?: string; page?: number },
+    ) => {
+      const savedFile = await studio.saveNoteImage(dataUrl);
+      if (!savedFile) {
+        toast.error(t('保存截图到笔记失败', 'Failed to save screenshot to notes'));
+        return;
+      }
+      const imgBlock: NoteBlock = {
+        id: `blk_cap_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        type: 'image',
+        content: '',
+        imageFile: savedFile,
+        imageCaption: caption,
+        origin: pdfMeta?.bookId ? 'pdf' : 'user',
+      };
+      const blocksToInsert: NoteBlock[] = [imgBlock];
+      if (pdfMeta?.bookId) {
+        blocksToInsert.push({
+          id: `blk_pdf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+          type: 'bookmark',
+          content: `${pdfMeta.bookTitle || 'PDF'} · ${isEn ? `Page ${pdfMeta.page ?? 1}` : `第 ${pdfMeta.page ?? 1} 页`}`,
+          bookId: pdfMeta.bookId,
+          bookTitle: pdfMeta.bookTitle,
+          pdfPage: pdfMeta.page ?? 1,
+          origin: 'pdf',
+        });
+      }
+      let targetPageId = '';
+      let targetPageTitle = '';
+      await studio.mutateNotesWorkspace((prev) => {
+        const merged = appendDistilledBlocksToWorkspace(prev, {
+          blocks: blocksToInsert,
+          targetMode: 'active',
+          lang,
+        });
+        targetPageId = merged.targetPageId;
+        targetPageTitle = merged.targetPageTitle;
+        return merged.nextWorkspace;
+      });
+      toast.success(
+        t(`已将截图贴入「${targetPageTitle}」`, `Pasted screenshot into "${targetPageTitle}"`),
+        {
+          action: {
+            label: t('查看笔记', 'View Note'),
+            onClick: () => handleJumpToNote(targetPageId, imgBlock.id),
+          },
+        },
+      );
+    },
+    [handleJumpToNote, isEn, lang, studio, t],
+  );
+
+  /** 统一处理「选择桌面窗口 / 屏幕」截屏的三路去向（发 AI / 贴笔记 / 收入复盘） */
+  const handleDeliverWindowCapture = useCallback(
+    (dataUrl: string, action: CaptureDeliveryAction, sourceLabel: string) => {
+      if (!dataUrl) return;
+      const ctxSource = extractDistillSourceFromStudyContext(activeContext);
+      if (action === 'note') {
+        void saveCapturedDataUrlToNote(
+          dataUrl,
+          sourceLabel,
+          ctxSource?.bookId
+            ? {
+                bookId: ctxSource.bookId,
+                bookTitle: ctxSource.bookTitle,
+                page: ctxSource.pdfPage,
+              }
+            : undefined,
+        );
+        return;
+      }
+      void handleAskAi({
+        contextText:
+          action === 'mistake'
+            ? t(
+                `请帮我复盘这张截屏里的题目/知识点并总结易错点：\n来源窗口：${sourceLabel}\n我的疑问：`,
+                `Please review this captured problem and list pitfalls:\nSource: ${sourceLabel}\nMy question: `,
+              )
+            : t(
+                `请帮我讲解这张截屏里的内容：\n来源窗口：${sourceLabel}\n我的疑问：`,
+                `Please explain what is shown in this screenshot:\nSource: ${sourceLabel}\nMy question: `,
+              ),
+        imageDataUrl: dataUrl,
+        ...(action === 'mistake'
+          ? {
+              saveToMistake: {
+                title: t(`${sourceLabel} · 截屏复盘`, `${sourceLabel} · Capture`),
+                stage: 'foundation',
+                category: isEn ? 'Capture' : '截屏复盘',
+                unitLabel: sourceLabel,
+                source: '其他',
+                tags: [t('截屏', 'Capture')],
+                note: t(`来自窗口「${sourceLabel}」`, `Captured from "${sourceLabel}"`),
+                cardKind: 'mistake',
+                ...(ctxSource?.bookId
+                  ? { sourceBookId: ctxSource.bookId, sourcePdfPage: ctxSource.pdfPage ?? 1 }
+                  : {}),
+                ...(ctxSource?.videoId || ctxSource?.webUrl
+                  ? {
+                      sourceVideoId: ctxSource.videoId,
+                      sourceVideoSec: ctxSource.timestampSec,
+                      sourceWebUrl: ctxSource.webUrl,
+                    }
+                  : {}),
+              },
+            }
+          : {}),
+      });
+    },
+    [activeContext, handleAskAi, isEn, saveCapturedDataUrlToNote, t],
+  );
+
+  /** 统一处理「框选当前画面」截屏（支持发 AI / 贴笔记 / 存复盘） */
+  const handleDeliverRegionCapture = useCallback(
+    async (
+      rect: CaptureRect,
+      action: CaptureDeliveryAction,
+      pdfMeta?: { bookId?: string; bookTitle?: string; page?: number },
+    ) => {
+      const ctxSource = extractDistillSourceFromStudyContext(activeContext);
+      const label =
+        pdfMeta?.bookTitle ||
+        ctxSource?.lessonTitle ||
+        ctxSource?.bookTitle ||
+        t('Study Studio 画面', 'Study Studio View');
+
+      if (action === 'note') {
+        try {
+          const res = await studio.askAi({
+            contextText: '',
+            captureRect: rect,
+          });
+          if (res.imageDataUrl) {
+            await saveCapturedDataUrlToNote(
+              res.imageDataUrl,
+              pdfMeta?.bookTitle
+                ? `${pdfMeta.bookTitle} · P.${pdfMeta.page ?? 1}`
+                : label,
+              pdfMeta,
+            );
+          }
+        } catch (err) {
+          toast.error(isEn ? `Capture failed: ${errorText(err)}` : `截屏失败：${errorText(err)}`);
+        }
+        return;
+      }
+
+      void handleAskAi({
+        contextText:
+          action === 'mistake'
+            ? t(
+                `请帮我复盘这道截屏题目并总结易错点：\n来源：${label}\n我的疑问：`,
+                `Please review this snipped problem:\nSource: ${label}\nMy question: `,
+              )
+            : t(
+                `请帮我讲解这个框选画面里的知识点：\n来源：${label}\n我的疑问：`,
+                `Please explain this snipped region:\nSource: ${label}\nMy question: `,
+              ),
+        captureRect: rect,
+        ...(action === 'mistake'
+          ? {
+              saveToMistake: {
+                title: t(`${label} · 框选截屏`, `${label} · Snip`),
+                stage: 'foundation',
+                category: isEn ? 'Capture' : '截屏复盘',
+                unitLabel: label,
+                source: '讲义例题',
+                tags: [t('截屏', 'Snip')],
+                note: t(`框选截取自「${label}」`, `Snipped from "${label}"`),
+                cardKind: 'mistake',
+                ...(pdfMeta?.bookId
+                  ? { sourceBookId: pdfMeta.bookId, sourcePdfPage: pdfMeta.page ?? 1 }
+                  : ctxSource?.bookId
+                    ? { sourceBookId: ctxSource.bookId, sourcePdfPage: ctxSource.pdfPage ?? 1 }
+                    : {}),
+                ...(ctxSource?.videoId || ctxSource?.webUrl
+                  ? {
+                      sourceVideoId: ctxSource.videoId,
+                      sourceVideoSec: ctxSource.timestampSec,
+                      sourceWebUrl: ctxSource.webUrl,
+                    }
+                  : {}),
+              },
+            }
+          : {}),
+      });
+    },
+    [activeContext, handleAskAi, isEn, saveCapturedDataUrlToNote, studio, t],
+  );
 
   const handleCycleTheme = useCallback(() => {
     if (!studio.config) return;
@@ -670,72 +1531,93 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
   const showRoutedViews =
     activeTab !== 'video' &&
     activeTab !== 'study' &&
+    activeTab !== 'notes' &&
     !activeCustomWebTabId &&
     (!activePluginId || pluginUnavailable);
   const onboardingCompletedPatch: StudioConfigPatch = { onboardingCompleted: true };
+
+  const immersiveCinemaFullScreen = isFullScreen && activeTab === 'video';
+  const shellFlat = isMaximized || isFullScreen;
 
   return (
     <MotionConfig reducedMotion={studio.config.appearance?.reducedEffects ? 'always' : 'user'}>
       <div
         className={`relative flex h-screen w-screen flex-col overflow-hidden text-[var(--ink-primary)] ${
-          isMaximized ? 'rounded-none border-0' : 'rounded-[16px] border'
+          shellFlat ? 'rounded-none border-0' : 'rounded-[16px] border'
         }`}
         style={{
-          backgroundColor: 'var(--shell-chrome)',
-          borderColor: isMaximized ? 'transparent' : 'var(--window-border)',
+          backgroundColor: immersiveCinemaFullScreen ? '#000000' : 'var(--shell-chrome)',
+          borderColor: shellFlat ? 'transparent' : 'var(--window-border)',
         }}
       >
-        <TitleBar
-          brandName={studio.config.workspaceName}
-          title={topBarConfig.title}
-          tabs={topBarConfig.tabs}
-          activeTabId={topBarConfig.activeTabId}
-          onSelectTabId={topBarConfig.onSelectTabId}
-          resolvedTheme={studio.resolvedTheme}
-          onCycleTheme={handleCycleTheme}
-          aiOpen={drawer.open}
-          assistantName={studio.config.ai.assistantName}
-          onToggleAi={drawer.toggle}
-          sidebarWidth={sidebarWidth}
-        />
+        {!immersiveCinemaFullScreen && (
+          <TitleBar
+            brandName={studio.config.workspaceName}
+            title={topBarConfig.title}
+            tabs={topBarConfig.tabs}
+            activeTabId={topBarConfig.activeTabId}
+            onSelectTabId={topBarConfig.onSelectTabId}
+            resolvedTheme={studio.resolvedTheme}
+            onCycleTheme={handleCycleTheme}
+            aiOpen={drawer.open}
+            assistantName={studio.config.ai.assistantName}
+            onToggleAi={drawer.toggle}
+            onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+            onOpenCapture={() => {
+              if (activeTab === 'video') {
+                setCinemaCaptureSignal((n) => n + 1);
+              } else {
+                setRegionPresetVideoRect(null);
+                setGlobalRegionCaptureOpen(true);
+              }
+            }}
+            sidebarWidth={sidebarWidth}
+          />
+        )}
 
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
-          <SidebarRail
-            activeTab={activeTab}
-            onSelectTab={setActiveTab}
-            scene={studio.config.scene}
-            customTabs={studio.config.customTabs ?? []}
-            enabledCustomTabs={enabledCustomTabs}
-            userSidebarPlugins={userSidebarPlugins}
-            sidebarOrder={studio.config.sidebarOrder}
-            onReorderSidebar={(nextOrder) =>
-              void studio.updateConfig({ sidebarOrder: nextOrder }, false)
-            }
-            onOpenWorkshop={() => {
-              setWorkshopInitialTab('plugins');
-              setWorkshopOpen(true);
-            }}
-            expanded={railExpanded}
-            onToggleExpanded={() => setRailExpanded((v) => !v)}
-            rescheduleOpen={rescheduleOpen}
-            onToggleReschedule={() => setRescheduleOpen((v) => !v)}
-            mistakeDueCount={mistakeDueCount}
-            settingsOpen={settingsOpen}
-            onToggleSettings={() => {
-              setSettingsSection('appearance');
-              setSettingsOpen((v) => !v);
-            }}
-          />
+          {!immersiveCinemaFullScreen && (
+            <SidebarRail
+              activeTab={activeTab}
+              onSelectTab={setActiveTab}
+              scene={studio.config.scene}
+              customTabs={studio.config.customTabs ?? []}
+              enabledCustomTabs={enabledCustomTabs}
+              userSidebarPlugins={userSidebarPlugins}
+              sidebarOrder={studio.config.sidebarOrder}
+              onReorderSidebar={(nextOrder) =>
+                void studio.updateConfig({ sidebarOrder: nextOrder }, false)
+              }
+              onOpenWorkshop={() => {
+                setWorkshopInitialTab('plugins');
+                setWorkshopOpen(true);
+              }}
+              expanded={railExpanded}
+              onToggleExpanded={() => setRailExpanded((v) => !v)}
+              rescheduleOpen={rescheduleOpen}
+              onToggleReschedule={() => setRescheduleOpen((v) => !v)}
+              mistakeDueCount={mistakeDueCount}
+              settingsOpen={settingsOpen}
+              onToggleSettings={() => {
+                setSettingsSection('appearance');
+                setSettingsOpen((v) => !v);
+              }}
+            />
+          )}
 
           <main
             className={`workspace-inset relative min-w-0 flex-1 overflow-hidden ${
-              isMaximized ? 'rounded-tl-[14px] border-t border-l' : 'mb-1.5 rounded-[11px] border'
+              immersiveCinemaFullScreen
+                ? 'rounded-none border-0'
+                : shellFlat
+                  ? 'rounded-tl-[14px] border-t border-l'
+                  : 'mb-1.5 rounded-[11px] border'
             }`}
             style={{
-              borderColor: 'var(--workspace-rim)',
+              borderColor: immersiveCinemaFullScreen ? 'transparent' : 'var(--workspace-rim)',
               marginRight: drawer.open
-                ? `${drawer.width + (isMaximized ? 0 : 6)}px`
-                : isMaximized
+                ? `${drawer.width + (shellFlat ? 0 : 6)}px`
+                : shellFlat
                   ? '0px'
                   : '6px',
               transition: drawer.isDragging
@@ -745,13 +1627,12 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
           >
             <div className="workspace-ambient pointer-events-none absolute inset-0" />
 
-            {/* Keep-Alive Layer 1: Screening Room */}
+            {/* Keep-Alive Layer 1: Screening Room (不设 visibility:hidden，确保 B 站画中画切去写笔记/看 PDF 时不掉帧不卡死) */}
             <div
               aria-hidden={activeTab !== 'video'}
-              className="absolute inset-0"
+              className="absolute inset-0 bg-[var(--surface-base)]"
               style={{
-                visibility: activeTab === 'video' ? 'visible' : 'hidden',
-                opacity: activeTab === 'video' ? 1 : 0,
+                opacity: activeTab === 'video' ? 1 : 0.001,
                 pointerEvents: activeTab === 'video' ? 'auto' : 'none',
                 zIndex: activeTab === 'video' ? 10 : 0,
                 transition: 'opacity 180ms cubic-bezier(0.23, 1, 0.32, 1)',
@@ -788,13 +1669,24 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
                   studio.addVideoNote(videoId, timestampSec, text, meta)
                 }
                 onDeleteVideoNote={(noteId) => studio.deleteVideoNote(noteId)}
+                timestampNotesEnabled={isPluginOn('timestamp-notes')}
+                isFullScreen={immersiveCinemaFullScreen}
+                onSetAppFullScreen={handleSetAppFullScreen}
+                exitFullScreenSignal={cinemaExitFsSignal}
+                captureSignal={cinemaCaptureSignal}
+                onOpenRegionCapture={(videoRect) => {
+                  setRegionPresetVideoRect(videoRect ?? null);
+                  setGlobalRegionCaptureOpen(true);
+                }}
+                onToggleQuickNote={() => setQuickNoteOpen((v) => !v)}
+                onToggleAiDrawer={drawer.toggle}
               />
             </div>
 
             {/* Keep-Alive Layer 2: Dual-Pane Study Reader */}
             <div
               aria-hidden={activeTab !== 'study'}
-              className="absolute inset-0"
+              className="absolute inset-0 bg-[var(--surface-base)]"
               style={{
                 visibility: activeTab === 'study' ? 'visible' : 'hidden',
                 opacity: activeTab === 'study' ? 1 : 0,
@@ -803,21 +1695,73 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
                 transition: 'opacity 180ms cubic-bezier(0.23, 1, 0.32, 1)',
               }}
             >
-              <StudyReaderView
-                isVisible={activeTab === 'study'}
-                mediaOrigin={studio.mediaOrigin}
-                catalog={studio.catalog}
-                progress={studio.progress}
-                target={studyTarget}
-                activeSubTab={studySubTab}
-                onChangeTarget={setStudyTarget}
-                onOpenImportFiles={handleQuickImportPdf}
-                onJumpToVideo={handleJumpToVideo}
-                onSavePdfPage={(bookId, page) => void studio.savePdfPage(bookId, page)}
-                onAskAi={(payload) => void handleAskAi(payload)}
-                onOpenExternal={(filePath) => void window.study.openExternalFile(filePath)}
-                onPickFolders={() => void studio.pickAndAddFolders()}
-              />
+              <ErrorBoundary scopeLabel="资料与文档" onResetToSafe={() => setActiveTab('plan')}>
+                <StudyReaderView
+                  isVisible={activeTab === 'study'}
+                  mediaOrigin={studio.mediaOrigin}
+                  catalog={studio.catalog}
+                  progress={studio.progress}
+                  target={studyTarget}
+                  activeSubTab={studySubTab}
+                  onChangeTarget={setStudyTarget}
+                  onOpenImportFiles={handleQuickImportPdf}
+                  onJumpToVideo={handleJumpToVideo}
+                  onSavePdfPage={(bookId, page) => void studio.savePdfPage(bookId, page)}
+                  onSavePageToNote={handleSavePdfPageToNote}
+                  onSaveRegionCaptureToNote={(rect, meta) =>
+                    void handleDeliverRegionCapture(rect, 'note', meta)
+                  }
+                  onOpenWindowCapture={() => setWindowCaptureOpen(true)}
+                  onAskAi={(payload) => void handleAskAi(payload)}
+                  onOpenExternal={(filePath) => void window.study.openExternalFile(filePath)}
+                  onPickFolders={() => void studio.pickAndAddFolders()}
+                />
+              </ErrorBoundary>
+            </div>
+
+            {/* Keep-Alive Layer 2b: Notion Knowledge Base (切换页面绝不丢滚动位与 50 步撤销栈) */}
+            <div
+              aria-hidden={activeTab !== 'notes'}
+              className="absolute inset-0 bg-[var(--surface-base)]"
+              style={{
+                visibility: activeTab === 'notes' ? 'visible' : 'hidden',
+                opacity: activeTab === 'notes' ? 1 : 0,
+                pointerEvents: activeTab === 'notes' ? 'auto' : 'none',
+                zIndex: activeTab === 'notes' ? 10 : 0,
+                transition: 'opacity 180ms cubic-bezier(0.23, 1, 0.32, 1)',
+              }}
+            >
+              <ErrorBoundary scopeLabel="块级笔记" onResetToSafe={() => setActiveTab('plan')}>
+                <NotionNotesView
+                  workspace={studio.notesWorkspace}
+                  externalVersion={studio.notesExternalVersion}
+                  isVisible={activeTab === 'notes'}
+                  mediaOrigin={studio.mediaOrigin}
+                  mistakes={studio.mistakes}
+                  onSaveWorkspace={(next, immediate) =>
+                    studio.saveNotesWorkspace(next, immediate)
+                  }
+                  onExportMarkdown={(title, md) => studio.exportNoteMarkdown(title, md)}
+                  videoNotes={studio.progress.notes}
+                  schedule={studio.schedule}
+                  onOpenFocus={handleOpenFocus}
+                  onJumpToPdf={handleJumpToPdf}
+                  onJumpToMistake={handleJumpToMistake}
+                  onStartDueReview={handleStartDueReview}
+                  onSyncToggleFlashcard={handleSyncToggleFlashcard}
+                  onSaveNoteImage={studio.saveNoteImage}
+                  onAskAi={(prompt) => void handleAskAi(prompt)}
+                  aiConfig={studio.config.ai}
+                  onOpenAiSettings={() => {
+                    setSettingsSection('ai');
+                    setSettingsOpen(true);
+                  }}
+                  onQuickSaveAiConfig={(patch) => studio.updateConfig({ ai: patch }, false)}
+                  aiMemoryPrompt={noteAiMemoryPrompt}
+                  focusNoteSignal={focusNoteSignal}
+                  focusTaskNoteSignal={focusTaskNoteSignal}
+                />
+              </ErrorBoundary>
             </div>
 
             {/* Keep-Alive Layer 3: Resident Custom Web Tabs (e.g. Bilibili, Dictionary, Whiteboard) */}
@@ -891,7 +1835,7 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
 
             {/* Routed Views */}
             {showRoutedViews && (
-              <div className="relative z-10 h-full w-full overflow-hidden">
+              <div className="relative z-10 h-full w-full overflow-hidden bg-[var(--surface-base)]">
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.div
                     key={activeTab}
@@ -970,38 +1914,25 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
                       />
                     )}
 
-                    {activeTab === 'notes' && (
-                      <NotionNotesView
-                        workspace={studio.notesWorkspace}
-                        onSaveWorkspace={(next) => studio.saveNotesWorkspace(next)}
-                        onExportMarkdown={(title, md) => studio.exportNoteMarkdown(title, md)}
-                        videoNotes={studio.progress.notes}
-                        schedule={studio.schedule}
-                        onOpenFocus={handleOpenFocus}
-                        onAskAi={(prompt) => void handleAskAi(prompt)}
-                        aiConfig={studio.config.ai}
-                        onOpenAiSettings={() => {
-                          setSettingsSection('ai');
-                          setSettingsOpen(true);
-                        }}
-                        onQuickSaveAiConfig={(patch) =>
-                          studio.updateConfig({ ai: patch }, false)
-                        }
-                        focusTaskNoteSignal={focusTaskNoteSignal}
-                      />
-                    )}
-
                     {activeTab === 'mistakes' && (
-                      <MistakesView
-                        mediaOrigin={studio.mediaOrigin}
-                        mistakes={studio.mistakes}
-                        filterTab={mistakesFilter}
-                        scene={studio.config.scene}
-                        onAddMistake={(item) => void studio.addMistake(item)}
-                        onUpdateMistake={(id, patch) => void studio.updateMistake(id, patch)}
-                        onDeleteMistake={(id) => void studio.deleteMistake(id)}
-                        onAskAi={(text) => void handleAskAi(text)}
-                      />
+                      <ErrorBoundary scopeLabel="FSRS 复盘库" onResetToSafe={() => setActiveTab('plan')}>
+                        <MistakesView
+                          mediaOrigin={studio.mediaOrigin}
+                          mistakes={studio.mistakes}
+                          filterTab={mistakesFilter}
+                          scene={studio.config.scene}
+                          onAddMistake={(item) => void studio.addMistake(item)}
+                          onUpdateMistake={(id, patch) => void studio.updateMistake(id, patch)}
+                          onDeleteMistake={(id) => void studio.deleteMistake(id)}
+                          onDeleteMistakesBatch={(ids) => void studio.deleteMistakesBatch(ids)}
+                          onAskAi={(text) => void handleAskAi(text)}
+                          onJumpToNote={handleJumpToNote}
+                          onJumpToPdf={handleJumpToPdf}
+                          onJumpToVideo={handleJumpToVideoTarget}
+                          onWikiLinkClick={handleOpenOrCreateWikiPage}
+                          focusMistakeSignal={focusMistakeSignal}
+                        />
+                      </ErrorBoundary>
                     )}
 
                     {activeTab.startsWith('custom:') &&
@@ -1094,8 +2025,96 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
             onInjectionConsumed={(id) =>
               setPendingInjection((prev) => (prev?.id === id ? null : prev))
             }
+            onDistillToNotes={handleDistillAiToNotes}
+            onSaveQaFlashcard={handleSaveQaFlashcard}
+            onWikiLinkClick={handleOpenOrCreateWikiPage}
+            activeNoteTitle={activeNoteTitle}
+            aiMemoryEnabled={aiMemoryEnabled}
+            aiMemory={studio.aiMemory}
+            onSaveAiMemory={studio.saveAiMemory}
+            onOpenMemoryModal={() => setAiMemoryModalOpen(true)}
           />
         </div>
+
+        {/* Floating Quick-Note Drawer (全屏 / 网页全屏看课时按 Alt+N 或点「随看随记」直接写当前笔记) */}
+        <QuickNoteDrawer
+          open={quickNoteOpen}
+          onClose={() => setQuickNoteOpen(false)}
+          pages={studio.notesWorkspace.pages}
+          activePageId={studio.notesWorkspace.activePageId}
+          mediaOrigin={studio.mediaOrigin}
+          linkedLesson={activeLessonForQuickNote}
+          onCreateLessonNote={handleCreateLessonNoteFromQuickNote}
+          onSelectPage={(pageId) => {
+            void studio.mutateNotesWorkspace((prev) => ({ ...prev, activePageId: pageId }));
+          }}
+          onAppendBlock={handleQuickNoteAppendBlock}
+          onSaveNoteImage={studio.saveNoteImage}
+          onTriggerVideoSnip={() => {
+            setQuickNoteOpen(false);
+            if (activeTab === 'video') setCinemaCaptureSignal((n) => n + 1);
+            else {
+              setRegionPresetVideoRect(null);
+              setGlobalRegionCaptureOpen(true);
+            }
+          }}
+          onOpenFullNotes={(pageId) => {
+            if (isFullScreen) void window.study.windowControl('exit-fullscreen');
+            setCinemaExitFsSignal((n) => n + 1);
+            handleJumpToNote(pageId);
+          }}
+        />
+
+        {/* Global Window / Screen Capture Picker + Cropper */}
+        <WindowCaptureModal
+          open={windowCaptureOpen}
+          onClose={() => setWindowCaptureOpen(false)}
+          onSwitchToRegionSelect={() => setGlobalRegionCaptureOpen(true)}
+          onDeliverImage={handleDeliverWindowCapture}
+        />
+
+        {/* Global Region Capture Overlay (直接对着当前视频 / PDF / 笔记自由框选) */}
+        <RegionCaptureOverlay
+          active={globalRegionCaptureOpen}
+          presetVideoRect={regionPresetVideoRect}
+          onCancel={() => {
+            setGlobalRegionCaptureOpen(false);
+            setRegionPresetVideoRect(null);
+          }}
+          onSwitchToWindowPicker={() => {
+            setGlobalRegionCaptureOpen(false);
+            setRegionPresetVideoRect(null);
+            setWindowCaptureOpen(true);
+          }}
+          onConfirm={(rect, action) => {
+            setGlobalRegionCaptureOpen(false);
+            setRegionPresetVideoRect(null);
+            void handleDeliverRegionCapture(rect, action);
+          }}
+        />
+
+        {/* Global Ctrl+K Quick-Jump & Action Command Palette */}
+        <CommandPalette
+          open={commandPaletteOpen}
+          onClose={() => setCommandPaletteOpen(false)}
+          pages={studio.notesWorkspace.pages}
+          books={studio.catalog.books}
+          mistakes={studio.mistakes}
+          schedule={studio.schedule}
+          pdfPages={studio.progress.pdfPages}
+          dueCount={mistakeDueCount}
+          resolvedTheme={studio.resolvedTheme}
+          onJumpToNote={(pageId) => handleJumpToNote(pageId)}
+          onJumpToMistake={(mistakeId, startSession) =>
+            handleJumpToMistake(mistakeId, startSession)
+          }
+          onJumpToPdf={handleJumpToPdf}
+          onJumpToTask={(date) => handleJumpToTask(date)}
+          onCreateNewNote={handleCreateQuickNote}
+          onStartDueReview={handleStartDueReview}
+          onToggleAi={drawer.toggle}
+          onCycleTheme={handleCycleTheme}
+        />
 
         {/* One-Screen Minimal Onboarding Wizard */}
         <AnimatePresence>
@@ -1128,6 +2147,10 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
               onSkip={async () => {
                 await studio.updateConfig(onboardingCompletedPatch, false);
                 setOnboardingOpen(false);
+              }}
+              onOpenSettings={() => {
+                setSettingsSection('appearance');
+                setSettingsOpen(true);
               }}
             />
           )}
@@ -1189,9 +2212,21 @@ const AppShell: React.FC<{ studio: StudioDataState }> = ({ studio }) => {
               onPluginScaffolded={async () => {
                 await studio.reloadUserPlugins();
               }}
+              aiMemoryCount={studio.aiMemory.items.length}
+              onOpenAiMemory={() => setAiMemoryModalOpen(true)}
             />
           )}
         </AnimatePresence>
+
+        {/* AI Study Memory Plugin Manager Modal */}
+        <AiMemoryModal
+          open={aiMemoryModalOpen}
+          onClose={() => setAiMemoryModalOpen(false)}
+          memory={studio.aiMemory}
+          onSaveMemory={studio.saveAiMemory}
+          pluginEnabled={aiMemoryEnabled}
+          onTogglePlugin={(enabled) => studio.setPluginEnabled('ai-memory', enabled)}
+        />
 
         {/* Floating Preferences Modal */}
         <AnimatePresence>

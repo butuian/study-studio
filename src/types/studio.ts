@@ -224,7 +224,8 @@ export type NoteBlockType =
   | 'quote'
   | 'code'
   | 'divider'
-  | 'bookmark';
+  | 'bookmark'
+  | 'image';
 
 export type NoteCalloutTone = 'neutral' | 'blue' | 'amber' | 'sage' | 'rose';
 
@@ -241,10 +242,20 @@ export interface NoteBlock {
   /** callout 图标与柔和色调 */
   icon?: string;
   calloutTone?: NoteCalloutTone;
-  /** bookmark 书签链接或时间戳视频定位 */
+  /** bookmark 书签链接、时间戳视频定位或 PDF 页码锚点 */
   url?: string;
   videoId?: string;
   timestampSec?: number;
+  bookId?: string;
+  pdfPage?: number;
+  bookTitle?: string;
+  /** image 块：本地落盘在 data/note-images/ 的图片文件名与说明 */
+  imageFile?: string;
+  imageCaption?: string;
+  /** 与复盘库 / FSRS 闪卡双向绑定的卡片 ID（主要用于 toggle 回忆卡） */
+  mistakeId?: string;
+  /** 来源标签（ai / pdf / video / user） */
+  origin?: 'ai' | 'pdf' | 'video' | 'user';
   /** 列表与待办缩进层级 (0..3) */
   indent?: number;
 }
@@ -328,6 +339,24 @@ export type ScheduleMutationAction =
       kind: 'delete_block';
       date: string;
       blockId: string;
+    }
+  | {
+      kind: 'delete_blocks';
+      items: Array<{ date: string; blockId: string }>;
+    }
+  | {
+      kind: 'set_blocks_done';
+      items: Array<{ date: string; blockId: string }>;
+      done: boolean;
+    }
+  | {
+      kind: 'delete_day';
+      date: string;
+      onlyUndone?: boolean;
+    }
+  | {
+      kind: 'clear_schedule';
+      keepCompleted?: boolean;
     };
 
 export interface AiConfig {
@@ -349,6 +378,29 @@ export interface AiChatMessage {
   content: string;
   imageDataUrl?: string;
   createdAt: string;
+}
+
+export type AiMemoryCategory =
+  | 'profile'
+  | 'weakness'
+  | 'preference'
+  | 'goal'
+  | 'knowledge';
+
+export interface AiMemoryItem {
+  id: string;
+  category: AiMemoryCategory;
+  content: string;
+  tags?: string[];
+  pinned?: boolean;
+  source?: 'user' | 'chat';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiMemoryData {
+  version: number;
+  items: AiMemoryItem[];
 }
 
 export interface StudioConfig {
@@ -469,6 +521,22 @@ export interface ProgressData {
 
 export type MistakeSource = '课后练习' | '专题刷题' | '真题/模拟' | '讲义例题' | '其他';
 
+/** FSRS 四档主动回忆评分：1=忘了 / 2=模糊 / 3=掌握 / 4=秒答 */
+export type FsrsRating = 1 | 2 | 3 | 4;
+export type FsrsStateKind = 'new' | 'learning' | 'review' | 'relearning';
+export type ReviewCardKind = 'mistake' | 'flashcard' | 'excerpt';
+
+export interface FsrsCardState {
+  stability: number;
+  difficulty: number;
+  elapsedDays: number;
+  scheduledDays: number;
+  reps: number;
+  lapses: number;
+  state: FsrsStateKind;
+  lastReviewDate?: string;
+}
+
 export interface MistakeItem {
   id: string;
   createdAt: string;
@@ -483,6 +551,20 @@ export interface MistakeItem {
   reviewCount: number;
   nextReviewDate: string;
   mastered: boolean;
+  /** 卡片形态：mistake（错题）/ flashcard（主动回忆闪卡）/ excerpt（摘录） */
+  cardKind?: ReviewCardKind;
+  /** 闪卡背面答案 / 关键推导（为空时展示 note） */
+  answer?: string;
+  /** FSRS 间隔重复状态（缺失时自动按历史 reviewCount 无感迁移） */
+  fsrs?: FsrsCardState;
+  /** 跨模块双向溯源指针 */
+  sourceNotePageId?: string;
+  sourceNoteBlockId?: string;
+  sourceBookId?: string;
+  sourcePdfPage?: number;
+  sourceVideoId?: string;
+  sourceVideoSec?: number;
+  sourceWebUrl?: string;
 }
 
 export interface StudioBootstrap {
@@ -495,6 +577,7 @@ export interface StudioBootstrap {
   progress: ProgressData;
   mistakes: MistakeItem[];
   aiMessages: AiChatMessage[];
+  aiMemory?: AiMemoryData;
   customBoards: CustomBoardsData;
   notesWorkspace: NotesWorkspaceData;
   userPlugins: UserPluginRecord[];
@@ -506,6 +589,14 @@ export interface CaptureRect {
   y: number;
   width: number;
   height: number;
+}
+
+export interface CaptureSourceItem {
+  id: string;
+  name: string;
+  kind: 'window' | 'screen';
+  thumbnailDataUrl: string;
+  appIconDataUrl?: string;
 }
 
 export type CoreNavTab = 'plan' | 'notes' | 'video' | 'study' | 'mistakes';
@@ -533,9 +624,25 @@ export interface FocusTarget {
   seekSec?: number;
   primaryBookId?: string;
   secondaryBookId?: string;
+  /** 精准空降 PDF 页码（1-indexed） */
+  pdfPage?: number;
+  /** 每次显式跳转递增的序号，确保同一本 PDF 已打开时也能强制翻页 */
+  jumpNonce?: number;
   studySubTab?: StudySubTab;
   taskDate?: string;
   taskBlockId?: string;
+}
+
+export interface NoteJumpSignal {
+  nonce: number;
+  pageId: string;
+  blockId?: string;
+}
+
+export interface MistakeJumpSignal {
+  nonce: number;
+  mistakeId: string;
+  startSession?: boolean;
 }
 
 export interface AskAiPayload {
@@ -550,5 +657,14 @@ export interface AskAiPayload {
     source: MistakeSource;
     tags: string[];
     note: string;
+    answer?: string;
+    cardKind?: ReviewCardKind;
+    sourceNotePageId?: string;
+    sourceNoteBlockId?: string;
+    sourceBookId?: string;
+    sourcePdfPage?: number;
+    sourceVideoId?: string;
+    sourceVideoSec?: number;
+    sourceWebUrl?: string;
   };
 }

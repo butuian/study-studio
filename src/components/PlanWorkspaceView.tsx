@@ -27,6 +27,7 @@ import {
   CalendarClock,
   CalendarDays,
   Check,
+  CheckSquare,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
@@ -1057,6 +1058,24 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
   const [stageFilter, setStageFilter] = useState<StageId | 'all'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [overviewNewOpen, setOverviewNewOpen] = useState(false);
+  // 批量管理（支持多选批量删 / 批量标完成 / 删整门课 / 清空计划，全部带撤销快照）
+  const [batchMode, setBatchMode] = useState(false);
+  const [selectedRowKeys, setSelectedRowKeys] = useState<Set<string>>(() => new Set());
+  const [confirmClearPlan, setConfirmClearPlan] = useState(false);
+  const [armedDeleteGroupKey, setArmedDeleteGroupKey] = useState<string | null>(null);
+
+  const toggleSelectRow = useCallback((key: string) => {
+    setSelectedRowKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
+  const clearBatchSelection = useCallback(() => {
+    setSelectedRowKeys(new Set());
+  }, []);
   const [overviewTableLimit, setOverviewTableLimit] = useState(TABLE_PAGE_SIZE);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [boardQuickAddCol, setBoardQuickAddCol] = useState<string | null>(null);
@@ -2589,14 +2608,141 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                 </option>
               ))}
             </select>
+
+            {overviewMode === 'table' && hasScheduleDays && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBatchMode((v) => !v);
+                  setSelectedRowKeys(new Set());
+                  setConfirmClearPlan(false);
+                }}
+                className={`pressable inline-flex h-7.5 cursor-pointer items-center gap-1 rounded-[7px] border px-2.5 text-[11.5px] font-medium transition-colors ${
+                  batchMode
+                    ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--surface-solid)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                <CheckSquare className="h-3.5 w-3.5" />
+                <span>{batchMode ? t('退出批量', 'Done') : t('批量管理', 'Batch')}</span>
+              </button>
+            )}
+
+            {hasScheduleDays &&
+              (confirmClearPlan ? (
+                <div className="inline-flex h-7.5 items-center gap-1 rounded-[7px] border border-[var(--tone-terracotta)]/40 bg-[var(--m3-danger-soft)] px-2 text-[11.5px]">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setConfirmClearPlan(false);
+                      setBatchMode(false);
+                      clearBatchSelection();
+                      await runMutation(
+                        { kind: 'clear_schedule', keepCompleted: false },
+                        t('已清空全部排期（可点右侧撤销恢复）', 'Schedule cleared (click Undo to restore)'),
+                      );
+                    }}
+                    className="cursor-pointer font-semibold text-[var(--m3-danger)] hover:underline"
+                  >
+                    {t('确认清空全部？', 'Clear all?')}
+                  </button>
+                  <span className="text-[var(--ink-muted)]">/</span>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearPlan(false)}
+                    className="cursor-pointer text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                  >
+                    {t('取消', 'Cancel')}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearPlan(true)}
+                  className="pressable inline-flex h-7.5 cursor-pointer items-center gap-1 rounded-[7px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2 text-[11.5px] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--m3-danger)]"
+                  title={t('清空当前全部排期（自动保留撤销快照）', 'Clear all scheduled tasks (with Undo snapshot)')}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline">{t('清空计划', 'Clear Plan')}</span>
+                </button>
+              ))}
           </div>
         </div>
+
+        {/* Batch Action Bar (Table Batch Mode) */}
+        {overviewMode === 'table' && batchMode && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[var(--accent-primary)]/30 bg-[var(--accent-soft)]/55 px-3.5 py-2 text-[12px]">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="font-medium text-[var(--ink-primary)] tabular-nums">
+                {t(`已勾选 ${selectedRowKeys.size} / ${overviewEntries.length} 项`, `${selectedRowKeys.size} / ${overviewEntries.length} selected`)}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedRowKeys.size === overviewEntries.length) {
+                    clearBatchSelection();
+                  } else {
+                    setSelectedRowKeys(
+                      new Set(overviewEntries.map(({ day, block }) => `${day.date}::${block.id}`)),
+                    );
+                  }
+                }}
+                className="cursor-pointer rounded-[6px] bg-[var(--surface-solid)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--ink-primary)] hover:opacity-85"
+              >
+                {selectedRowKeys.size === overviewEntries.length
+                  ? t('取消全选', 'Deselect all')
+                  : t(`全选当前筛选 (${overviewEntries.length})`, `Select all (${overviewEntries.length})`)}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={selectedRowKeys.size === 0}
+                onClick={async () => {
+                  const items = [...selectedRowKeys].map((k) => {
+                    const [date, blockId] = k.split('::');
+                    return { date, blockId };
+                  });
+                  await runMutation(
+                    { kind: 'set_blocks_done', items, done: true },
+                    t(`已批量完成 ${items.length} 项任务`, `Marked ${items.length} tasks done`),
+                  );
+                  clearBatchSelection();
+                }}
+                className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-[7px] bg-[var(--surface-solid)] px-2.5 text-[11.5px] font-medium text-[var(--ink-primary)] disabled:opacity-40"
+              >
+                <Check className="h-3.5 w-3.5 text-[var(--tone-sage)]" />
+                <span>{t('批量完成', 'Mark Done')}</span>
+              </button>
+              <button
+                type="button"
+                disabled={selectedRowKeys.size === 0}
+                onClick={async () => {
+                  const items = [...selectedRowKeys].map((k) => {
+                    const [date, blockId] = k.split('::');
+                    return { date, blockId };
+                  });
+                  await runMutation(
+                    { kind: 'delete_blocks', items },
+                    t(`已批量删除 ${items.length} 项任务`, `Deleted ${items.length} tasks`),
+                  );
+                  clearBatchSelection();
+                }}
+                className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-[7px] bg-[var(--m3-danger-soft)] px-2.5 text-[11.5px] font-semibold text-[var(--m3-danger)] disabled:opacity-40"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{t('批量删除', 'Delete Selected')}</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* SUB-VIEW A: Full-Cycle Table */}
         {overviewMode === 'table' && (
           <section className="notion-surface rounded-[12px]">
             <div className="grid grid-cols-[36px_minmax(0,1fr)_82px_62px_100px_64px_124px_104px] items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)]/35 px-4 py-2 text-[11.5px] font-medium text-[var(--ink-muted)]">
-              <span className="text-center">{t('状态', 'Status')}</span>
+              <span className="text-center">{batchMode ? t('选中', 'Pick') : t('状态', 'Status')}</span>
               <span>{t('任务名称', 'Task')}</span>
               <span>{t('日期', 'Date')}</span>
               <span>{t('阶段', 'Stage')}</span>
@@ -2618,23 +2764,39 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                     .filter((v): v is VideoItem => Boolean(v));
                   const hasBook = Boolean(resolveBlockBooks(block, unit).primaryBookId);
                   const isRowToday = day.date === today;
+                  const rowSelectKey = `${day.date}::${block.id}`;
+                  const isRowSelected = selectedRowKeys.has(rowSelectKey);
 
                   return (
                     <div
                       key={`${day.date}_${block.id}`}
-                      className="group grid min-h-[44px] grid-cols-[36px_minmax(0,1fr)_82px_62px_100px_64px_124px_104px] items-center gap-2 px-4 py-1.5 transition-[background-color] duration-120 hover:bg-[var(--surface-subtle)]/55"
+                      className={`group grid min-h-[44px] grid-cols-[36px_minmax(0,1fr)_82px_62px_100px_64px_124px_104px] items-center gap-2 px-4 py-1.5 transition-[background-color] duration-120 ${
+                        batchMode && isRowSelected
+                          ? 'bg-[var(--accent-soft)]/45'
+                          : 'hover:bg-[var(--surface-subtle)]/55'
+                      }`}
                     >
                       <div className="flex justify-center">
-                        <NotionCheckbox
-                          checked={block.done}
-                          onChange={() => handleToggleBlock(day.date, block)}
-                          label={
-                            block.done
-                              ? t(`取消完成：${block.title}`, `Mark as not done: ${block.title}`)
-                              : t(`标记完成：${block.title}`, `Mark as done: ${block.title}`)
-                          }
-                          reduceMotion={reduceMotion}
-                        />
+                        {batchMode ? (
+                          <input
+                            type="checkbox"
+                            checked={isRowSelected}
+                            onChange={() => toggleSelectRow(rowSelectKey)}
+                            aria-label={t(`选择任务：${block.title}`, `Select task: ${block.title}`)}
+                            className="h-4 w-4 cursor-pointer accent-[var(--accent-primary)]"
+                          />
+                        ) : (
+                          <NotionCheckbox
+                            checked={block.done}
+                            onChange={() => handleToggleBlock(day.date, block)}
+                            label={
+                              block.done
+                                ? t(`取消完成：${block.title}`, `Mark as not done: ${block.title}`)
+                                : t(`标记完成：${block.title}`, `Mark as done: ${block.title}`)
+                            }
+                            reduceMotion={reduceMotion}
+                          />
+                        )}
                       </div>
 
                       <InlineTitleCell
@@ -2989,14 +3151,14 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                       : 0;
                   return (
                     <section key={group.key} className="notion-surface rounded-[12px]">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCollapsedGroups((prev) => ({ ...prev, [group.key]: !prev[group.key] }))
-                        }
-                        className="flex w-full cursor-pointer items-center justify-between gap-4 px-4 py-3 text-left transition-[background-color] duration-150 hover:bg-[var(--surface-subtle)]/50"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
+                      <div className="flex items-center justify-between gap-3 px-4 py-3 transition-[background-color] duration-150 hover:bg-[var(--surface-subtle)]/50">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCollapsedGroups((prev) => ({ ...prev, [group.key]: !prev[group.key] }))
+                          }
+                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left"
+                        >
                           <ChevronRight
                             className="h-4 w-4 shrink-0 text-[var(--ink-muted)] transition-transform duration-150"
                             style={{ transform: collapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}
@@ -3011,7 +3173,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                           <span className="hidden rounded-[5px] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--ink-muted)] sm:inline">
                             {group.meta}
                           </span>
-                        </div>
+                        </button>
 
                         <div className="flex shrink-0 items-center gap-2.5 tabular-nums text-[12px] text-[var(--ink-muted)]">
                           <span className="h-1.5 w-20 overflow-hidden rounded-full bg-[var(--border-subtle)]">
@@ -3027,8 +3189,48 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                           <span className="font-medium text-[var(--ink-primary)]">
                             {group.doneCount}/{group.totalCount}
                           </span>
+                          {armedDeleteGroupKey === group.key ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--m3-danger-soft)] px-2 py-0.5 text-[11px]">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  setArmedDeleteGroupKey(null);
+                                  const items = group.items.map(({ day, block }) => ({
+                                    date: day.date,
+                                    blockId: block.id,
+                                  }));
+                                  await runMutation(
+                                    { kind: 'delete_blocks', items },
+                                    t(
+                                      `已删除整门课《${group.title.slice(0, 14)}》（共 ${items.length} 项）`,
+                                      `Deleted course "${group.title.slice(0, 14)}" (${items.length} tasks)`,
+                                    ),
+                                  );
+                                }}
+                                className="cursor-pointer font-semibold text-[var(--m3-danger)] hover:underline"
+                              >
+                                {t(`确认删 ${group.totalCount} 项`, `Delete ${group.totalCount}`)}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setArmedDeleteGroupKey(null)}
+                                className="cursor-pointer text-[var(--ink-secondary)]"
+                              >
+                                {t('取消', 'Cancel')}
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setArmedDeleteGroupKey(group.key)}
+                              className="pressable flex h-6.5 w-6.5 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-solid)] hover:text-[var(--m3-danger)]"
+                              title={t('删除整门课的全部排期（可撤销）', 'Delete all tasks in this course (undoable)')}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
-                      </button>
+                      </div>
 
                       {!collapsed && (
                         <div className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">

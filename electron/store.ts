@@ -19,6 +19,7 @@ import type {
   AccentPresetId,
   AiChatMessage,
   AiConfig,
+  AiMemoryData,
   AiMode,
   AiProviderPreset,
   AppearanceConfig,
@@ -44,11 +45,14 @@ import type {
   UiDensityId,
 } from '../src/types/studio';
 import { DEFAULT_SYSTEM_PROMPT } from '../src/lib/aiProviders';
+import { normalizeAiMemoryData } from '../src/lib/aiMemory';
 
 export const DATA_DIR = process.env.STUDY_STUDIO_DATA_DIR
   ? path.resolve(process.env.STUDY_STUDIO_DATA_DIR)
   : path.resolve(__dirname, '..', 'data');
 export const MISTAKES_DIR = path.join(DATA_DIR, 'mistakes');
+/** 笔记图片资产目录：粘贴或插入的图片落盘在此，避免 base64 撑大 notes.json */
+export const NOTE_IMAGES_DIR = path.join(DATA_DIR, 'note-images');
 /** 用户插件目录：每个子目录包含 manifest.json（及可选 index.html） */
 export const PLUGINS_DIR = path.join(DATA_DIR, 'plugins');
 
@@ -59,6 +63,7 @@ const SCHEDULE_UNDO_FILE = 'schedule-undo.json';
 const PROGRESS_FILE = 'progress.json';
 const MISTAKES_FILE = 'mistakes.json';
 const AI_CHATS_FILE = 'ai-chats.json';
+const AI_MEMORY_FILE = 'ai-memory.json';
 const CUSTOM_BOARDS_FILE = 'custom-tabs.json';
 const NOTES_WORKSPACE_FILE = 'notes.json';
 const SECRET_PREFIX = 'enc:v1:';
@@ -107,6 +112,7 @@ const lastSelfWriteAt = new Map<string, number>();
 export function ensureDataDirs(): void {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.mkdirSync(MISTAKES_DIR, { recursive: true });
+  fs.mkdirSync(NOTE_IMAGES_DIR, { recursive: true });
   fs.mkdirSync(PLUGINS_DIR, { recursive: true });
 }
 
@@ -269,6 +275,8 @@ export function createDefaultPluginsConfig(): PluginRuntimeConfig {
       'custom-boards': true,
       'web-embeds': true,
       'ai-assistant': true,
+      'ai-memory': true,
+      'timestamp-notes': false,
       'dsh-bridge': false,
     },
     pluginSettings: {},
@@ -451,11 +459,10 @@ export function createDefaultProgress(): ProgressData {
   };
 }
 
-function readJsonFile<T>(fileName: string): T | null {
-  const fullPath = path.join(DATA_DIR, fileName);
+function tryParseJsonFile<T>(filePath: string): T | null {
   try {
-    if (!fs.existsSync(fullPath)) return null;
-    const raw = fs.readFileSync(fullPath, 'utf8');
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, 'utf8');
     if (!raw.trim()) return null;
     return JSON.parse(raw) as T;
   } catch {
@@ -463,11 +470,39 @@ function readJsonFile<T>(fileName: string): T | null {
   }
 }
 
+function readJsonFile<T>(fileName: string): T | null {
+  const fullPath = path.join(DATA_DIR, fileName);
+  const primary = tryParseJsonFile<T>(fullPath);
+  if (primary !== null) return primary;
+
+  // 主文件缺失或写入中断损坏时，自动尝试从 .bak 滚动备份自愈
+  const bakPath = `${fullPath}.bak`;
+  const recovered = tryParseJsonFile<T>(bakPath);
+  if (recovered !== null) {
+    console.warn(`[Study Studio] 检测到 ${fileName} 异常，已自动从 .bak 快照恢复`);
+    return recovered;
+  }
+  return null;
+}
+
 function writeJsonFile<T>(fileName: string, data: T): void {
   ensureDataDirs();
   const fullPath = path.join(DATA_DIR, fileName);
+  const bakPath = `${fullPath}.bak`;
   const tmpPath = `${fullPath}.tmp.${process.pid}.${Date.now()}`;
   const content = `${JSON.stringify(data, null, 2)}\n`;
+
+  // 覆盖前保留一份上一版有效快照，防止异常断电或进程崩溃丢数据
+  try {
+    if (fs.existsSync(fullPath)) {
+      const stat = fs.statSync(fullPath);
+      if (stat.isFile() && stat.size > 2) {
+        fs.copyFileSync(fullPath, bakPath);
+      }
+    }
+  } catch {
+    // best-effort backup
+  }
 
   lastSelfWriteAt.set(fileName, Date.now());
   try {
@@ -645,17 +680,160 @@ export function saveProgress(progress: ProgressData): void {
   writeJsonFile(PROGRESS_FILE, progress);
 }
 
+const VALID_MISTAKE_STAGES = new Set(['warmup', 'foundation', 'intensive', 'practice', 'review']);
+const VALID_MISTAKE_SOURCES = new Set(['课后练习', '专题刷题', '真题/模拟', '讲义例题', '其他']);
+const VALID_FSRS_STATES = new Set(['new', 'learning', 'review', 'relearning']);
+const VALID_BLOCK_TYPES = new Set([
+  'paragraph',
+  'heading1',
+  'heading2',
+  'heading3',
+  'todo',
+  'bullet',
+  'numbered',
+  'toggle',
+  'callout',
+  'quote',
+  'code',
+  'divider',
+  'bookmark',
+  'image',
+]);
+
+export function normalizeMistakesList(raw: unknown): MistakeItem[] {
+  if (!Array.isArray(raw)) return [];
+  const today = todayIsoLocal();
+  const out: MistakeItem[] = [];
+  const seenIds = new Set<string>();
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const m = item as Partial<MistakeItem>;
+    const id =
+      typeof m.id === 'string' && m.id.trim()
+        ? m.id.trim()
+        : `mis_recovered_${Date.now()}_${i}`;
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+
+    const title = typeof m.title === 'string' && m.title.trim() ? m.title.trim() : '未命名复盘项';
+    const stage =
+      typeof m.stage === 'string' && VALID_MISTAKE_STAGES.has(m.stage)
+        ? m.stage
+        : 'foundation';
+    const source =
+      typeof m.source === 'string' && VALID_MISTAKE_SOURCES.has(m.source)
+        ? m.source
+        : '其他';
+    const nextReviewDate =
+      typeof m.nextReviewDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(m.nextReviewDate)
+        ? m.nextReviewDate
+        : today;
+
+    let fsrs = m.fsrs;
+    if (fsrs && typeof fsrs === 'object') {
+      const f = fsrs as Partial<NonNullable<MistakeItem['fsrs']>>;
+      fsrs = {
+        stability:
+          typeof f.stability === 'number' && Number.isFinite(f.stability) && f.stability > 0
+            ? f.stability
+            : 1,
+        difficulty:
+          typeof f.difficulty === 'number' && Number.isFinite(f.difficulty)
+            ? Math.min(10, Math.max(1, f.difficulty))
+            : 5,
+        elapsedDays:
+          typeof f.elapsedDays === 'number' && Number.isFinite(f.elapsedDays) && f.elapsedDays >= 0
+            ? f.elapsedDays
+            : 0,
+        scheduledDays:
+          typeof f.scheduledDays === 'number' && Number.isFinite(f.scheduledDays) && f.scheduledDays >= 0
+            ? f.scheduledDays
+            : 0,
+        reps: typeof f.reps === 'number' && Number.isFinite(f.reps) && f.reps >= 0 ? Math.floor(f.reps) : 0,
+        lapses:
+          typeof f.lapses === 'number' && Number.isFinite(f.lapses) && f.lapses >= 0
+            ? Math.floor(f.lapses)
+            : 0,
+        state:
+          typeof f.state === 'string' && VALID_FSRS_STATES.has(f.state)
+            ? (f.state as NonNullable<MistakeItem['fsrs']>['state'])
+            : 'new',
+        ...(typeof f.lastReviewDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(f.lastReviewDate)
+          ? { lastReviewDate: f.lastReviewDate }
+          : {}),
+      };
+    } else {
+      fsrs = undefined;
+    }
+
+    const cardKind =
+      m.cardKind === 'flashcard' || m.cardKind === 'excerpt' || m.cardKind === 'mistake'
+        ? m.cardKind
+        : undefined;
+
+    out.push({
+      id,
+      createdAt:
+        typeof m.createdAt === 'string' && m.createdAt.trim()
+          ? m.createdAt
+          : new Date().toISOString(),
+      title,
+      stage: stage as MistakeItem['stage'],
+      category: typeof m.category === 'string' && m.category.trim() ? m.category.trim() : '综合',
+      unitLabel: typeof m.unitLabel === 'string' ? m.unitLabel : '',
+      source: source as MistakeItem['source'],
+      tags: Array.isArray(m.tags)
+        ? m.tags.filter((tag): tag is string => typeof tag === 'string' && tag.trim().length > 0)
+        : [],
+      note: typeof m.note === 'string' ? m.note : '',
+      ...(typeof m.imageFile === 'string' && m.imageFile.trim() ? { imageFile: m.imageFile.trim() } : {}),
+      reviewCount:
+        typeof m.reviewCount === 'number' && Number.isFinite(m.reviewCount) && m.reviewCount >= 0
+          ? Math.floor(m.reviewCount)
+          : 0,
+      nextReviewDate,
+      mastered: Boolean(m.mastered),
+      ...(cardKind ? { cardKind } : {}),
+      ...(typeof m.answer === 'string' ? { answer: m.answer } : {}),
+      ...(fsrs ? { fsrs } : {}),
+      ...(typeof m.sourceNotePageId === 'string' && m.sourceNotePageId.trim()
+        ? { sourceNotePageId: m.sourceNotePageId.trim() }
+        : {}),
+      ...(typeof m.sourceNoteBlockId === 'string' && m.sourceNoteBlockId.trim()
+        ? { sourceNoteBlockId: m.sourceNoteBlockId.trim() }
+        : {}),
+      ...(typeof m.sourceBookId === 'string' && m.sourceBookId.trim()
+        ? { sourceBookId: m.sourceBookId.trim() }
+        : {}),
+      ...(typeof m.sourcePdfPage === 'number' && Number.isFinite(m.sourcePdfPage) && m.sourcePdfPage >= 1
+        ? { sourcePdfPage: Math.floor(m.sourcePdfPage) }
+        : {}),
+      ...(typeof m.sourceVideoId === 'string' && m.sourceVideoId.trim()
+        ? { sourceVideoId: m.sourceVideoId.trim() }
+        : {}),
+      ...(typeof m.sourceVideoSec === 'number' && Number.isFinite(m.sourceVideoSec) && m.sourceVideoSec >= 0
+        ? { sourceVideoSec: Math.floor(m.sourceVideoSec) }
+        : {}),
+      ...(typeof m.sourceWebUrl === 'string' && m.sourceWebUrl.trim()
+        ? { sourceWebUrl: m.sourceWebUrl.trim() }
+        : {}),
+    });
+  }
+  return out;
+}
+
 export function loadMistakes(): MistakeItem[] {
-  const raw = readJsonFile<MistakeItem[]>(MISTAKES_FILE);
+  const raw = readJsonFile<unknown>(MISTAKES_FILE);
   if (!Array.isArray(raw)) {
     saveMistakes([]);
     return [];
   }
-  return raw;
+  return normalizeMistakesList(raw);
 }
 
 export function saveMistakes(mistakes: MistakeItem[]): void {
-  writeJsonFile(MISTAKES_FILE, mistakes);
+  writeJsonFile(MISTAKES_FILE, normalizeMistakesList(mistakes));
 }
 
 export function loadAiMessages(): AiChatMessage[] {
@@ -666,6 +844,17 @@ export function loadAiMessages(): AiChatMessage[] {
 
 export function saveAiMessages(messages: AiChatMessage[]): void {
   writeJsonFile(AI_CHATS_FILE, messages.slice(-80));
+}
+
+export function loadAiMemory(): AiMemoryData {
+  const raw = readJsonFile<AiMemoryData>(AI_MEMORY_FILE);
+  return normalizeAiMemoryData(raw);
+}
+
+export function saveAiMemory(data: AiMemoryData): AiMemoryData {
+  const clean = normalizeAiMemoryData(data);
+  writeJsonFile(AI_MEMORY_FILE, clean);
+  return clean;
 }
 
 export function loadCustomBoards(): CustomBoardsData {
@@ -688,12 +877,12 @@ function createDefaultNotesWorkspace(): NotesWorkspaceData {
       icon: '✦',
       calloutTone: 'neutral',
       content:
-        '欢迎来到 Notion 风格块级笔记空间：空行按空格或输入 /ai 唤起 AI 自动生成，输入 / 唤起块命令，输入 # / - / [] / > / ``` 瞬时转换块类型，选中文字即可原地 AI 改写或问 AI。',
+        '欢迎来到 Study Studio 块级笔记空间：输入 / 唤起块命令，输入 [[ 关联双链页面，Ctrl+V 直接粘贴截图，输入 /ai 或按 Ctrl+Shift+A 唤起原地 AI 写作，选中文字即可原地改写或问 AI。',
     },
     { id: 'blk_2', type: 'heading2', content: '高效记笔记快捷手势' },
     { id: 'blk_3', type: 'todo', checked: true, content: '输入 / 选择标题、待办、折叠块、提示框、代码块或课程书签' },
     { id: 'blk_4', type: 'todo', checked: false, content: '把鼠标移到块左侧，拖动 ⋮⋮ 随时调整顺序，或点 + 插入新块' },
-    { id: 'blk_5', type: 'todo', checked: false, content: '空行按空格或选中文字点「AI 改写」，原地流式续写、提炼总结或生成折叠回忆卡' },
+    { id: 'blk_5', type: 'todo', checked: false, content: '输入 /ai、按 Ctrl+Shift+A 或选中文字点「AI 改写」，原地流式续写、提炼总结或生成折叠回忆卡' },
     {
       id: 'blk_6',
       type: 'toggle',
@@ -723,31 +912,110 @@ function createDefaultNotesWorkspace(): NotesWorkspaceData {
   return { pages: [welcomePage], activePageId: welcomeId };
 }
 
-export function loadNotesWorkspace(): NotesWorkspaceData {
-  const raw = readJsonFile<Partial<NotesWorkspaceData>>(NOTES_WORKSPACE_FILE);
-  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.pages)) {
-    const def = createDefaultNotesWorkspace();
-    saveNotesWorkspace(def);
-    return def;
+export function normalizeNotesWorkspaceData(raw: unknown): NotesWorkspaceData | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Partial<NotesWorkspaceData>;
+  if (!Array.isArray(obj.pages)) return null;
+  const now = new Date().toISOString();
+  const seenPageIds = new Set<string>();
+  const pages: NotePage[] = [];
+
+  for (let i = 0; i < obj.pages.length; i += 1) {
+    const p = obj.pages[i];
+    if (!p || typeof p !== 'object' || typeof p.id !== 'string' || !p.id.trim()) continue;
+    const id = p.id.trim();
+    if (seenPageIds.has(id)) continue;
+    seenPageIds.add(id);
+
+    const rawBlocks = Array.isArray(p.blocks) ? p.blocks : [];
+    const blocks: NoteBlock[] = rawBlocks
+      .filter((b): b is NoteBlock => Boolean(b && typeof b === 'object' && typeof b.id === 'string'))
+      .map((b) => ({
+        ...b,
+        id: b.id.trim() || `blk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        type: VALID_BLOCK_TYPES.has(b.type) ? b.type : 'paragraph',
+        content: typeof b.content === 'string' ? b.content : '',
+      }));
+
+    if (blocks.length === 0) {
+      blocks.push({ id: `blk_init_${i}_${Date.now().toString(36)}`, type: 'paragraph', content: '' });
+    }
+
+    pages.push({
+      ...p,
+      id,
+      parentId: typeof p.parentId === 'string' && p.parentId.trim() ? p.parentId.trim() : null,
+      title: typeof p.title === 'string' ? p.title : '',
+      icon: typeof p.icon === 'string' && p.icon.trim() ? p.icon : '📝',
+      tags: Array.isArray(p.tags)
+        ? p.tags.filter((tag): tag is string => typeof tag === 'string' && tag.trim().length > 0)
+        : [],
+      blocks,
+      createdAt: typeof p.createdAt === 'string' && p.createdAt.trim() ? p.createdAt : now,
+      updatedAt: typeof p.updatedAt === 'string' && p.updatedAt.trim() ? p.updatedAt : now,
+    });
   }
-  const pages = raw.pages.filter(
-    (p): p is NotePage =>
-      Boolean(p && typeof p === 'object' && typeof p.id === 'string' && Array.isArray(p.blocks)),
-  );
-  if (pages.length === 0) {
-    const def = createDefaultNotesWorkspace();
-    saveNotesWorkspace(def);
-    return def;
-  }
+
+  if (pages.length === 0) return null;
   const activePageId =
-    typeof raw.activePageId === 'string' && pages.some((p) => p.id === raw.activePageId)
-      ? raw.activePageId
+    typeof obj.activePageId === 'string' && pages.some((p) => p.id === obj.activePageId)
+      ? obj.activePageId
       : pages[0].id;
   return { pages, activePageId };
 }
 
+export function loadNotesWorkspace(): NotesWorkspaceData {
+  const raw = readJsonFile<Partial<NotesWorkspaceData>>(NOTES_WORKSPACE_FILE);
+  const normalized = normalizeNotesWorkspaceData(raw);
+  if (!normalized) {
+    const def = createDefaultNotesWorkspace();
+    saveNotesWorkspace(def);
+    return def;
+  }
+  return normalized;
+}
+
 export function saveNotesWorkspace(data: NotesWorkspaceData): void {
-  writeJsonFile(NOTES_WORKSPACE_FILE, data);
+  const normalized = normalizeNotesWorkspaceData(data);
+  if (normalized) {
+    writeJsonFile(NOTES_WORKSPACE_FILE, normalized);
+  }
+}
+
+export function saveNoteImageBuffer(imgBuffer: Buffer, ext = '.png'): string {
+  ensureDataDirs();
+  const safeExt = /^\.(?:png|jpg|jpeg|webp|gif)$/i.test(ext) ? ext.toLowerCase() : '.png';
+  const suffix = crypto.randomBytes(4).toString('hex');
+  const fileName = `note_img_${Date.now()}_${suffix}${safeExt}`;
+  const fullPath = path.join(NOTE_IMAGES_DIR, fileName);
+  fs.writeFileSync(fullPath, imgBuffer);
+  return fileName;
+}
+
+export function saveNoteImageDataUrl(dataUrl: string): string | undefined {
+  const match = /^data:image\/(png|jpeg|jpg|webp|gif);base64,(.+)$/i.exec((dataUrl || '').trim());
+  if (!match) return undefined;
+  try {
+    const mime = match[1].toLowerCase();
+    const ext = mime === 'jpeg' ? '.jpg' : `.${mime}`;
+    const buf = Buffer.from(match[2], 'base64');
+    if (buf.length === 0 || buf.length > 20 * 1024 * 1024) return undefined;
+    return saveNoteImageBuffer(buf, ext);
+  } catch {
+    return undefined;
+  }
+}
+
+export function removeNoteImageFile(fileName: string): void {
+  if (!fileName || fileName.includes('..') || fileName.includes('/') || fileName.includes('\\')) {
+    return;
+  }
+  const fullPath = path.join(NOTE_IMAGES_DIR, fileName);
+  try {
+    if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
+  } catch {
+    // ignore
+  }
 }
 
 export function saveMistakeImageBuffer(pngBuffer: Buffer): string {

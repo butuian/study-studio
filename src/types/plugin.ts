@@ -37,6 +37,7 @@ export type PluginIconId =
   | 'checklist'
   | 'layers'
   | 'bot'
+  | 'brain'
   | 'puzzle'
   | 'terminal'
   | 'clock'

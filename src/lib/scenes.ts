@@ -58,7 +58,7 @@ export const STUDY_SCENES: Record<StudySceneId, SceneMeta> = {
       review: { label: '复盘总结', actionLabel: '开始复盘' },
     },
     reviewPageTitle: '知识复盘与难点库',
-    reviewEmptyHint: '把学习中遇到的难点、灵感或截屏收藏在这里，按 3 → 7 → 14 天节奏自动提醒回顾。',
+    reviewEmptyHint: '把学习中遇到的难点、AI 答疑或笔记 Toggle 折叠卡收进这里，按 FSRS 智能遗忘曲线动态排期复习。',
     recommendedTabs: [
       { title: '灵感与笔记板', kind: 'board', icon: 'notebook', description: '随时记录学习摘录、想法与待办清单' },
       { title: 'Excalidraw 白板', kind: 'web', icon: 'layers', url: 'https://excalidraw.com', description: '画思维导图与知识框架' },
@@ -136,7 +136,7 @@ export const STUDY_SCENES: Record<StudySceneId, SceneMeta> = {
       review: { label: '错题复盘', actionLabel: '去复盘' },
     },
     reviewPageTitle: '错题复盘库',
-    reviewEmptyHint: '在「讲义与习题」框选截题问 AI 会自动收入这里，按 3 → 7 → 14 天艾宾浩斯节奏提醒二刷。',
+    reviewEmptyHint: '在「讲义与习题」框选截题问 AI 或从笔记同步 Toggle 回忆卡，按 FSRS 智能遗忘曲线动态安排二刷。',
     recommendedTabs: [
       { title: '高频考点速记', kind: 'board', icon: 'checklist', description: '考前背诵清单、易混概念与公式备忘' },
     ],
@@ -191,7 +191,7 @@ export const STUDY_SCENES_EN: Record<StudySceneId, SceneMeta> = {
     },
     reviewPageTitle: 'Review & Knowledge Bank',
     reviewEmptyHint:
-      'Collect tricky concepts, questions, or snips here and revisit them automatically on a 3 → 7 → 14 → 30 day spaced-repetition schedule.',
+      'Collect tricky concepts, AI Q&A takeaways, or Toggle recall cards here and review them with dynamic FSRS spaced repetition.',
     recommendedTabs: [
       { title: 'Scratchpad Board', kind: 'board', icon: 'notebook', description: 'Quick ideas, excerpts, and study checklists' },
       { title: 'Excalidraw', kind: 'web', icon: 'layers', url: 'https://excalidraw.com', description: 'Visual diagrams and mind maps' },
@@ -272,7 +272,7 @@ export const STUDY_SCENES_EN: Record<StudySceneId, SceneMeta> = {
     },
     reviewPageTitle: 'Mistake Review Library',
     reviewEmptyHint:
-      'Snip questions inside Docs & PDF to ask AI and archive them here for automatic 3 → 7 → 14 → 30 day Ebbinghaus review.',
+      'Snip questions inside Docs & PDF or sync Toggle recall cards from Notes for dynamic FSRS spaced-repetition review.',
     recommendedTabs: [
       { title: 'High-Yield Sheet', kind: 'board', icon: 'checklist', description: 'Key formulas, edge cases, and exam checklists' },
     ],

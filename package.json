@@ -37,6 +37,7 @@
     "dist:linux": "npm run build && npx --yes electron-builder --linux --config electron-builder.json"
   },
   "dependencies": {
+    "katex": "^0.19.8",
     "lucide-react": "^0.511.0",
     "motion": "^12.12.1",
     "react": "^19.1.0",
@@ -45,6 +46,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.7",
+    "@types/katex": "^0.16.8",
     "@types/node": "^22.15.18",
     "@types/react": "^19.1.4",
     "@types/react-dom": "^19.1.5",

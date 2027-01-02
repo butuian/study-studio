@@ -15,6 +15,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   Bookmark,
   Bot,
+  Brain,
   Check,
   Clock,
   Code2,
@@ -58,6 +59,7 @@ import {
   getLocalizedPluginManifest,
   registerBuiltinPlugins,
 } from '../plugins/builtinPlugins';
+import { InfoHint } from './common/InfoHint';
 
 export type WorkshopTabId = 'plugins' | 'custom-tabs' | 'dsh';
 type VisibleWorkshopTabId = 'plugins' | 'custom-tabs';
@@ -100,6 +102,9 @@ export interface WorkshopModalProps {
   onOpenDshTerminal?: () => void;
   /** 新插件脚手架创建后的额外通知（可选） */
   onPluginScaffolded?: (record: UserPluginRecord) => void | Promise<void>;
+  /** AI 伴学记忆条目数与打开管理面板回调 */
+  aiMemoryCount?: number;
+  onOpenAiMemory?: () => void;
 }
 
 const CATEGORY_LABELS: Record<PluginCategory, { zh: string; en: string }> = {
@@ -115,6 +120,7 @@ const BUILTIN_ICON_MAP: Record<string, LucideIcon> = {
   'custom-boards': NotebookPen,
   'web-embeds': Globe,
   'ai-assistant': Bot,
+  'ai-memory': Brain,
   'timestamp-notes': Clock,
 };
 
@@ -141,6 +147,8 @@ function resolvePluginIcon(manifest: Pick<StudyPluginManifest, 'id' | 'icon'>): 
       return Layers;
     case 'bot':
       return Bot;
+    case 'brain':
+      return Brain;
     case 'clock':
       return Clock;
     case 'video':
@@ -379,6 +387,8 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
   onDeleteUserPlugin,
   onCreateTab,
   onPluginScaffolded,
+  aiMemoryCount,
+  onOpenAiMemory,
 }) => {
   const { isEn, lang, t } = useI18n();
   const webShortcuts = getWebToolPresets(lang);
@@ -687,6 +697,17 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
               <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--ink-primary)]">
                 {t('工作台工坊', 'Workbench Workshop')}
               </h2>
+              <InfoHint
+                title={t('模块化插件工坊说明', 'About Workbench Workshop')}
+                text={t(
+                  '内置扩展一键开关，关闭后立即隐藏界面并停止后台占用；自定义插件直接放在 data/plugins/，保存即热加载，无需重新编译。',
+                  'Toggle built-in extensions with zero overhead when off. Custom HTML widgets in data/plugins/ hot-reload on save.',
+                )}
+                tips={[
+                  t('开启「AI 伴学记忆」可在卡片上直接点「管理记忆」编辑长期画像与偏好', 'Use "Manage Memory" on the AI Study Memory card to curate profile & weak points'),
+                  t('侧边栏所有栏目与插件都支持直接按住上下拖拽排序', 'Drag items in the left sidebar vertically to reorder anytime'),
+                ]}
+              />
             </div>
             <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--ink-muted)]">
               {t(
@@ -812,6 +833,24 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
                             />
                           </div>
                         </div>
+                        {manifest.id === 'ai-memory' && checked && onOpenAiMemory && (
+                          <div className="mt-3 flex items-center justify-between border-t border-[var(--border-subtle)] pt-2.5">
+                            <span className="text-[11px] text-[var(--ink-muted)]">
+                              {t(`已记录 ${aiMemoryCount ?? 0} 条伴学记忆`, `${aiMemoryCount ?? 0} memories saved`)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onOpenAiMemory();
+                              }}
+                              className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 text-[11px] font-medium text-[var(--accent-primary)] hover:opacity-85"
+                            >
+                              <Brain className="h-3 w-3" />
+                              <span>{t('管理记忆', 'Manage Memory')}</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     );
                   })}

@@ -19,565 +19,72 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowDown,
   ArrowUp,
+  BookOpen,
   Bookmark,
   Check,
-  CheckSquare,
   ChevronRight,
   Code2,
   Copy,
   ExternalLink,
   GripVertical,
-  Heading1,
-  Heading2,
-  Heading3,
+  Image as ImageIcon,
   Italic,
-  List,
-  ListOrdered,
-  MessageSquareQuote,
-  Minus,
+  Layers,
+  Link2,
   Pencil,
   Play,
   Plus,
+  RefreshCw,
   Sparkles,
   Strikethrough,
   Trash2,
-  Type,
   Bold,
-  Lightbulb,
   CopyPlus,
+  X,
 } from 'lucide-react';
 import type {
   AiConfig,
-  AppLanguage,
+  MistakeItem,
   NoteBlock,
   NoteBlockType,
-  NoteCalloutTone,
   NotePage,
 } from '../../types/studio';
-import { formatTimecode } from '../../lib/format';
+import { formatTimecode, noteImageUrl, todayIso } from '../../lib/format';
+import { isMistakeDue } from '../../lib/fsrs';
+import { extractWikiLinks } from '../../lib/knowledgeGraph';
 import { POPOVER_ENTER, POPOVER_EXIT } from '../../lib/motion';
-import { getCurrentLanguage, useI18n } from '../../lib/i18n';
+import { useI18n } from '../../lib/i18n';
 import type { NotionAiActionId } from '../../lib/notionAi';
+import { RichContent } from '../common/RichContent';
 import { NotionInlineAiBar, type NotionInlineAiMode } from './NotionInlineAiBar';
+import { WikiLinkPopover, type WikiCandidate } from './WikiLinkPopover';
 
-/* -------------------------------------------------------------------------- */
-/*  Public helpers & catalog                                                  */
-/* -------------------------------------------------------------------------- */
+import {
+  BLOCK_TYPE_CATALOG,
+  CALLOUT_ICONS,
+  CALLOUT_TONES,
+  CODE_LANGUAGES,
+  blocksToMarkdown,
+  createBlockId,
+  createNoteBlock,
+  getBlockTypeCatalog,
+  getCaretVisualMetrics,
+  getSlashAiEntry,
+  isCaretOnFirstVisualLine,
+  isCaretOnLastVisualLine,
+  syncTextareaHeight,
+  type BlockTypeMeta,
+  type SlashMenuEntry,
+} from './blockHelpers';
 
-let blockUidCounter = 0;
-
-export function createBlockId(): string {
-  blockUidCounter = (blockUidCounter + 1) % 100000;
-  return `blk_${Date.now().toString(36)}_${blockUidCounter.toString(36)}_${Math.random()
-    .toString(36)
-    .slice(2, 6)}`;
-}
-
-export function createNoteBlock(
-  type: NoteBlockType = 'paragraph',
-  partial?: Partial<NoteBlock>,
-): NoteBlock {
-  const base: NoteBlock = {
-    id: createBlockId(),
-    type,
-    content: '',
-  };
-  if (type === 'todo') {
-    base.checked = false;
-    base.indent = 0;
-  } else if (type === 'bullet' || type === 'numbered') {
-    base.indent = 0;
-  } else if (type === 'toggle') {
-    base.collapsed = false;
-    base.childrenText = '';
-  } else if (type === 'callout') {
-    base.icon = '💡';
-    base.calloutTone = 'neutral';
-  } else if (type === 'code') {
-    base.language = 'text';
-  }
-  return { ...base, ...partial };
-}
-
-export interface BlockTypeMeta {
-  type: NoteBlockType;
-  label: string;
-  labelEn: string;
-  shortLabel: string;
-  shortLabelEn: string;
-  description: string;
-  descriptionEn: string;
-  shortcut?: string;
-  keywords: string[];
-  icon: React.ComponentType<{ className?: string }>;
-}
-
-export const BLOCK_TYPE_CATALOG: BlockTypeMeta[] = [
-  {
-    type: 'paragraph',
-    label: '正文段落',
-    labelEn: 'Text',
-    shortLabel: '正文',
-    shortLabelEn: 'Text',
-    description: '普通文本，支持行内 Markdown 快捷格式',
-    descriptionEn: 'Plain text with inline Markdown formatting',
-    keywords: ['paragraph', 'text', 'p', 'body', 'plain', '正文', '段落', '文本', 'duanluo'],
-    icon: Type,
-  },
-  {
-    type: 'heading1',
-    label: '一级标题',
-    labelEn: 'Heading 1',
-    shortLabel: 'H1',
-    shortLabelEn: 'H1',
-    description: '28px 醒目大章节标题',
-    descriptionEn: '28px prominent section heading',
-    shortcut: '# ',
-    keywords: ['h1', 'heading1', 'heading', 'title', 'big', '标题', '一级标题', '大标题', 'biaoti'],
-    icon: Heading1,
-  },
-  {
-    type: 'heading2',
-    label: '二级标题',
-    labelEn: 'Heading 2',
-    shortLabel: 'H2',
-    shortLabelEn: 'H2',
-    description: '21px 中级小节标题',
-    descriptionEn: '21px medium subsection heading',
-    shortcut: '## ',
-    keywords: ['h2', 'heading2', 'heading', 'subtitle', 'section', '标题', '二级标题', '小节', 'biaoti'],
-    icon: Heading2,
-  },
-  {
-    type: 'heading3',
-    label: '三级标题',
-    labelEn: 'Heading 3',
-    shortLabel: 'H3',
-    shortLabelEn: 'H3',
-    description: '17px 紧凑知识点标题',
-    descriptionEn: '17px compact topic heading',
-    shortcut: '### ',
-    keywords: ['h3', 'heading3', 'heading', 'subheading', '标题', '三级标题', '小标题', 'biaoti'],
-    icon: Heading3,
-  },
-  {
-    type: 'todo',
-    label: '待办事项',
-    labelEn: 'To-do',
-    shortLabel: '待办',
-    shortLabelEn: 'To-do',
-    description: '可勾选任务项，支持 Tab 缩进',
-    descriptionEn: 'Checkable task item with Tab indentation',
-    shortcut: '[] ',
-    keywords: ['todo', 'to-do', 'task', 'check', 'checkbox', '待办', '任务', '清单', 'daiban'],
-    icon: CheckSquare,
-  },
-  {
-    type: 'bullet',
-    label: '无序列表',
-    labelEn: 'Bulleted list',
-    shortLabel: '无序',
-    shortLabelEn: 'Bullet',
-    description: '圆点要点列表，支持多级缩进',
-    descriptionEn: 'Dot list with multi-level indentation',
-    shortcut: '- ',
-    keywords: ['bullet', 'ul', 'list', 'unordered', '无序', '列表', '要点', '圆点', 'liebiao'],
-    icon: List,
-  },
-  {
-    type: 'numbered',
-    label: '有序列表',
-    labelEn: 'Numbered list',
-    shortLabel: '有序',
-    shortLabelEn: 'Numbered',
-    description: '自动连续编号 1. 2. 3.，支持缩进',
-    descriptionEn: 'Auto-numbered 1. 2. 3. with indentation',
-    shortcut: '1. ',
-    keywords: ['numbered', 'ol', 'order', 'ordered', 'list', '123', '有序', '编号', '步骤', 'bianhao'],
-    icon: ListOrdered,
-  },
-  {
-    type: 'toggle',
-    label: '折叠块',
-    labelEn: 'Toggle',
-    shortLabel: '折叠',
-    shortLabelEn: 'Toggle',
-    description: '收起答案或推导细节，适合主动回忆自测',
-    descriptionEn: 'Collapse answers or derivations for active recall',
-    keywords: ['toggle', 'collapse', 'fold', 'flashcard', 'recall', '折叠', '自测', '展开', '回忆', 'zhedie'],
-    icon: ChevronRight,
-  },
-  {
-    type: 'callout',
-    label: '高亮提示框',
-    labelEn: 'Callout',
-    shortLabel: '提示框',
-    shortLabelEn: 'Callout',
-    description: '带图标与 5 种克制色阶的重点标注',
-    descriptionEn: 'Highlighted note with an icon and 5 muted tones',
-    keywords: ['callout', 'tip', 'note', 'alert', 'highlight', '提示', '高亮', '重点', '结论', 'tishi'],
-    icon: Lightbulb,
-  },
-  {
-    type: 'quote',
-    label: '引用块',
-    labelEn: 'Quote',
-    shortLabel: '引用',
-    shortLabelEn: 'Quote',
-    description: '定理原文、金句摘录或解题思路',
-    descriptionEn: 'Theorem statements, memorable lines, or reasoning',
-    shortcut: '> ',
-    keywords: ['quote', 'blockquote', 'citation', '引用', '摘录', '定理', 'yinyong'],
-    icon: MessageSquareQuote,
-  },
-  {
-    type: 'code',
-    label: '代码块',
-    labelEn: 'Code',
-    shortLabel: '代码',
-    shortLabelEn: 'Code',
-    description: '等宽字体代码或公式片段，支持一键复制',
-    descriptionEn: 'Monospace code or formula with one-click copy',
-    shortcut: '```',
-    keywords: ['code', 'snippet', 'math', 'pre', '代码', '公式', '脚本', 'daima'],
-    icon: Code2,
-  },
-  {
-    type: 'divider',
-    label: '分割线',
-    labelEn: 'Divider',
-    shortLabel: '分割线',
-    shortLabelEn: 'Divider',
-    description: '细腻视觉分隔线，划分逻辑段落',
-    descriptionEn: 'Subtle visual separator between sections',
-    shortcut: '---',
-    keywords: ['divider', 'hr', 'line', 'div', 'separator', '分割', '分隔线', '横线', 'fengexian'],
-    icon: Minus,
-  },
-  {
-    type: 'bookmark',
-    label: '书签 / 时间戳',
-    labelEn: 'Bookmark / Timestamp',
-    shortLabel: '书签',
-    shortLabelEn: 'Bookmark',
-    description: '外部学习链接或放映室课程精准跳转卡',
-    descriptionEn: 'External study link or precise cinema jump card',
-    keywords: ['bookmark', 'book', 'link', 'url', 'video', 'timestamp', '书签', '链接', '时间戳', 'shuqian'],
-    icon: Bookmark,
-  },
-];
-
-/** Returns the block-type catalog with display strings localized for the active language. */
-export function getBlockTypeCatalog(
-  lang: AppLanguage = getCurrentLanguage(),
-): BlockTypeMeta[] {
-  if (lang !== 'en') return BLOCK_TYPE_CATALOG;
-  return BLOCK_TYPE_CATALOG.map((item) => ({
-    ...item,
-    label: item.labelEn,
-    shortLabel: item.shortLabelEn,
-    description: item.descriptionEn,
-  }));
-}
-
-const CODE_LANGUAGES = [
-  { id: 'text', label: 'Plain Text' },
-  { id: 'js', label: 'JavaScript' },
-  { id: 'ts', label: 'TypeScript' },
-  { id: 'python', label: 'Python' },
-  { id: 'sql', label: 'SQL' },
-  { id: 'math', label: 'Math / LaTeX' },
-  { id: 'bash', label: 'Bash / Shell' },
-] as const;
-
-const CALLOUT_ICONS = ['💡', '📌', '⚠️', '✅', '🧠', '📝', '🔥', '🎯', '📐', '💬', '⭐', '🔍'];
-
-const CALLOUT_TONES: Array<{
-  id: NoteCalloutTone;
-  label: string;
-  labelEn: string;
-  shortEn: string;
-  swatch: string;
-  bg: string;
-  border: string;
-}> = [
-  {
-    id: 'neutral',
-    label: '中性灰',
-    labelEn: 'Neutral Gray',
-    shortEn: 'Neutral',
-    swatch: '#7B8494',
-    bg: 'var(--surface-subtle)',
-    border: 'var(--border-subtle)',
-  },
-  {
-    id: 'blue',
-    label: '晴雾蓝',
-    labelEn: 'Misty Blue',
-    shortEn: 'Blue',
-    swatch: '#3B6FD8',
-    bg: 'color-mix(in srgb, var(--accent-primary) 9%, transparent)',
-    border: 'color-mix(in srgb, var(--accent-primary) 22%, transparent)',
-  },
-  {
-    id: 'amber',
-    label: '暖琥珀',
-    labelEn: 'Warm Amber',
-    shortEn: 'Amber',
-    swatch: '#C48332',
-    bg: 'color-mix(in srgb, var(--tone-ochre) 10%, transparent)',
-    border: 'color-mix(in srgb, var(--tone-ochre) 24%, transparent)',
-  },
-  {
-    id: 'sage',
-    label: '松烟绿',
-    labelEn: 'Pine Sage',
-    shortEn: 'Sage',
-    swatch: '#3D8B68',
-    bg: 'color-mix(in srgb, var(--tone-sage) 10%, transparent)',
-    border: 'color-mix(in srgb, var(--tone-sage) 24%, transparent)',
-  },
-  {
-    id: 'rose',
-    label: '浅陶红',
-    labelEn: 'Soft Terracotta',
-    shortEn: 'Rose',
-    swatch: '#C25343',
-    bg: 'color-mix(in srgb, var(--tone-terracotta) 9%, transparent)',
-    border: 'color-mix(in srgb, var(--tone-terracotta) 22%, transparent)',
-  },
-];
-
-/**
- * 导出标准 Markdown：完整支持全部 13 种块类型
- */
-export function blocksToMarkdown(
-  page: NotePage,
-  lang: AppLanguage = getCurrentLanguage(),
-): string {
-  const isEn = lang === 'en';
-  const lines: string[] = [];
-  const title = (page.title || (isEn ? 'Untitled Note' : '未命名笔记')).trim();
-  lines.push(`# ${title}`);
-  if (page.tags.length > 0) {
-    lines.push('');
-    lines.push(
-      isEn
-        ? `> Tags: ${page.tags.map((tag) => `#${tag}`).join(' ')}`
-        : `> 标签：${page.tags.map((tag) => `#${tag}`).join(' ')}`,
-    );
-  }
-  lines.push('');
-
-  const numberCounters: Record<number, number> = {};
-
-  for (const block of page.blocks) {
-    if (block.type !== 'numbered') {
-      Object.keys(numberCounters).forEach((k) => {
-        delete numberCounters[Number(k)];
-      });
-    }
-
-    const indent = Math.max(0, Math.min(3, block.indent ?? 0));
-    const indentPrefix = '  '.repeat(indent);
-
-    switch (block.type) {
-      case 'paragraph':
-        lines.push(block.content);
-        lines.push('');
-        break;
-      case 'heading1':
-        lines.push(`# ${block.content}`);
-        lines.push('');
-        break;
-      case 'heading2':
-        lines.push(`## ${block.content}`);
-        lines.push('');
-        break;
-      case 'heading3':
-        lines.push(`### ${block.content}`);
-        lines.push('');
-        break;
-      case 'todo':
-        lines.push(`${indentPrefix}- [${block.checked ? 'x' : ' '}] ${block.content}`);
-        break;
-      case 'bullet':
-        lines.push(`${indentPrefix}- ${block.content}`);
-        break;
-      case 'numbered': {
-        for (const key of Object.keys(numberCounters)) {
-          if (Number(key) > indent) delete numberCounters[Number(key)];
-        }
-        const nextNum = (numberCounters[indent] ?? 0) + 1;
-        numberCounters[indent] = nextNum;
-        lines.push(`${indentPrefix}${nextNum}. ${block.content}`);
-        break;
-      }
-      case 'toggle': {
-        const summary = block.content || (isEn ? 'Collapsible content' : '折叠内容');
-        const body = (block.childrenText || '').trim();
-        lines.push('<details>');
-        lines.push(`<summary>${summary}</summary>`);
-        lines.push('');
-        if (body) lines.push(body);
-        lines.push('</details>');
-        lines.push('');
-        break;
-      }
-      case 'callout': {
-        const icon = block.icon || '💡';
-        const bodyLines = (block.content || '').split('\n');
-        lines.push(`> ${icon} ${bodyLines[0] ?? ''}`);
-        for (let i = 1; i < bodyLines.length; i += 1) {
-          lines.push(`> ${bodyLines[i]}`);
-        }
-        lines.push('');
-        break;
-      }
-      case 'quote': {
-        const bodyLines = (block.content || '').split('\n');
-        for (const l of bodyLines) {
-          lines.push(`> ${l}`);
-        }
-        lines.push('');
-        break;
-      }
-      case 'code': {
-        const lang = block.language && block.language !== 'text' ? block.language : '';
-        lines.push(`\`\`\`${lang}`);
-        lines.push(block.content);
-        lines.push('```');
-        lines.push('');
-        break;
-      }
-      case 'divider':
-        lines.push('---');
-        lines.push('');
-        break;
-      case 'bookmark': {
-        const timeTag =
-          typeof block.timestampSec === 'number'
-            ? `[${formatTimecode(block.timestampSec)}] `
-            : '';
-        const label =
-          block.content?.trim() || block.url || (isEn ? 'Bookmark' : '书签');
-        if (block.url) {
-          lines.push(`- 🔖 ${timeTag}[${label}](${block.url})`);
-        } else {
-          lines.push(`- 🔖 ${timeTag}${label}`);
-        }
-        lines.push('');
-        break;
-      }
-      default:
-        lines.push(block.content);
-        lines.push('');
-        break;
-    }
-  }
-
-  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
-}
-
-/* -------------------------------------------------------------------------- */
-/*  Textarea measurement & caret line detection helpers                       */
-/* -------------------------------------------------------------------------- */
-
-function syncTextareaHeight(el: HTMLTextAreaElement | null) {
-  if (!el) return;
-  el.style.height = '0px';
-  const next = Math.max(el.scrollHeight, 24);
-  el.style.height = `${next}px`;
-}
-
-function getCaretVisualMetrics(el: HTMLTextAreaElement, pos: number): {
-  top: number;
-  left: number;
-  lineHeight: number;
-  totalHeight: number;
-} {
-  const style = window.getComputedStyle(el);
-  const mirror = document.createElement('div');
-  const props = [
-    'boxSizing',
-    'width',
-    'paddingTop',
-    'paddingRight',
-    'paddingBottom',
-    'paddingLeft',
-    'borderTopWidth',
-    'borderRightWidth',
-    'borderBottomWidth',
-    'borderLeftWidth',
-    'fontFamily',
-    'fontSize',
-    'fontWeight',
-    'fontStyle',
-    'letterSpacing',
-    'lineHeight',
-    'textTransform',
-    'wordBreak',
-    'overflowWrap',
-    'tabSize',
-  ] as const;
-
-  mirror.style.position = 'fixed';
-  mirror.style.top = '-9999px';
-  mirror.style.left = '-9999px';
-  mirror.style.visibility = 'hidden';
-  mirror.style.whiteSpace = 'pre-wrap';
-  mirror.style.pointerEvents = 'none';
-
-  for (const prop of props) {
-    mirror.style[prop] = style[prop];
-  }
-  mirror.style.width = `${el.clientWidth}px`;
-
-  const before = el.value.slice(0, pos);
-  mirror.textContent = before;
-
-  const marker = document.createElement('span');
-  marker.textContent = el.value.slice(pos, pos + 1) || '\u200b';
-  mirror.appendChild(marker);
-
-  document.body.appendChild(mirror);
-  const markerTop = marker.offsetTop;
-  const markerLeft = marker.offsetLeft;
-  const parsedLineHeight =
-    parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5 || 22;
-  const totalHeight = mirror.scrollHeight;
-  document.body.removeChild(mirror);
-
-  return {
-    top: markerTop,
-    left: markerLeft,
-    lineHeight: parsedLineHeight,
-    totalHeight,
-  };
-}
-
-function isCaretOnFirstVisualLine(el: HTMLTextAreaElement): boolean {
-  const pos = el.selectionStart;
-  if (pos === 0) return true;
-  if (!el.value.slice(0, pos).includes('\n') && el.scrollHeight <= 44) {
-    return true;
-  }
-  const paddingTop = parseFloat(window.getComputedStyle(el).paddingTop) || 0;
-  const m = getCaretVisualMetrics(el, pos);
-  return m.top <= paddingTop + m.lineHeight * 0.55;
-}
-
-function isCaretOnLastVisualLine(el: HTMLTextAreaElement): boolean {
-  const pos = el.selectionEnd;
-  if (pos === el.value.length) return true;
-  if (!el.value.slice(pos).includes('\n') && el.scrollHeight <= 44) {
-    return true;
-  }
-  const mCur = getCaretVisualMetrics(el, pos);
-  const mEnd = getCaretVisualMetrics(el, el.value.length);
-  return Math.abs(mEnd.top - mCur.top) < mCur.lineHeight * 0.55;
-}
-
+export {
+  BLOCK_TYPE_CATALOG,
+  blocksToMarkdown,
+  createBlockId,
+  createNoteBlock,
+  getBlockTypeCatalog,
+  type BlockTypeMeta,
+};
 /* -------------------------------------------------------------------------- */
 /*  Editor Props & Handle                                                     */
 /* -------------------------------------------------------------------------- */
@@ -605,79 +112,24 @@ export interface NotionBlockEditorProps {
     action: NotionAiActionId;
     customPrompt?: string;
   } | null;
-}
-
-type SlashMenuEntry =
-  | {
-      kind: 'ai';
-      id: '__notion_ai__';
-      label: string;
-      description: string;
-      shortcut: string;
-      keywords: string[];
-    }
-  | {
-      kind: 'block';
-      meta: BlockTypeMeta;
-    };
-
-const SLASH_AI_ENTRY: Extract<SlashMenuEntry, { kind: 'ai' }> = {
-  kind: 'ai',
-  id: '__notion_ai__',
-  label: 'AI 写作与生成',
-  description: '续写下文、提炼总结、生成折叠回忆卡或自由创作',
-  shortcut: 'Space',
-  keywords: [
-    'ai',
-    'ask',
-    'write',
-    'generate',
-    'continue',
-    '写作',
-    '生成',
-    '续写',
-    '总结',
-    '闪卡',
-    '润色',
-    '翻译',
-    'xiezuo',
-    'shengcheng',
-  ],
-};
-
-const SLASH_AI_ENTRY_EN: Extract<SlashMenuEntry, { kind: 'ai' }> = {
-  kind: 'ai',
-  id: '__notion_ai__',
-  label: 'AI writing & generation',
-  description: 'Continue writing, summarize, create recall flashcards, or draft freely',
-  shortcut: 'Space',
-  keywords: [
-    'ai',
-    'ask',
-    'write',
-    'generate',
-    'continue',
-    'draft',
-    'summary',
-    'flashcards',
-    'polish',
-    'translate',
-    '写作',
-    '生成',
-    '续写',
-    '总结',
-    '闪卡',
-    '润色',
-    '翻译',
-    'xiezuo',
-    'shengcheng',
-  ],
-};
-
-function getSlashAiEntry(
-  lang: AppLanguage = getCurrentLanguage(),
-): Extract<SlashMenuEntry, { kind: 'ai' }> {
-  return lang === 'en' ? SLASH_AI_ENTRY_EN : SLASH_AI_ENTRY;
+  /** 本地媒体服务地址（用于渲染 data/note-images 图片块） */
+  mediaOrigin?: string;
+  /** 全量笔记页列表（供 [[双链]] 实时补全） */
+  allPages?: NotePage[];
+  /** 复盘库卡片列表（供 Toggle 折叠块显示实时 FSRS 复习状态） */
+  mistakes?: MistakeItem[];
+  /** 点击 [[页面名]] 跳转到对应笔记（不存在则新建并打开） */
+  onOpenWikiLink?: (targetTitle: string) => void;
+  /** 将 Toggle 折叠回忆卡一键同步/更新到 FSRS 复盘库，返回关联卡片 ID */
+  onSyncToggleFlashcard?: (block: NoteBlock) => Promise<string | null> | void;
+  /** 点击已关联闪卡状态胶囊直达复盘库 */
+  onJumpToMistake?: (mistakeId: string) => void;
+  /** 粘贴或选择图片时落盘到本地 data/note-images/ */
+  onSaveNoteImage?: (dataUrl: string) => Promise<string | null>;
+  /** 文档字号缩放百分比（90–125），变化时重新对齐全部块高度 */
+  fontScale?: number;
+  /** AI 伴学记忆插件注入的系统背景 */
+  aiMemoryPrompt?: string;
 }
 
 interface InlineAiSession {
@@ -698,6 +150,15 @@ interface SlashMenuState {
   blockId: string;
   /** `/` 在 content 中的起始索引；若通过 `+` 按钮触发则为 null */
   triggerIndex: number | null;
+  query: string;
+  top: number;
+  left: number;
+  selectedIndex: number;
+}
+
+interface WikiMenuState {
+  blockId: string;
+  triggerIndex: number;
   query: string;
   top: number;
   left: number;
@@ -753,15 +214,18 @@ const AutoTextarea: React.FC<AutoTextareaProps> = ({
   ...rest
 }) => {
   const localRef = useRef<HTMLTextAreaElement | null>(null);
+  const inputRefLatest = useRef(inputRef);
+  inputRefLatest.current = inputRef;
+  const lastWidthRef = useRef<number>(0);
 
-  const setRefs = useCallback(
-    (el: HTMLTextAreaElement | null) => {
-      localRef.current = el;
-      inputRef?.(el);
-      if (el) syncTextareaHeight(el);
-    },
-    [inputRef],
-  );
+  const setRefs = useCallback((el: HTMLTextAreaElement | null) => {
+    localRef.current = el;
+    inputRefLatest.current?.(el);
+    if (el) {
+      lastWidthRef.current = el.clientWidth;
+      syncTextareaHeight(el);
+    }
+  }, []);
 
   useEffect(() => {
     syncTextareaHeight(localRef.current);
@@ -770,9 +234,19 @@ const AutoTextarea: React.FC<AutoTextareaProps> = ({
   useEffect(() => {
     const el = localRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => syncTextareaHeight(el));
+    let rafId = 0;
+    const ro = new ResizeObserver(() => {
+      const w = el.clientWidth;
+      if (w <= 0 || w === lastWidthRef.current) return;
+      lastWidthRef.current = w;
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => syncTextareaHeight(el));
+    });
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
   }, []);
 
   return (
@@ -808,6 +282,15 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
   onOpenAiSettings,
   onQuickSaveAiConfig,
   externalAiRequest,
+  mediaOrigin = '',
+  allPages = [],
+  mistakes = [],
+  onOpenWikiLink,
+  onSyncToggleFlashcard,
+  onJumpToMistake,
+  onSaveNoteImage,
+  fontScale = 100,
+  aiMemoryPrompt,
 }) => {
   const { t, lang } = useI18n();
 
@@ -829,9 +312,113 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
 
   // Floating popovers
   const [slashMenu, setSlashMenu] = useState<SlashMenuState | null>(null);
+  const [wikiMenu, setWikiMenu] = useState<WikiMenuState | null>(null);
   const [selectionBubble, setSelectionBubble] = useState<SelectionBubbleState | null>(null);
   const [blockMenu, setBlockMenu] = useState<BlockMenuState | null>(null);
   const [calloutPopover, setCalloutPopover] = useState<CalloutPopoverState | null>(null);
+  const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
+  const [syncingToggleId, setSyncingToggleId] = useState<string | null>(null);
+
+  const mistakeById = useMemo(() => {
+    const map = new Map<string, MistakeItem>();
+    for (const m of mistakes) map.set(m.id, m);
+    return map;
+  }, [mistakes]);
+
+  // 字号/宽度缩放变更后统一重算全部块高度，杜绝文字截断或空白多余
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      textareaRefs.current.forEach((el) => syncTextareaHeight(el));
+      toggleChildRefs.current.forEach((el) => syncTextareaHeight(el));
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [fontScale, pageId]);
+
+  // 已关联 FSRS 闪卡的折叠块，在题面或答案失焦时静默同步更新，不再需要手动点一次同步
+  const autoSyncLinkedToggle = useCallback(
+    (blockId: string) => {
+      if (!onSyncToggleFlashcard) return;
+      const latest = blocksRef.current.find((b) => b.id === blockId);
+      if (!latest || latest.type !== 'toggle' || !latest.mistakeId) return;
+      const linked = mistakeById.get(latest.mistakeId);
+      if (!linked) return;
+      const nextTitle = latest.content.trim();
+      const nextAnswer = (latest.childrenText ?? '').trim();
+      if (!nextTitle) return;
+      if (linked.title === nextTitle && (linked.answer ?? '') === nextAnswer) return;
+      void onSyncToggleFlashcard(latest);
+    },
+    [mistakeById, onSyncToggleFlashcard],
+  );
+
+  const wikiCandidates = useMemo<WikiCandidate[]>(() => {
+    if (!wikiMenu) return [];
+    const q = wikiMenu.query.trim().toLowerCase();
+    const matched: WikiCandidate[] = allPages
+      .filter((p) => p.id !== pageId)
+      .filter((p) => !q || (p.title || '').toLowerCase().includes(q))
+      .slice(0, 8)
+      .map((p) => ({
+        id: p.id,
+        title: p.title || t('无标题页面', 'Untitled'),
+        icon: p.icon || '📝',
+      }));
+    const exactExists = allPages.some(
+      (p) => (p.title || '').trim().toLowerCase() === q && q.length > 0,
+    );
+    if (wikiMenu.query.trim() && !exactExists) {
+      matched.push({
+        id: `__create__:${wikiMenu.query.trim()}`,
+        title: wikiMenu.query.trim(),
+        icon: '➕',
+        isCreate: true,
+      });
+    }
+    return matched;
+  }, [allPages, pageId, t, wikiMenu]);
+
+  const openWikiMenuForBlock = useCallback(
+    (blockId: string, triggerIndex: number, query: string) => {
+      const el = textareaRefs.current.get(blockId) ?? rowRefs.current.get(blockId);
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const top = Math.min(window.innerHeight - 250, Math.max(16, rect.bottom + 4));
+      const left = Math.min(window.innerWidth - 290, Math.max(16, rect.left));
+      setWikiMenu({ blockId, triggerIndex, query, top, left, selectedIndex: 0 });
+    },
+    [],
+  );
+
+  const applyWikiSelection = useCallback(
+    (candidate: WikiCandidate) => {
+      if (!wikiMenu) return;
+      const targetBlock = blocksRef.current.find((b) => b.id === wikiMenu.blockId);
+      if (!targetBlock) {
+        setWikiMenu(null);
+        return;
+      }
+      const ta = textareaRefs.current.get(wikiMenu.blockId);
+      const caret = ta ? ta.selectionStart : targetBlock.content.length;
+      const before = targetBlock.content.slice(0, wikiMenu.triggerIndex);
+      const after = targetBlock.content.slice(caret);
+      const inserted = `[[${candidate.title}]]`;
+      const nextVal = `${before}${inserted}${after}`;
+      const nextCaret = before.length + inserted.length;
+      setWikiMenu(null);
+      const nextBlocks = blocksRef.current.map((b) =>
+        b.id === targetBlock.id ? { ...b, content: nextVal } : b,
+      );
+      onChange(nextBlocks);
+      requestAnimationFrame(() => {
+        const inputEl = textareaRefs.current.get(targetBlock.id);
+        if (inputEl) {
+          inputEl.focus();
+          inputEl.setSelectionRange(nextCaret, nextCaret);
+        }
+      });
+    },
+    [onChange, wikiMenu],
+  );
 
   // Inline Notion AI state
   const [inlineAi, setInlineAi] = useState<InlineAiSession | null>(null);
@@ -867,6 +454,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
         lastTypingTime: 0,
       };
       setSlashMenu(null);
+      setWikiMenu(null);
       setSelectionBubble(null);
       setBlockMenu(null);
       setCalloutPopover(null);
@@ -1035,6 +623,9 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
       if (slashMenu && !target.closest('[data-notion-slash-menu]')) {
         setSlashMenu(null);
       }
+      if (wikiMenu && !target.closest('[data-notion-wikilink-menu]')) {
+        setWikiMenu(null);
+      }
       if (blockMenu && !target.closest('[data-notion-block-menu]')) {
         setBlockMenu(null);
       }
@@ -1054,7 +645,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
     };
     window.addEventListener('mousedown', handlePointerDown);
     return () => window.removeEventListener('mousedown', handlePointerDown);
-  }, [blockMenu, calloutPopover, selectedDividerId, selectionBubble, slashMenu]);
+  }, [blockMenu, calloutPopover, selectedDividerId, selectionBubble, slashMenu, wikiMenu]);
 
   // Compute numbered list indices cleanly per indent level
   const numberedMap = useMemo(() => {
@@ -1585,13 +1176,35 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
       // 2. Persist text change
       updateBlock(block.id, { content: nextVal }, { coalesce: true });
 
-      // 3. Slash command menu tracking (disabled inside code blocks)
+      // 3. Slash command & [[wiki-link]] tracking (disabled inside code blocks)
       if (block.type === 'code') {
         if (slashMenu?.blockId === block.id) setSlashMenu(null);
+        if (wikiMenu?.blockId === block.id) setWikiMenu(null);
         return;
       }
 
       const beforeCaret = nextVal.slice(0, caret);
+
+      // 3a. [[Wiki-link]] autocomplete trigger
+      const wikiMatch = beforeCaret.match(/\[\[([^\]\n]*)$/);
+      if (wikiMatch) {
+        const wQuery = wikiMatch[1] ?? '';
+        const wTriggerIndex = beforeCaret.length - wQuery.length - 2;
+        if (slashMenu?.blockId === block.id) setSlashMenu(null);
+        if (wikiMenu && wikiMenu.blockId === block.id) {
+          setWikiMenu((prev) =>
+            prev
+              ? { ...prev, triggerIndex: wTriggerIndex, query: wQuery, selectedIndex: 0 }
+              : null,
+          );
+        } else {
+          openWikiMenuForBlock(block.id, wTriggerIndex, wQuery);
+        }
+        return;
+      } else if (wikiMenu && wikiMenu.blockId === block.id) {
+        setWikiMenu(null);
+      }
+
       const slashMatch = beforeCaret.match(/(^|\s)\/([^\s/]*)$/);
       if (slashMatch) {
         const query = slashMatch[2] ?? '';
@@ -1623,8 +1236,10 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
       convertBlockType,
       focusBlockCaret,
       openSlashMenuForBlock,
+      openWikiMenuForBlock,
       slashMenu,
       updateBlock,
+      wikiMenu,
     ],
   );
 
@@ -1743,6 +1358,46 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
 
       const el = e.currentTarget;
 
+      // 0.5 [[Wiki-link]] autocomplete keyboard navigation
+      if (wikiMenu && wikiMenu.blockId === block.id) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          if (wikiCandidates.length > 0) {
+            setWikiMenu((prev) =>
+              prev ? { ...prev, selectedIndex: (prev.selectedIndex + 1) % wikiCandidates.length } : null,
+            );
+          }
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (wikiCandidates.length > 0) {
+            setWikiMenu((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    selectedIndex:
+                      (prev.selectedIndex - 1 + wikiCandidates.length) % wikiCandidates.length,
+                  }
+                : null,
+            );
+          }
+          return;
+        }
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          const chosen = wikiCandidates[wikiMenu.selectedIndex];
+          if (chosen) applyWikiSelection(chosen);
+          else setWikiMenu(null);
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setWikiMenu(null);
+          return;
+        }
+      }
+
       // 1. Slash menu keyboard navigation
       if (slashMenu && slashMenu.blockId === block.id) {
         if (e.key === 'ArrowDown') {
@@ -1792,17 +1447,8 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
         }
       }
 
-      // 1.5 Empty paragraph + Space -> summon Native Notion AI inline bar
-      if (
-        e.key === ' ' &&
-        !e.ctrlKey &&
-        !e.metaKey &&
-        !e.altKey &&
-        !e.shiftKey &&
-        !slashMenu &&
-        block.type === 'paragraph' &&
-        block.content === ''
-      ) {
+      // 1.5 Explicit Ctrl/Cmd+Shift+A -> summon Native Notion AI inline bar (never hijack Spacebar)
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         openInlineAi({
           anchorBlockId: block.id,
@@ -1931,7 +1577,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
             return;
           }
 
-          if (prev.type === 'bookmark') {
+          if (prev.type === 'bookmark' || prev.type === 'image') {
             if (block.content === '') {
               const next = cur.filter((b) => b.id !== block.id);
               commitBlocks(next);
@@ -1983,6 +1629,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
     },
     [
       applySlashSelection,
+      applyWikiSelection,
       commitBlocks,
       convertBlockType,
       filteredSlashItems,
@@ -1990,6 +1637,8 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
       openInlineAi,
       slashMenu,
       updateBlock,
+      wikiCandidates,
+      wikiMenu,
     ],
   );
 
@@ -2146,10 +1795,62 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
     ? blocks.find((b) => b.id === calloutPopover.blockId) ?? null
     : null;
 
+  const handleEditorPaste = useCallback(
+    (e: React.ClipboardEvent<HTMLDivElement>) => {
+      if (!onSaveNoteImage) return;
+      const items = Array.from(e.clipboardData?.items ?? []);
+      const imgItem = items.find((item) => item.type.startsWith('image/'));
+      if (!imgItem) return;
+      const file = imgItem.getAsFile();
+      if (!file) return;
+      e.preventDefault();
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+        if (!dataUrl) return;
+        void onSaveNoteImage(dataUrl).then((savedFile) => {
+          if (!savedFile) return;
+          const imgBlock = createNoteBlock('image', {
+            imageFile: savedFile,
+            imageCaption: '',
+          });
+          const cur = blocksRef.current;
+          const anchorIdx = focusedBlockId
+            ? cur.findIndex((b) => b.id === focusedBlockId)
+            : cur.length - 1;
+          const insertAt = anchorIdx >= 0 ? anchorIdx + 1 : cur.length;
+          const next = [...cur];
+          next.splice(insertAt, 0, imgBlock);
+          commitBlocks(next);
+        });
+      };
+      reader.readAsDataURL(file);
+    },
+    [commitBlocks, focusedBlockId, onSaveNoteImage],
+  );
+
+  const handleImageFilePicked = useCallback(
+    (blockId: string, file: File | undefined) => {
+      if (!file || !onSaveNoteImage) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+        if (!dataUrl) return;
+        void onSaveNoteImage(dataUrl).then((savedFile) => {
+          if (!savedFile) return;
+          updateBlock(blockId, { imageFile: savedFile });
+        });
+      };
+      reader.readAsDataURL(file);
+    },
+    [onSaveNoteImage, updateBlock],
+  );
+
   return (
     <div
       ref={containerRef}
       onKeyDown={handleContainerKeyDown}
+      onPaste={handleEditorPaste}
       className="relative flex flex-col gap-[3px] pl-11"
     >
       {blocks.map((block, idx) => {
@@ -2275,12 +1976,12 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                     placeholder={
                       isFocused || blocks.length === 1
                         ? t(
-                            "输入文字，按 / 唤起命令，按 空格 唤起 AI",
-                            "Type '/' for commands, or press 'Space' for AI...",
+                            "输入文字，按 / 唤起命令，输入 [[ 关联双链",
+                            "Type '/' for commands or '[[' to link notes...",
                           )
                         : ''
                     }
-                    className="text-[14.5px] leading-[1.72] text-[var(--ink-primary)]"
+                    className="text-[calc(14.5px*var(--note-scale,1))] leading-[1.72] text-[var(--ink-primary)]"
                   />
                 </div>
               )}
@@ -2310,7 +2011,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                       updateSelectionBubble(block.id, 'content', e.currentTarget)
                     }
                     placeholder={t('一级标题', 'Heading 1')}
-                    className="text-[28px] font-bold leading-[1.28] tracking-[-0.025em] text-[var(--ink-primary)]"
+                    className="text-[calc(28px*var(--note-scale,1))] font-bold leading-[1.28] tracking-[-0.025em] text-[var(--ink-primary)]"
                   />
                 </div>
               )}
@@ -2340,7 +2041,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                       updateSelectionBubble(block.id, 'content', e.currentTarget)
                     }
                     placeholder={t('二级标题', 'Heading 2')}
-                    className="text-[21px] font-semibold leading-[1.35] tracking-[-0.018em] text-[var(--ink-primary)]"
+                    className="text-[calc(21px*var(--note-scale,1))] font-semibold leading-[1.35] tracking-[-0.018em] text-[var(--ink-primary)]"
                   />
                 </div>
               )}
@@ -2370,7 +2071,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                       updateSelectionBubble(block.id, 'content', e.currentTarget)
                     }
                     placeholder={t('三级标题', 'Heading 3')}
-                    className="text-[17px] font-semibold leading-[1.42] tracking-[-0.012em] text-[var(--ink-primary)]"
+                    className="text-[calc(17px*var(--note-scale,1))] font-semibold leading-[1.42] tracking-[-0.012em] text-[var(--ink-primary)]"
                   />
                 </div>
               )}
@@ -2421,7 +2122,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                       updateSelectionBubble(block.id, 'content', e.currentTarget)
                     }
                     placeholder={t('待办事项…', 'To-do...')}
-                    className={`text-[14.5px] leading-[1.72] transition-opacity duration-150 ${
+                    className={`text-[calc(14.5px*var(--note-scale,1))] leading-[1.72] transition-opacity duration-150 ${
                       block.checked
                         ? 'line-through text-[var(--ink-muted)] opacity-75'
                         : 'text-[var(--ink-primary)]'
@@ -2458,7 +2159,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                       updateSelectionBubble(block.id, 'content', e.currentTarget)
                     }
                     placeholder={t('列表条目…', 'List item...')}
-                    className="text-[14.5px] leading-[1.72] text-[var(--ink-primary)]"
+                    className="text-[calc(14.5px*var(--note-scale,1))] leading-[1.72] text-[var(--ink-primary)]"
                   />
                 </div>
               )}
@@ -2491,7 +2192,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                       updateSelectionBubble(block.id, 'content', e.currentTarget)
                     }
                     placeholder={t('编号条目…', 'Numbered item...')}
-                    className="text-[14.5px] leading-[1.72] text-[var(--ink-primary)]"
+                    className="text-[calc(14.5px*var(--note-scale,1))] leading-[1.72] text-[var(--ink-primary)]"
                   />
                 </div>
               )}
@@ -2527,9 +2228,10 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                       value={block.content}
                       onValueChange={(v) => handleTextChange(block, v)}
                       onFocus={() => setFocusedBlockId(block.id)}
-                      onBlur={() =>
-                        setFocusedBlockId((prev) => (prev === block.id ? null : prev))
-                      }
+                      onBlur={() => {
+                        setFocusedBlockId((prev) => (prev === block.id ? null : prev));
+                        autoSyncLinkedToggle(block.id);
+                      }}
                       onKeyDown={(e) => handleBlockKeyDown(block, idx, e)}
                       onSelect={(e) =>
                         updateSelectionBubble(block.id, 'content', e.currentTarget)
@@ -2541,8 +2243,105 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                         updateSelectionBubble(block.id, 'content', e.currentTarget)
                       }
                       placeholder={t('折叠问题…', 'Toggle question...')}
-                      className="text-[14.5px] font-medium leading-[1.7] text-[var(--ink-primary)]"
+                      className="text-[calc(14.5px*var(--note-scale,1))] font-medium leading-[1.7] text-[var(--ink-primary)]"
                     />
+                    {/* Toggle ↔ FSRS Flashcard Sync Pill */}
+                    {(onSyncToggleFlashcard || onJumpToMistake) &&
+                      (() => {
+                        const linkedCard = block.mistakeId
+                          ? mistakeById.get(block.mistakeId)
+                          : undefined;
+                        const today = todayIso();
+                        const due = linkedCard ? isMistakeDue(linkedCard, today) : false;
+                        const isSyncing = syncingToggleId === block.id;
+                        const needsContentSync = Boolean(
+                          linkedCard &&
+                            (linkedCard.title !== block.content.trim() ||
+                              (linkedCard.answer ?? '') !== (block.childrenText ?? '').trim()),
+                        );
+
+                        return (
+                          <div className="mt-[2px] flex shrink-0 items-center gap-1">
+                            {linkedCard ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => onJumpToMistake?.(linkedCard.id)}
+                                  className="pressable inline-flex h-5.5 cursor-pointer items-center gap-1 rounded-full px-2 text-[10.5px] font-medium transition-opacity hover:opacity-85"
+                                  style={{
+                                    backgroundColor: due
+                                      ? 'var(--m3-danger-soft)'
+                                      : linkedCard.mastered
+                                        ? 'color-mix(in srgb, var(--tone-sage) 16%, transparent)'
+                                        : 'var(--accent-soft)',
+                                    color: due
+                                      ? 'var(--m3-danger)'
+                                      : linkedCard.mastered
+                                        ? 'var(--tone-sage)'
+                                        : 'var(--accent-primary)',
+                                  }}
+                                  title={t(
+                                    '已关联 FSRS 闪卡，点击去复盘库查看或刷卡',
+                                    'Linked FSRS flashcard — click to open in Review Deck',
+                                  )}
+                                >
+                                  <Layers className="h-2.5 w-2.5" />
+                                  <span>
+                                    {due
+                                      ? t('待复习', 'Due')
+                                      : linkedCard.mastered
+                                        ? t('已掌握', 'Mastered')
+                                        : linkedCard.nextReviewDate.slice(5)}
+                                  </span>
+                                </button>
+                                {needsContentSync && onSyncToggleFlashcard && (
+                                  <button
+                                    type="button"
+                                    disabled={isSyncing}
+                                    onClick={() => {
+                                      setSyncingToggleId(block.id);
+                                      void Promise.resolve(onSyncToggleFlashcard(block)).finally(
+                                        () => setSyncingToggleId(null),
+                                      );
+                                    }}
+                                    className="pressable flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                                    title={t('同步修改到已关联闪卡', 'Sync edits to linked flashcard')}
+                                  >
+                                    <RefreshCw
+                                      className={`h-2.5 w-2.5 ${isSyncing ? 'animate-spin' : ''}`}
+                                    />
+                                  </button>
+                                )}
+                              </>
+                            ) : (
+                              onSyncToggleFlashcard && (
+                                <button
+                                  type="button"
+                                  disabled={isSyncing || !block.content.trim()}
+                                  onClick={() => {
+                                    setSyncingToggleId(block.id);
+                                    void Promise.resolve(onSyncToggleFlashcard(block))
+                                      .then((createdId) => {
+                                        if (typeof createdId === 'string' && createdId) {
+                                          updateBlock(block.id, { mistakeId: createdId });
+                                        }
+                                      })
+                                      .finally(() => setSyncingToggleId(null));
+                                  }}
+                                  className="pressable inline-flex h-5.5 cursor-pointer items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2 text-[10.5px] text-[var(--ink-muted)] opacity-0 transition-all group-hover/block:opacity-100 hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] disabled:opacity-30"
+                                  title={t(
+                                    '一键加入 FSRS 闪卡复盘队列（正面=标题，背面=折叠内容）',
+                                    'Add to FSRS flashcard deck (front = heading, back = toggle body)',
+                                  )}
+                                >
+                                  <Layers className="h-2.5 w-2.5" />
+                                  <span>{t('+ 闪卡', '+ Card')}</span>
+                                </button>
+                              )
+                            )}
+                          </div>
+                        );
+                      })()}
                   </div>
 
                   <AnimatePresence initial={false}>
@@ -2564,6 +2363,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                             onValueChange={(v) =>
                               updateBlock(block.id, { childrenText: v }, { coalesce: true })
                             }
+                            onBlur={() => autoSyncLinkedToggle(block.id)}
                             onSelect={(e) =>
                               updateSelectionBubble(
                                 block.id,
@@ -2586,7 +2386,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                               )
                             }
                             placeholder={t('隐藏答案…', 'Hidden answer...')}
-                            className="text-[13.5px] leading-[1.68] text-[var(--ink-secondary)]"
+                            className="text-[calc(13.5px*var(--note-scale,1))] leading-[1.68] text-[var(--ink-secondary)]"
                           />
                         </div>
                       </motion.div>
@@ -2650,7 +2450,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                           '写下核心结论、易错提醒或公式要点…',
                           'Write the key takeaway, a common pitfall, or a formula...',
                         )}
-                        className="text-[14px] leading-[1.68] text-[var(--ink-primary)]"
+                        className="text-[calc(14px*var(--note-scale,1))] leading-[1.68] text-[var(--ink-primary)]"
                       />
 
                       {/* Quick hover tone dots */}
@@ -2708,7 +2508,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                       '输入引用、定理原文或思考摘录…',
                       'Enter a quote, theorem statement, or reflection...',
                     )}
-                    className="text-[14.5px] leading-[1.72] text-[var(--ink-secondary)]"
+                    className="text-[calc(14.5px*var(--note-scale,1))] leading-[1.72] text-[var(--ink-secondary)]"
                   />
                 </div>
               )}
@@ -2780,7 +2580,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                         '输入代码、命令或数学公式（Enter 换行，Tab 缩进）…',
                         'Enter code, a command, or a math formula (Enter for newline, Tab to indent)...',
                       )}
-                      className="font-mono text-[12.5px] leading-[1.68] text-[var(--ink-primary)]"
+                      className="font-mono text-[calc(12.5px*var(--note-scale,1))] leading-[1.68] text-[var(--ink-primary)]"
                     />
                   </div>
                 </div>
@@ -2896,7 +2696,18 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                       className="notion-surface card-hover group/bm flex cursor-pointer items-center justify-between gap-3 rounded-[11px] px-3.5 py-2.5"
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-3">
-                        {typeof block.timestampSec === 'number' ? (
+                        {block.bookId ? (
+                          <span
+                            className="inline-flex shrink-0 items-center gap-1 rounded-[7px] px-2 py-1 font-mono text-[11px] font-semibold tabular-nums"
+                            style={{
+                              backgroundColor: 'color-mix(in srgb, var(--tone-ochre) 16%, transparent)',
+                              color: 'var(--tone-ochre)',
+                            }}
+                          >
+                            <BookOpen className="h-3 w-3" />
+                            <span>PDF · P.{block.pdfPage ?? 1}</span>
+                          </span>
+                        ) : typeof block.timestampSec === 'number' ? (
                           <span
                             className="inline-flex shrink-0 items-center gap-1 rounded-[7px] px-2 py-1 font-mono text-[11.5px] font-semibold tabular-nums"
                             style={{
@@ -2916,13 +2727,16 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-[13.5px] font-medium text-[var(--ink-primary)]">
                             {block.content ||
+                              block.bookTitle ||
                               block.url ||
                               t('未命名书签（点击右侧编辑）', 'Untitled bookmark (edit on the right)')}
                           </div>
-                          {(block.url || block.videoId) && (
+                          {(block.bookTitle || block.url || block.videoId) && (
                             <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--ink-muted)]">
-                              {block.url ||
-                                t(`本地视频 · ${block.videoId}`, `Local video · ${block.videoId}`)}
+                              {block.bookId
+                                ? `${block.bookTitle || 'PDF'} · ${t(`第 ${block.pdfPage ?? 1} 页`, `Page ${block.pdfPage ?? 1}`)}`
+                                : block.url ||
+                                  t(`本地视频 · ${block.videoId}`, `Local video · ${block.videoId}`)}
                             </div>
                           )}
                         </div>
@@ -2942,9 +2756,11 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                         </button>
                         <span className="inline-flex h-7 items-center gap-1 rounded-[7px] bg-[var(--surface-subtle)] px-2 text-[11px] font-medium text-[var(--ink-secondary)] group-hover/bm:text-[var(--ink-primary)]">
                           <span>
-                            {typeof block.timestampSec === 'number'
-                              ? t('直达放映室', 'Jump to Cinema')
-                              : t('打开', 'Open')}
+                            {block.bookId
+                              ? t('直达 PDF', 'Jump to PDF')
+                              : typeof block.timestampSec === 'number'
+                                ? t('直达放映室', 'Jump to Cinema')
+                                : t('打开', 'Open')}
                           </span>
                           <ExternalLink className="h-3 w-3" />
                         </span>
@@ -2953,6 +2769,107 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                   )}
                 </div>
               )}
+
+              {/* 14. Image Block (Ctrl+V pasted or uploaded local asset) */}
+              {block.type === 'image' && (() => {
+                const imgSrc = noteImageUrl(mediaOrigin, block.imageFile);
+                return (
+                  <div className="my-2">
+                    {imgSrc ? (
+                      <div className="notion-surface group/img overflow-hidden rounded-[12px] p-2">
+                        <div className="relative flex justify-center overflow-hidden rounded-[8px] bg-[var(--surface-base)]">
+                          <img
+                            src={imgSrc}
+                            alt={block.imageCaption || t('笔记图片', 'Note image')}
+                            onClick={() => setLightboxImageUrl(imgSrc)}
+                            className="max-h-[420px] max-w-full cursor-zoom-in rounded-[8px] object-contain"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => deleteBlock(block.id)}
+                            className="pressable absolute top-2 right-2 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white opacity-0 transition-opacity group-hover/img:opacity-100 hover:bg-black/75"
+                            title={t('删除图片块', 'Delete image block')}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <input
+                          value={block.imageCaption ?? ''}
+                          onChange={(e) =>
+                            updateBlock(block.id, { imageCaption: e.target.value }, { coalesce: true })
+                          }
+                          placeholder={t('添加图片说明（可选）…', 'Add a caption (optional)…')}
+                          className="selectable mt-1.5 w-full bg-transparent px-1 text-center text-[11.5px] text-[var(--ink-muted)] outline-none placeholder:text-[var(--ink-muted)]/60"
+                        />
+                      </div>
+                    ) : (
+                      <label className="notion-surface flex cursor-pointer items-center justify-center gap-2 rounded-[12px] border border-dashed border-[var(--border-strong)] px-4 py-6 text-[12.5px] text-[var(--ink-muted)] transition-colors hover:text-[var(--ink-primary)]">
+                        <ImageIcon className="h-4 w-4" />
+                        <span>
+                          {t(
+                            '点击选择本地图片，或在任意位置按 Ctrl+V 直接粘贴截图',
+                            'Click to choose an image, or press Ctrl+V anywhere to paste a screenshot',
+                          )}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          className="hidden"
+                          onChange={(e) => handleImageFilePicked(block.id, e.target.files?.[0])}
+                        />
+                      </label>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Inline Rendered Strip: KaTeX formulas ($...$ / $$...$$) + clickable [[WikiLinks]] */}
+              {block.type !== 'code' &&
+                block.type !== 'divider' &&
+                block.type !== 'bookmark' &&
+                block.type !== 'image' &&
+                (() => {
+                  const combinedText =
+                    block.type === 'toggle' && !block.collapsed && block.childrenText
+                      ? `${block.content}\n${block.childrenText}`
+                      : block.content;
+                  const hasMath =
+                    /\$\$([\s\S]+?)\$\$|\$(?!\s)([^$\n]+?)(?<!\s)\$|\\\((.+?)\\\)|\\\[([\s\S]+?)\\\]/.test(
+                      combinedText,
+                    );
+                  const wikiLinks = extractWikiLinks(combinedText);
+                  if (!hasMath && wikiLinks.length === 0) return null;
+
+                  return (
+                    <div className="mt-1 space-y-1">
+                      {hasMath && (
+                        <div className="rounded-[9px] border border-[var(--border-subtle)] bg-[var(--surface-base)]/75 px-3 py-1.5 text-[13px] text-[var(--ink-primary)]">
+                          <RichContent
+                            text={combinedText}
+                            compact
+                            onWikiLinkClick={onOpenWikiLink}
+                          />
+                        </div>
+                      )}
+                      {!hasMath && wikiLinks.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {wikiLinks.map((wl, wIdx) => (
+                            <button
+                              key={`${wl.target}_${wIdx}`}
+                              type="button"
+                              onClick={() => onOpenWikiLink?.(wl.target)}
+                              className="pressable inline-flex cursor-pointer items-center gap-1 rounded-[6px] bg-[var(--accent-soft)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--accent-primary)] transition-opacity hover:opacity-80"
+                              title={t(`打开双链页：${wl.target}`, `Open linked note: ${wl.target}`)}
+                            >
+                              <Link2 className="h-3 w-3" />
+                              <span>{wl.alias || wl.target}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
             </div>
 
             {/* Monochrome Drop Indicator Line (After) */}
@@ -2995,6 +2912,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
                   onOpenAiSettings={onOpenAiSettings}
                   onQuickSaveAiConfig={onQuickSaveAiConfig}
                   onSendToSidebar={onAskAi}
+                  aiMemoryPrompt={aiMemoryPrompt}
                 />
               )}
             </AnimatePresence>
@@ -3466,6 +3384,46 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* [[Wiki-Link]] Page Autocomplete Popover */}
+      <AnimatePresence>
+        {wikiMenu && (
+          <WikiLinkPopover
+            top={wikiMenu.top}
+            left={wikiMenu.left}
+            query={wikiMenu.query}
+            candidates={wikiCandidates}
+            activeIndex={Math.min(wikiMenu.selectedIndex, Math.max(0, wikiCandidates.length - 1))}
+            onHoverIndex={(idx) =>
+              setWikiMenu((prev) => (prev ? { ...prev, selectedIndex: idx } : null))
+            }
+            onSelect={applyWikiSelection}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Image Lightbox Preview */}
+      {lightboxImageUrl && (
+        <div
+          className="fixed inset-0 z-[55] flex items-center justify-center bg-black/75 p-6 backdrop-blur-[2px]"
+          onClick={() => setLightboxImageUrl(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxImageUrl(null)}
+            className="pressable absolute top-5 right-5 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+            aria-label={t('关闭预览', 'Close preview')}
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={lightboxImageUrl}
+            alt={t('大图预览', 'Image preview')}
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[88vh] max-w-[92vw] rounded-[12px] object-contain shadow-2xl"
+          />
+        </div>
+      )}
     </div>
   );
 };

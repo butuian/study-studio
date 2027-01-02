@@ -9,9 +9,11 @@
 
 import type {
   AiChatMessage,
+  AiMemoryData,
   AskAiPayload,
   BiliCoursePreview,
   BiliScheduleImportOptions,
+  CaptureSourceItem,
   CatalogData,
   CustomBoardCard,
   CustomBoardsData,
@@ -46,6 +48,7 @@ export interface StudyApi {
   saveCustomBoard(tabId: string, cards: CustomBoardCard[]): Promise<CustomBoardsData>;
   loadNotesWorkspace(): Promise<NotesWorkspaceData>;
   saveNotesWorkspace(data: NotesWorkspaceData): Promise<NotesWorkspaceData>;
+  saveNoteImage(dataUrl: string): Promise<string | null>;
   exportNoteMarkdown(title: string, markdown: string): Promise<{ savedPath: string } | null>;
   resolveBiliCourse(urlOrBvid: string): Promise<BiliCoursePreview>;
   importBiliCourseSchedule(options: BiliScheduleImportOptions): Promise<ScheduleData>;
@@ -95,7 +98,10 @@ export interface StudyApi {
   ): Promise<MistakeItem[]>;
   updateMistake(id: string, patch: Partial<MistakeItem>): Promise<MistakeItem[]>;
   deleteMistake(id: string): Promise<MistakeItem[]>;
+  deleteMistakesBatch(ids: string[]): Promise<MistakeItem[]>;
   saveAiMessages(messages: AiChatMessage[]): Promise<void>;
+  loadAiMemory(): Promise<AiMemoryData>;
+  saveAiMemory(data: AiMemoryData): Promise<AiMemoryData>;
   openExternalFile(filePath: string): Promise<void>;
   openDataFolder(): Promise<void>;
   prepareAskAi(payload: AskAiPayload): Promise<{
@@ -106,10 +112,20 @@ export interface StudyApi {
     contextPreview: string;
   }>;
   setClipboardText(text: string): Promise<void>;
+  readClipboardText(): Promise<string>;
   restoreClipboard(): Promise<void>;
-  windowControl(action: 'minimize' | 'maximize' | 'close'): Promise<void>;
-  getWindowState(): Promise<{ isMaximized: boolean }>;
-  onWindowStateChange(listener: (state: { isMaximized: boolean }) => void): () => void;
+  listCaptureSources(): Promise<CaptureSourceItem[]>;
+  captureSourceImage(sourceId: string): Promise<string | null>;
+  windowControl(
+    action: 'minimize' | 'maximize' | 'close' | 'toggle-fullscreen' | 'enter-fullscreen' | 'exit-fullscreen' | 'focus-main',
+  ): Promise<void>;
+  getWindowState(): Promise<{ isMaximized: boolean; isFullScreen: boolean }>;
+  onWindowStateChange(
+    listener: (state: { isMaximized: boolean; isFullScreen: boolean }) => void,
+  ): () => void;
+  onGuestShortcut(
+    listener: (action: 'capture' | 'toggle-ai' | 'command-palette' | 'toggle-quick-note' | 'escape') => void,
+  ): () => void;
   onScheduleExternalUpdate(listener: (payload: { schedule: ScheduleData; config: StudioConfig }) => void): () => void;
 }
 

@@ -17,6 +17,7 @@ import {
   ExternalLink,
   FilePlus2,
   FolderPlus,
+  NotebookPen,
   PlayCircle,
   Scissors,
   Square,
@@ -47,6 +48,11 @@ export interface StudyReaderViewProps {
   onOpenImportFiles: () => void;
   onJumpToVideo: (unitId: string) => void;
   onSavePdfPage?: (bookId: string, page: number) => void;
+  /** 一键把当前 PDF 页码锚点插入笔记工作区，支持点击精准回跳 */
+  onSavePageToNote?: (input: { bookId: string; bookTitle: string; page: number }) => void;
+  /** 把框选截题图直接贴进当前笔记 */
+  onSaveRegionCaptureToNote?: (rect: { x: number; y: number; width: number; height: number }, meta: { bookId?: string; bookTitle?: string; page?: number }) => void;
+  onOpenWindowCapture?: () => void;
   onAskAi: (payload: AskAiPayload) => void;
   onOpenExternal: (filePath: string) => void;
   onPickFolders: () => void;
@@ -92,6 +98,9 @@ export function StudyReaderView({
   onOpenImportFiles,
   onJumpToVideo,
   onSavePdfPage,
+  onSavePageToNote,
+  onSaveRegionCaptureToNote,
+  onOpenWindowCapture,
   onAskAi,
   onOpenExternal,
   onPickFolders,
@@ -124,8 +133,27 @@ export function StudyReaderView({
     setPageInput(String(saved));
   }, [primaryBook?.id, progress.pdfPages]);
 
+  // 修复同书精准跳页：外部带 pdfPage + jumpNonce 跳转进来时，哪怕本书已打开也强制翻到目标页
+  const [explicitPageOverride, setExplicitPageOverride] = useState<{
+    bookId: string;
+    page: number;
+  } | null>(null);
+  useEffect(() => {
+    if (!primaryBook || !target?.pdfPage) return;
+    if (target.primaryBookId && target.primaryBookId !== primaryBook.id) return;
+    const pg = Math.max(1, Math.floor(target.pdfPage));
+    setPageInput(String(pg));
+    setExplicitPageOverride({ bookId: primaryBook.id, page: pg });
+    onSavePdfPage?.(primaryBook.id, pg);
+    setJumpSeq((s) => s + 1);
+  }, [onSavePdfPage, primaryBook?.id, target?.jumpNonce, target?.pdfPage, target?.primaryBookId]);
+
   /** 把「此刻在读哪本书、第几页」上报给全局学习上下文（供插件与 DSH 联动感知） */
-  const primaryPage = primaryBook ? (progress.pdfPages[primaryBook.id] ?? 1) : 1;
+  const primaryPage = primaryBook
+    ? explicitPageOverride?.bookId === primaryBook.id
+      ? explicitPageOverride.page
+      : (progress.pdfPages[primaryBook.id] ?? 1)
+    : 1;
   useEffect(() => {
     if (!isVisible || !primaryBook) return;
     setActivePdf({
@@ -228,6 +256,7 @@ export function StudyReaderView({
                 e.preventDefault();
                 const pg = Math.max(1, Math.floor(Number(pageInput) || 1));
                 setPageInput(String(pg));
+                setExplicitPageOverride({ bookId: primaryBook.id, page: pg });
                 onSavePdfPage(primaryBook.id, pg);
                 setJumpSeq((s) => s + 1);
               }}
@@ -258,6 +287,28 @@ export function StudyReaderView({
                 {t('记页', 'Save Page')}
               </button>
             </form>
+          )}
+
+          {primaryBook && onSavePageToNote && (
+            <button
+              type="button"
+              onClick={() => {
+                const pg = Math.max(1, Math.floor(Number(pageInput) || primaryPage || 1));
+                onSavePageToNote({
+                  bookId: primaryBook.id,
+                  bookTitle: primaryBook.title,
+                  page: pg,
+                });
+              }}
+              className="pressable soft-pill-inset inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium text-[var(--ink-primary)]"
+              title={t(
+                '把当前 PDF 页码存成可回跳锚点写入当前笔记',
+                'Insert a clickable PDF page anchor into the active note',
+              )}
+            >
+              <NotebookPen className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+              <span>{t('记页入笔记', 'Pin to Note')}</span>
+            </button>
           )}
 
           {target?.unitId && (
@@ -331,7 +382,7 @@ export function StudyReaderView({
             <iframe
               key={`${primaryBook.id}_${jumpSeq}`}
               title={primaryBook.title}
-              src={pdfFileUrl(mediaOrigin, primaryBook.path, progress.pdfPages[primaryBook.id])}
+              src={pdfFileUrl(mediaOrigin, primaryBook.path, primaryPage)}
               className="h-full w-full border-0"
             />
           </div>
@@ -353,8 +404,24 @@ export function StudyReaderView({
       <RegionCaptureOverlay
         active={captureActive}
         onCancel={() => setCaptureActive(false)}
+        onSwitchToWindowPicker={
+          onOpenWindowCapture
+            ? () => {
+                setCaptureActive(false);
+                onOpenWindowCapture();
+              }
+            : undefined
+        }
         onConfirm={(rect, action) => {
           setCaptureActive(false);
+          if (action === 'note' && onSaveRegionCaptureToNote) {
+            onSaveRegionCaptureToNote(rect, {
+              bookId: primaryBook?.id,
+              bookTitle: primaryBook?.title,
+              page: primaryPage,
+            });
+            return;
+          }
           const docTitle = primaryBook?.title ?? t('本地资料', 'Local document');
           onAskAi({
             contextText:
@@ -370,14 +437,17 @@ export function StudyReaderView({
             captureRect: rect,
             saveToMistake: {
               title: primaryBook
-                ? t(`${primaryBook.title} · 截题`, `${primaryBook.title} · Snip`)
+                ? t(`${primaryBook.title} · P.${primaryPage} 截题`, `${primaryBook.title} · P.${primaryPage} Snip`)
                 : t('截题笔记', 'Snip Note'),
               stage: primaryBook?.stage ?? 'foundation',
               category: primaryBook?.categoryName ?? t('综合', 'General'),
               unitLabel: primaryBook?.title ?? '',
               source: '讲义例题',
               tags: [primaryBook?.categoryName ?? t('截题', 'Snip')],
-              note: t('来自资料阅读器框选截题', 'Captured from the PDF reader'),
+              note: t(`来自《${docTitle}》第 ${primaryPage} 页框选截题`, `Captured from ${docTitle}, Page ${primaryPage}`),
+              cardKind: 'mistake',
+              sourceBookId: primaryBook?.id,
+              sourcePdfPage: primaryPage,
             },
           });
         }}

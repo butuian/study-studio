@@ -16,8 +16,10 @@ import { motion, useReducedMotion } from 'motion/react';
 import {
   ArrowUp,
   Bot,
+  Brain,
   CalendarPlus,
   Check,
+  ClipboardPaste,
   Code2,
   Copy,
   FileUp,
@@ -25,6 +27,9 @@ import {
   Globe,
   Image as ImageIcon,
   KeyRound,
+  Layers,
+  Loader2,
+  NotebookPen,
   PanelRightClose,
   RefreshCw,
   Settings,
@@ -37,6 +42,7 @@ import { toast } from 'sonner';
 import type {
   AiChatMessage,
   AiConfig,
+  AiMemoryData,
   AiProviderPreset,
   CatalogData,
   ScheduleData,
@@ -50,9 +56,16 @@ import {
   extractStudyPlanJson,
   streamOpenAiCompatibleChat,
 } from '../lib/aiProviders';
+import {
+  buildAiMemoryPromptBlock,
+  extractMemoryCandidateFromText,
+  upsertAiMemoryItem,
+} from '../lib/aiMemory';
 import { useI18n } from '../lib/i18n';
 import { canUseInlineApi, formatNotionAiError } from '../lib/notionAi';
 import { SPRING_DRAWER } from '../lib/motion';
+import { RichContent } from './common/RichContent';
+import { InfoHint } from './common/InfoHint';
 
 export interface AiAutoInjection {
   id: string;
@@ -91,6 +104,26 @@ export interface AiDrawerProps {
   onOpenDataFolder: () => void;
   pendingInjection: AiAutoInjection | null;
   onInjectionConsumed: (id: string) => void;
+  /** 将 AI 问答一键精简提炼写入笔记工作区（支持 API 回复与网页版剪贴板） */
+  onDistillToNotes?: (input: {
+    question: string;
+    answer: string;
+    targetMode: 'active' | 'ai-inbox';
+  }) => Promise<void> | void;
+  /** 将 AI 问答直接存入 FSRS 主动回忆闪卡 */
+  onSaveQaFlashcard?: (input: { question: string; answer: string }) => Promise<void> | void;
+  /** 点击 AI 回复里的 [[双链]] 直接跳到对应笔记 */
+  onWikiLinkClick?: (targetTitle: string) => void;
+  /** 当前笔记页标题（用于提示沉淀落点） */
+  activeNoteTitle?: string;
+  /** 官方内置插件 ai-memory 是否开启 */
+  aiMemoryEnabled?: boolean;
+  /** AI 伴学长期记忆库 */
+  aiMemory?: AiMemoryData;
+  /** 保存更新后的长期记忆 */
+  onSaveAiMemory?: (next: AiMemoryData) => Promise<void> | void;
+  /** 打开记忆管理弹窗 */
+  onOpenMemoryModal?: () => void;
   /** @deprecated 兼容保留 */
   dshBridgeEnabled?: boolean;
   /** @deprecated 兼容保留 */
@@ -174,6 +207,14 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
   onOpenDataFolder,
   pendingInjection,
   onInjectionConsumed,
+  onDistillToNotes,
+  onSaveQaFlashcard,
+  onWikiLinkClick,
+  activeNoteTitle,
+  aiMemoryEnabled = false,
+  aiMemory,
+  onSaveAiMemory,
+  onOpenMemoryModal,
 }) => {
   const { isEn, lang, t } = useI18n();
   const reduceMotion = useReducedMotion();
@@ -200,6 +241,107 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
   );
   const [quickApiKey, setQuickApiKey] = useState('');
   const [savingQuickKey, setSavingQuickKey] = useState(false);
+  const [distillTarget, setDistillTarget] = useState<'active' | 'ai-inbox'>('active');
+  const [distillingKey, setDistillingKey] = useState<string | null>(null);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [webCaptureOpen, setWebCaptureOpen] = useState(false);
+  const [webCaptureQuestion, setWebCaptureQuestion] = useState('');
+  const [webCaptureAnswer, setWebCaptureAnswer] = useState('');
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  const findPrecedingUserQuestion = useCallback(
+    (assistantIdx: number): string => {
+      for (let k = assistantIdx - 1; k >= 0; k -= 1) {
+        if (messages[k]?.role === 'user' && messages[k].content.trim()) {
+          return messages[k].content.trim();
+        }
+      }
+      return '';
+    },
+    [messages],
+  );
+
+  const handleDistillSingle = async (msgId: string, question: string, answer: string) => {
+    if (!onDistillToNotes || distillingKey) return;
+    setDistillingKey(msgId);
+    try {
+      await onDistillToNotes({ question, answer, targetMode: distillTarget });
+    } finally {
+      setDistillingKey(null);
+    }
+  };
+
+  const handleDistillThread = async () => {
+    if (!onDistillToNotes || distillingKey || messages.length === 0) return;
+    const recent = messages.slice(-8);
+    const firstUser = recent.find((m) => m.role === 'user')?.content.trim() || '';
+    const transcript = recent
+      .map((m) => `${m.role === 'user' ? '问：' : '答：'}${m.content.trim()}`)
+      .join('\n\n');
+    setDistillingKey('__thread__');
+    try {
+      await onDistillToNotes({
+        question: firstUser,
+        answer: transcript,
+        targetMode: distillTarget,
+      });
+    } finally {
+      setDistillingKey(null);
+    }
+  };
+
+  const handleClipboardDistill = async () => {
+    if (!onDistillToNotes || distillingKey) return;
+    let clip = '';
+    try {
+      clip = (await window.study.readClipboardText()).trim();
+    } catch {
+      clip = '';
+    }
+    if (!clip) {
+      setWebCaptureOpen(true);
+      toast(
+        t(
+          '剪贴板为空：请在网页 AI 里点复制回答，或直接在下方粘贴',
+          'Clipboard is empty: copy an AI reply or paste it below',
+        ),
+      );
+      return;
+    }
+    setDistillingKey('__clipboard__');
+    try {
+      await onDistillToNotes({
+        question: webCaptureQuestion.trim(),
+        answer: clip,
+        targetMode: distillTarget,
+      });
+      setWebCaptureQuestion('');
+    } finally {
+      setDistillingKey(null);
+    }
+  };
+
+  const handleManualWebDistill = async () => {
+    if (!onDistillToNotes || distillingKey || !webCaptureAnswer.trim()) return;
+    setDistillingKey('__web_manual__');
+    try {
+      await onDistillToNotes({
+        question: webCaptureQuestion.trim(),
+        answer: webCaptureAnswer.trim(),
+        targetMode: distillTarget,
+      });
+      setWebCaptureQuestion('');
+      setWebCaptureAnswer('');
+      setWebCaptureOpen(false);
+    } finally {
+      setDistillingKey(null);
+    }
+  };
 
   const cloudPresets = AI_PROVIDER_PRESETS.filter(
     (p) => p.region !== 'local' && p.id !== 'custom',
@@ -342,9 +484,14 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
       let accumulated = '';
 
       try {
+        const memoryBlock =
+          aiMemoryEnabled && aiMemory && aiMemory.items.length > 0
+            ? buildAiMemoryPromptBlock(aiMemory.items, content, 1200, lang)
+            : '';
         const full = await streamOpenAiCompatibleChat({
           ai,
           messages: nextHistory,
+          extraSystemPrompt: memoryBlock || undefined,
           signal: controller.signal,
           onDelta: (chunk) => {
             accumulated += chunk;
@@ -395,8 +542,44 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
         setStreamingReply('');
       }
     },
-    [ai, draftImage, inputText, isEn, lang, messages, onSaveMessages, streaming, t],
+    [ai, aiMemory, aiMemoryEnabled, draftImage, inputText, isEn, lang, messages, onSaveMessages, streaming, t],
   );
+
+  const handleRememberMessage = useCallback(
+    async (rawText: string, role: 'user' | 'assistant') => {
+      if (!aiMemory || !onSaveAiMemory) return;
+      const candidate = extractMemoryCandidateFromText(rawText, role);
+      if (!candidate.content) return;
+      const { data, deduplicated } = upsertAiMemoryItem(aiMemory, {
+        category: candidate.category,
+        content: candidate.content,
+        source: 'chat',
+      });
+      await onSaveAiMemory(data);
+      toast.success(
+        deduplicated
+          ? t('该条记忆已存在，已刷新时效', 'Memory already exists — refreshed')
+          : t('已记入 AI 伴学记忆', 'Saved to AI Study Memory'),
+        onOpenMemoryModal
+          ? {
+              action: {
+                label: t('管理', 'Manage'),
+                onClick: onOpenMemoryModal,
+              },
+            }
+          : undefined,
+      );
+    },
+    [aiMemory, onOpenMemoryModal, onSaveAiMemory, t],
+  );
+
+  const handleCopyMemoryContext = useCallback(async () => {
+    if (!aiMemory || aiMemory.items.length === 0) return;
+    const block = buildAiMemoryPromptBlock(aiMemory.items, '', 1400, lang);
+    if (!block) return;
+    await window.study.setClipboardText(block);
+    toast.success(t('已复制伴学记忆背景，可直接粘贴给网页 AI', 'Copied study memory context for web AI'));
+  }, [aiMemory, lang, t]);
 
   const handleStopStream = () => {
     abortRef.current?.abort();
@@ -531,6 +714,31 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {aiMemoryEnabled && onOpenMemoryModal && (
+            <button
+              type="button"
+              onClick={onOpenMemoryModal}
+              className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-[var(--surface-subtle)] px-2 text-[11px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              title={t('查看与管理 AI 伴学长期记忆（可在工作台工坊关闭）', 'Manage AI Study Memory (toggleable in Workshop)')}
+            >
+              <Brain className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+              <span className="tabular-nums">
+                {t('记忆', 'Mem')}
+                {(aiMemory?.items.length ?? 0) > 0 ? ` ${aiMemory!.items.length}` : ''}
+              </span>
+            </button>
+          )}
+          <InfoHint
+            title={t('AI 伴学抽屉说明', 'AI Companion Tips')}
+            text={t(
+              '支持免 Key 网页版（豆包/DeepSeek）与任意 OpenAI 兼容 API。回答可一键精简沉淀进块级笔记或 FSRS 闪卡。',
+              'Supports web AI (no API key) and OpenAI-compatible APIs. Distill replies straight into notes or FSRS cards.',
+            )}
+            tips={[
+              t('开启「AI 伴学记忆」插件后，提问会自动携带最相关的学习画像与薄弱点', 'With AI Study Memory enabled, relevant profile & weak spots are injected automatically'),
+              t('Ctrl+J 随时展开/收起本侧栏', 'Press Ctrl+J anytime to toggle this drawer'),
+            ]}
+          />
           <button
             type="button"
             onClick={() => void onPickPlanFile()}
@@ -540,10 +748,33 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
             <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
 
+          {ai.mode === 'api' && messages.length > 0 && onDistillToNotes && (
+            <button
+              type="button"
+              disabled={distillingKey !== null || streaming}
+              onClick={() => void handleDistillThread()}
+              className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-[var(--accent-soft)] px-2 text-[11px] font-medium text-[var(--accent-primary)] transition-opacity hover:opacity-85 disabled:opacity-45"
+              title={t(
+                '把本轮问答精简提炼成结构化要点 + 回忆卡写入笔记',
+                'Distill this conversation into concise notes + recall flashcards',
+              )}
+            >
+              {distillingKey === '__thread__' ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <NotebookPen className="h-3 w-3" />
+              )}
+              <span>{t('总结入笔记', 'Save Summary')}</span>
+            </button>
+          )}
+
           {ai.mode === 'api' && messages.length > 0 && (
             <button
               type="button"
-              onClick={() => onSaveMessages([])}
+              onClick={() => {
+                abortRef.current?.abort();
+                onSaveMessages([]);
+              }}
               className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
               title={t('清空对话记录', 'Clear chat history')}
             >
@@ -735,18 +966,21 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                 )
               )}
 
-              {messages.map((msg) => {
+              {messages.map((msg, msgIdx) => {
                 const planJson =
                   msg.role === 'assistant' ? extractStudyPlanJson(msg.content) : null;
+                const pairedQuestion =
+                  msg.role === 'assistant' ? findPrecedingUserQuestion(msgIdx) : '';
+                const isDistillingThis = distillingKey === msg.id;
                 return (
                   <div
                     key={msg.id}
-                    className={`flex flex-col gap-1.5 ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
+                    className={`group flex flex-col gap-1.5 ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
                   >
                     <div
-                      className={`selectable max-w-[92%] rounded-[14px] px-3.5 py-2.5 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words ${
+                      className={`selectable max-w-[94%] rounded-[14px] px-3.5 py-2.5 text-[12.5px] leading-relaxed break-words ${
                         msg.role === 'user'
-                          ? 'bg-[var(--sidebar-active)] text-[var(--ink-primary)]'
+                          ? 'whitespace-pre-wrap bg-[var(--sidebar-active)] text-[var(--ink-primary)]'
                           : 'border border-[var(--border-subtle)] bg-[var(--surface-solid)] text-[var(--ink-primary)]'
                       }`}
                     >
@@ -757,8 +991,100 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                           className="mb-2 max-h-44 rounded-[8px] border border-[var(--border-subtle)] object-contain"
                         />
                       )}
-                      {msg.content}
+                      {msg.role === 'assistant' ? (
+                        <RichContent
+                          text={msg.content}
+                          compact
+                          onWikiLinkClick={onWikiLinkClick}
+                        />
+                      ) : (
+                        msg.content
+                      )}
                     </div>
+
+                    {msg.role === 'assistant' && !streaming && (
+                      <div className="flex flex-wrap items-center gap-1.5 pl-0.5">
+                        {onDistillToNotes && (
+                          <button
+                            type="button"
+                            disabled={distillingKey !== null}
+                            onClick={() =>
+                              void handleDistillSingle(msg.id, pairedQuestion, msg.content)
+                            }
+                            className="pressable inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2.5 text-[11px] font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] disabled:opacity-45"
+                            title={
+                              distillTarget === 'active'
+                                ? t(
+                                    `精简提炼要点与回忆卡，追加到当前笔记「${activeNoteTitle || '当前页'}」`,
+                                    `Distill takeaways & flashcard into "${activeNoteTitle || 'Active Note'}"`,
+                                  )
+                                : t(
+                                    '精简提炼要点与回忆卡，追加到「AI 答疑复盘」专页',
+                                    'Distill takeaways & flashcard into "AI Q&A Review Notes"',
+                                  )
+                            }
+                          >
+                            {isDistillingThis ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <NotebookPen className="h-3 w-3" />
+                            )}
+                            <span>
+                              {isDistillingThis
+                                ? t('提炼中…', 'Distilling…')
+                                : t('精简入笔记', 'Distill to Note')}
+                            </span>
+                          </button>
+                        )}
+
+                        {onSaveQaFlashcard && (
+                          <button
+                            type="button"
+                            disabled={distillingKey !== null}
+                            onClick={() =>
+                              void onSaveQaFlashcard({
+                                question: pairedQuestion,
+                                answer: msg.content,
+                              })
+                            }
+                            className="pressable inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2.5 text-[11px] text-[var(--ink-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)] disabled:opacity-45"
+                            title={t('直接生成 FSRS 主动回忆闪卡', 'Save directly as an FSRS flashcard')}
+                          >
+                            <Layers className="h-3 w-3" />
+                            <span>{t('存闪卡', 'Flashcard')}</span>
+                          </button>
+                        )}
+
+                        {aiMemoryEnabled && aiMemory && onSaveAiMemory && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRememberMessage(msg.content, 'assistant')}
+                            className="pressable inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2.5 text-[11px] text-[var(--ink-muted)] transition-colors hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+                            title={t('提炼一条长期记忆，后续对话自动记住', 'Save a durable memory for future chats')}
+                          >
+                            <Brain className="h-3 w-3" />
+                            <span>{t('记入记忆', 'Remember')}</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void window.study.setClipboardText(msg.content);
+                            setCopiedMsgId(msg.id);
+                            window.setTimeout(() => setCopiedMsgId(null), 1400);
+                          }}
+                          className="pressable inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-full px-2 text-[11px] text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+                          title={t('复制全文', 'Copy reply')}
+                        >
+                          {copiedMsgId === msg.id ? (
+                            <Check className="h-3 w-3 text-[var(--tone-sage)]" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                        </button>
+                      </div>
+                    )}
 
                     {planJson && (
                       <button
@@ -781,8 +1107,12 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
 
               {streaming && (
                 <div className="flex flex-col items-start gap-1.5">
-                  <div className="selectable max-w-[92%] rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3.5 py-2.5 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words text-[var(--ink-primary)]">
-                    {streamingReply || t('正在思考…', 'Thinking…')}
+                  <div className="selectable max-w-[94%] rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3.5 py-2.5 text-[12.5px] leading-relaxed break-words text-[var(--ink-primary)]">
+                    {streamingReply ? (
+                      <RichContent text={streamingReply} compact />
+                    ) : (
+                      <span className="text-[var(--ink-muted)]">{t('正在思考…', 'Thinking…')}</span>
+                    )}
                   </div>
                 </div>
               )}
@@ -793,6 +1123,38 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
               className="shrink-0 border-t p-3"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
+              {onDistillToNotes && (
+                <div className="mb-2 flex items-center justify-between gap-2 text-[11px] text-[var(--ink-muted)]">
+                  <span>{t('沉淀目标：', 'Save notes to:')}</span>
+                  <div className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-subtle)] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setDistillTarget('active')}
+                      className={`cursor-pointer rounded-full px-2 py-0.5 text-[10.5px] transition-colors ${
+                        distillTarget === 'active'
+                          ? 'bg-[var(--surface-solid)] font-medium text-[var(--ink-primary)]'
+                          : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                      }`}
+                    >
+                      {activeNoteTitle
+                        ? t(`当前页 · ${activeNoteTitle.slice(0, 10)}`, `Active · ${activeNoteTitle.slice(0, 10)}`)
+                        : t('当前笔记页', 'Active Note')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDistillTarget('ai-inbox')}
+                      className={`cursor-pointer rounded-full px-2 py-0.5 text-[10.5px] transition-colors ${
+                        distillTarget === 'ai-inbox'
+                          ? 'bg-[var(--surface-solid)] font-medium text-[var(--ink-primary)]'
+                          : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                      }`}
+                    >
+                      {t('AI 复盘页', 'AI Review Page')}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {draftImage && (
                 <div className="mb-2 flex items-center gap-2 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-1.5">
                   <img
@@ -820,6 +1182,7 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
                       void handleSendApiMessage();
@@ -891,6 +1254,36 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
               </div>
 
               <div className="flex items-center gap-1">
+                {onDistillToNotes && (
+                  <button
+                    type="button"
+                    disabled={distillingKey !== null}
+                    onClick={() => void handleClipboardDistill()}
+                    className="pressable inline-flex h-6 cursor-pointer items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 text-[10.5px] font-medium text-[var(--accent-primary)] transition-opacity hover:opacity-85 disabled:opacity-45"
+                    title={t(
+                      '在网页 AI 里复制回答后，点此一键精简提炼写入笔记',
+                      'Copy a reply from the web AI, then click to distill and save it to your notes',
+                    )}
+                  >
+                    {distillingKey === '__clipboard__' ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <ClipboardPaste className="h-3 w-3" />
+                    )}
+                    <span>{t('剪贴板入笔记', 'Clip to Note')}</span>
+                  </button>
+                )}
+                {aiMemoryEnabled && (aiMemory?.items.length ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyMemoryContext()}
+                    className="pressable soft-pill-inset inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2 text-[10.5px]"
+                    title={t('复制你的 AI 伴学记忆背景，粘贴给网页版 AI', 'Copy study memory context to paste into web AI')}
+                  >
+                    <Brain className="h-3 w-3 text-[var(--accent-primary)]" />
+                    <span>{t('带记忆背景', 'Copy Memory')}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void handleCopyAgentPrompt()}
@@ -917,6 +1310,51 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
                 </button>
               </div>
             </div>
+
+            {webCaptureOpen && onDistillToNotes && (
+              <div
+                className="shrink-0 space-y-2 border-b p-2.5"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--surface-base)',
+                }}
+              >
+                <div className="flex items-center justify-between text-[11px] font-medium text-[var(--ink-primary)]">
+                  <span>{t('粘贴网页 AI 回答 → 精简入笔记', 'Paste Web AI Reply → Distill to Note')}</span>
+                  <button
+                    type="button"
+                    onClick={() => setWebCaptureOpen(false)}
+                    className="cursor-pointer text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <input
+                  value={webCaptureQuestion}
+                  onChange={(e) => setWebCaptureQuestion(e.target.value)}
+                  placeholder={t('你的问题标题（可选）', 'Question topic (optional)')}
+                  className="selectable h-7.5 w-full rounded-[8px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2.5 text-[11.5px] text-[var(--ink-primary)] outline-none"
+                />
+                <textarea
+                  rows={3}
+                  value={webCaptureAnswer}
+                  onChange={(e) => setWebCaptureAnswer(e.target.value)}
+                  placeholder={t('粘贴 AI 回答内容…', 'Paste the AI reply here…')}
+                  className="selectable w-full resize-none rounded-[8px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] p-2 text-[11.5px] text-[var(--ink-primary)] outline-none"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={!webCaptureAnswer.trim() || distillingKey !== null}
+                    onClick={() => void handleManualWebDistill()}
+                    className="cta-pill pressable inline-flex h-7 cursor-pointer items-center gap-1 px-3 text-[11px] disabled:opacity-45"
+                  >
+                    <NotebookPen className="h-3 w-3" />
+                    <span>{t('精简写入笔记', 'Distill & Save')}</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="relative min-h-0 flex-1">
               {isDragging && <div className="absolute inset-0 z-20 cursor-col-resize" />}

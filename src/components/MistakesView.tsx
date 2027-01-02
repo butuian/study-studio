@@ -1,34 +1,62 @@
 /**
  * ============================================================================
- * [PART P13e · Ebbinghaus Mistake Bank]  MistakesView.tsx
+ * [PART P13e · FSRS Spaced Repetition & Mistake Review Deck]  MistakesView.tsx
  * ----------------------------------------------------------------------------
- * 职责：错题与薄弱知识点复盘库（支持截题预览、搜索、标签筛选、3->7->14 天复盘推进、
- *       以及一键发给右侧通用 AI 助手二次讲解）。
+ * 职责：融合 FSRS 动态间隔重复、沉浸式主动回忆刷卡、Toggle 笔记闪卡双向联动
+ *       与全向溯源跳转（原笔记块 / PDF 精准页码 / 视频秒数）的复盘中枢。
  * ============================================================================
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
-  CheckCircle2,
+  ArrowUpRight,
+  BookOpen,
+  Check,
+  CheckSquare,
+  ChevronDown,
+  FileText,
+  Layers,
+  Play,
   Plus,
   Search,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import type {
+  FsrsRating,
   MistakeItem,
+  MistakeJumpSignal,
   MistakeSource,
   MistakesFilterTab,
+  ReviewCardKind,
   StageId,
   StudySceneId,
 } from '../types/studio';
 import type { NewMistakeInput } from '../hooks/useStudioData';
-import { formatDateShort, getStageMeta, mistakeImageUrl, todayIso } from '../lib/format';
+import {
+  formatDateShort,
+  formatTimecode,
+  getStageMeta,
+  mistakeImageUrl,
+  todayIso,
+} from '../lib/format';
+import {
+  applyFsrsReviewToMistake,
+  computeCardRetentionPercent,
+  formatFsrsInterval,
+  getFsrsRatingMeta,
+  isMistakeDue,
+  previewFsrsIntervals,
+} from '../lib/fsrs';
 import { getSceneMeta } from '../lib/scenes';
 import { POPOVER_ENTER, VIEW_SWAP_TRANSITION } from '../lib/motion';
 import { useI18n } from '../lib/i18n';
+import { InfoHint } from './common/InfoHint';
+import { RichContent } from './common/RichContent';
+import { FsrsReviewModal } from './mistakes/FsrsReviewModal';
 
 export interface MistakesViewProps {
   mediaOrigin: string;
@@ -38,12 +66,17 @@ export interface MistakesViewProps {
   onAddMistake: (item: NewMistakeInput) => void;
   onUpdateMistake: (id: string, patch: Partial<MistakeItem>) => void;
   onDeleteMistake: (id: string) => void;
+  onDeleteMistakesBatch?: (ids: string[]) => void;
   onAskAi: (text: string) => void;
+  onJumpToNote?: (pageId: string, blockId?: string) => void;
+  onJumpToPdf?: (bookId: string, page?: number) => void;
+  onJumpToVideo?: (target: { videoId?: string; webUrl?: string; seekSec?: number }) => void;
+  onWikiLinkClick?: (title: string) => void;
+  focusMistakeSignal?: MistakeJumpSignal | null;
 }
 
 const SOURCES: MistakeSource[] = ['课后练习', '专题刷题', '真题/模拟', '讲义例题', '其他'];
 
-/** 内置错题来源的英文显示名（底层仍保存稳定的中文枚举值以兼容既有数据与 DSH 桥接） */
 const SOURCE_LABELS_EN: Record<MistakeSource, string> = {
   '课后练习': 'Post-Class Practice',
   '专题刷题': 'Topic Drills',
@@ -56,14 +89,6 @@ function sourceLabel(source: MistakeSource, isEn: boolean): string {
   return isEn ? SOURCE_LABELS_EN[source] ?? source : source;
 }
 
-function nextReviewIso(reviewCount: number): string {
-  const intervals = [3, 7, 14, 30];
-  const days = intervals[Math.min(reviewCount, intervals.length - 1)];
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
 export function MistakesView({
   mediaOrigin,
   mistakes,
@@ -72,14 +97,31 @@ export function MistakesView({
   onAddMistake,
   onUpdateMistake,
   onDeleteMistake,
+  onDeleteMistakesBatch,
   onAskAi,
+  onJumpToNote,
+  onJumpToPdf,
+  onJumpToVideo,
+  onWikiLinkClick,
+  focusMistakeSignal,
 }: MistakesViewProps) {
   const { isEn, lang, t } = useI18n();
   const sceneMeta = getSceneMeta(scene, lang);
   const [query, setQuery] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [batchMode, setBatchMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [armedDeleteId, setArmedDeleteId] = useState<string | null>(null);
+  const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
+  const cardRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const lastJumpNonceRef = useRef<number | null>(null);
 
+  const [cardKind, setCardKind] = useState<ReviewCardKind>('flashcard');
   const [title, setTitle] = useState('');
+  const [answer, setAnswer] = useState('');
   const [category, setCategory] = useState('综合');
   const [stage, setStage] = useState<StageId>('foundation');
   const [source, setSource] = useState<MistakeSource>('课后练习');
@@ -87,32 +129,89 @@ export function MistakesView({
   const [note, setNote] = useState('');
 
   const today = todayIso();
+  const ratingMeta = useMemo(() => getFsrsRatingMeta(lang), [lang]);
 
-  /** 内置默认学科「综合」在英文模式下显示 / 保存为 General，其余自定义分类原样保留 */
   const displayCategory = (value: string): string =>
     isEn && value === '综合' ? 'General' : value;
 
+  const dueCards = useMemo(
+    () => mistakes.filter((m) => isMistakeDue(m, today)),
+    [mistakes, today],
+  );
+
   const stats = useMemo(() => {
-    const due = mistakes.filter((m) => !m.mastered && m.nextReviewDate <= today).length;
     const mastered = mistakes.filter((m) => m.mastered).length;
-    return { total: mistakes.length, due, mastered };
-  }, [mistakes, today]);
+    const retentions = mistakes
+      .map((m) => computeCardRetentionPercent(m, today))
+      .filter((v): v is number => v !== null);
+    const avgRetention =
+      retentions.length > 0
+        ? Math.round(retentions.reduce((a, b) => a + b, 0) / retentions.length)
+        : null;
+    return { total: mistakes.length, due: dueCards.length, mastered, avgRetention };
+  }, [dueCards.length, mistakes, today]);
+
+  // 响应从笔记 Toggle 块 / 反链 / Ctrl+K 跳转定位到某张卡（或直接开始今日刷卡）
+  useEffect(() => {
+    if (!focusMistakeSignal) return;
+    if (lastJumpNonceRef.current === focusMistakeSignal.nonce) return;
+    lastJumpNonceRef.current = focusMistakeSignal.nonce;
+
+    if (focusMistakeSignal.startSession) {
+      if (dueCards.length > 0 || mistakes.length > 0) {
+        setReviewOpen(true);
+      }
+      return;
+    }
+
+    const exists = mistakes.some((m) => m.id === focusMistakeSignal.mistakeId);
+    if (!exists) {
+      toast(t('关联的复盘卡已不存在', 'Linked review card no longer exists'));
+      return;
+    }
+
+    setHighlightedId(focusMistakeSignal.mistakeId);
+    setRevealedIds((prev) => ({ ...prev, [focusMistakeSignal.mistakeId]: true }));
+    window.setTimeout(() => {
+      cardRefs.current
+        .get(focusMistakeSignal.mistakeId)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 80);
+    window.setTimeout(() => {
+      setHighlightedId((cur) => (cur === focusMistakeSignal.mistakeId ? null : cur));
+    }, 1800);
+  }, [dueCards.length, focusMistakeSignal, mistakes, t]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return mistakes.filter((m) => {
-      if (filterTab === 'due' && (m.mastered || m.nextReviewDate > today)) return false;
+      if (filterTab === 'due' && !isMistakeDue(m, today)) return false;
       if (filterTab === 'unmastered' && m.mastered) return false;
       if (filterTab === 'mastered' && !m.mastered) return false;
       if (!q) return true;
       return (
         m.title.toLowerCase().includes(q) ||
         m.category.toLowerCase().includes(q) ||
+        (m.answer ?? '').toLowerCase().includes(q) ||
         m.note.toLowerCase().includes(q) ||
-        m.tags.some((t) => t.toLowerCase().includes(q))
+        m.tags.some((tag) => tag.toLowerCase().includes(q))
       );
     });
   }, [mistakes, filterTab, query, today]);
+
+  const handleRateMistake = (item: MistakeItem, rating: FsrsRating) => {
+    const { patch, outcome } = applyFsrsReviewToMistake(item, rating, today);
+    onUpdateMistake(item.id, patch);
+    if (!reviewOpen) {
+      const intervalText = formatFsrsInterval(outcome.intervalDays, lang);
+      toast.success(
+        t(
+          `已按 FSRS 排期：${intervalText}后复盘（${formatDateShort(outcome.nextReviewDate, lang)}）`,
+          `Scheduled by FSRS: review in ${intervalText} (${formatDateShort(outcome.nextReviewDate, lang)})`,
+        ),
+      );
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -126,6 +225,8 @@ export function MistakesView({
         : trimmedCategory;
     onAddMistake({
       title: title.trim(),
+      answer: answer.trim() || undefined,
+      cardKind,
       stage,
       category: resolvedCategory,
       unitLabel: '',
@@ -137,10 +238,13 @@ export function MistakesView({
       note: note.trim(),
     });
     setTitle('');
+    setAnswer('');
     setTagsText('');
     setNote('');
     setCreateOpen(false);
   };
+
+  const reviewQueue = dueCards.length > 0 ? dueCards : filtered.filter((m) => !m.mastered);
 
   return (
     <motion.div
@@ -149,110 +253,355 @@ export function MistakesView({
       transition={VIEW_SWAP_TRANSITION}
       className="mx-auto w-full max-w-[1120px] space-y-6 px-8 py-8 pb-14"
     >
+      {/* Header + FSRS Stats + Start Review CTA */}
       <section className="glass-panel p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[var(--ink-primary)]">
-              {sceneMeta.reviewPageTitle}
-            </h1>
-            <p className="tabular-nums mt-1.5 text-[13px] text-[var(--ink-secondary)]">
-              {t(
-                `共 ${stats.total} 条 · 今日待复盘`,
-                `${stats.total} total · Due Today`,
-              )}{' '}
-              <strong style={{ color: stats.due > 0 ? 'var(--tone-terracotta)' : 'var(--ink-primary)' }}>
+            <div className="flex items-center gap-2">
+              <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[var(--ink-primary)]">
+                {sceneMeta.reviewPageTitle}
+              </h1>
+              <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--accent-primary)]">
+                FSRS
+              </span>
+              <InfoHint
+                title={t('FSRS 动态间隔复盘说明', 'About FSRS Spaced Repetition')}
+                text={t(
+                  '采用 FSRS-4.5 记忆稳定性算法，根据你每次主动回忆的四档评分动态计算下次最佳复习时间，比固定 3/7/14 天更省力。',
+                  'Uses the FSRS-4.5 memory model to schedule reviews dynamically from your 4-level recall ratings.',
+                )}
+                tips={[
+                  t('笔记里的折叠块（Toggle）同步后会自动出现在这里，修改笔记内容时卡片自动保持同步', 'Synced Toggle blocks from Notes appear here and stay updated automatically'),
+                  t('刷卡模式支持键盘 Space 翻面、1–4 打分、Esc 退出', 'Review mode shortcuts: Space to reveal, 1–4 to rate, Esc to exit'),
+                ]}
+              />
+            </div>
+            <p className="mt-1.5 text-[13px] tabular-nums text-[var(--ink-secondary)]">
+              {t(`共 ${stats.total} 张 · 今日待复习`, `${stats.total} total · Due Today`)}{' '}
+              <strong style={{ color: stats.due > 0 ? 'var(--m3-danger)' : 'var(--ink-primary)' }}>
                 {stats.due}
               </strong>{' '}
               {t('· 已掌握', '· Mastered')}{' '}
               <strong style={{ color: 'var(--tone-sage)' }}>{stats.mastered}</strong>
+              {stats.avgRetention !== null && (
+                <>
+                  {' '}
+                  · {t('平均保持率', 'Avg Retention')}{' '}
+                  <strong className="text-[var(--ink-primary)]">{stats.avgRetention}%</strong>
+                </>
+              )}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="soft-pill-inset flex h-9 min-w-[220px] items-center gap-2 rounded-full px-3.5">
+            <div className="soft-pill-inset flex h-9 min-w-[210px] items-center gap-2 rounded-full px-3.5">
               <Search className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={t('搜索题干、学科或标签…', 'Search titles, subjects, or tags…')}
+                placeholder={t('搜索问题、答案或标签…', 'Search prompts, answers, or tags…')}
                 className="w-full bg-transparent text-xs text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]"
               />
             </div>
 
+            {reviewQueue.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setReviewOpen(true)}
+                className="cta-pill pressable inline-flex h-9 cursor-pointer items-center gap-1.5 px-4 text-xs font-medium"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>
+                  {dueCards.length > 0
+                    ? t(`开始今日刷卡（${dueCards.length}）`, `Start Review (${dueCards.length})`)
+                    : t(`自由刷卡（${reviewQueue.length}）`, `Practice Deck (${reviewQueue.length})`)}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setCreateOpen(true)}
-              className="cta-pill pressable inline-flex h-9 cursor-pointer items-center gap-1.5 px-4 text-xs"
+              className="soft-pill-raised pressable inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-medium text-[var(--ink-primary)]"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>{t('录入错题', 'Add Entry')}</span>
+              <span>{t('新建闪卡 / 错题', 'New Card')}</span>
             </button>
+
+            {filtered.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBatchMode((v) => !v);
+                  setSelectedIds(new Set());
+                  setConfirmBatchDelete(false);
+                }}
+                className={`pressable inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
+                  batchMode
+                    ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--surface-solid)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                <CheckSquare className="h-3.5 w-3.5" />
+                <span>{batchMode ? t('完成管理', 'Done') : t('批量管理', 'Batch')}</span>
+              </button>
+            )}
           </div>
         </div>
+
+        {batchMode && filtered.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[var(--accent-primary)]/30 bg-[var(--accent-soft)]/50 px-3.5 py-2 text-[12px]">
+            <div className="flex items-center gap-2.5">
+              <span className="font-medium text-[var(--ink-primary)] tabular-nums">
+                {t(`已选 ${selectedIds.size} / ${filtered.length} 张`, `${selectedIds.size} / ${filtered.length} selected`)}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedIds.size === filtered.length) setSelectedIds(new Set());
+                  else setSelectedIds(new Set(filtered.map((m) => m.id)));
+                }}
+                className="cursor-pointer rounded-full bg-[var(--surface-solid)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-primary)]"
+              >
+                {selectedIds.size === filtered.length ? t('取消全选', 'Deselect all') : t('全选当前', 'Select all')}
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={selectedIds.size === 0}
+                onClick={() => {
+                  for (const id of selectedIds) {
+                    onUpdateMistake(id, { mastered: true });
+                  }
+                  toast.success(t(`已批量标为掌握（${selectedIds.size} 张）`, `Marked ${selectedIds.size} mastered`));
+                  setSelectedIds(new Set());
+                }}
+                className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-full bg-[var(--surface-solid)] px-3 text-[11.5px] font-medium text-[var(--ink-primary)] disabled:opacity-40"
+              >
+                <Check className="h-3.5 w-3.5 text-[var(--tone-sage)]" />
+                <span>{t('标为已掌握', 'Mark Mastered')}</span>
+              </button>
+              {confirmBatchDelete ? (
+                <span className="inline-flex h-7 items-center gap-1.5 rounded-full bg-[var(--m3-danger-soft)] px-3 text-[11.5px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ids = [...selectedIds];
+                      if (onDeleteMistakesBatch) onDeleteMistakesBatch(ids);
+                      else ids.forEach((id) => onDeleteMistake(id));
+                      toast.success(t(`已批量删除 ${ids.length} 张卡片`, `Deleted ${ids.length} cards`));
+                      setSelectedIds(new Set());
+                      setConfirmBatchDelete(false);
+                    }}
+                    className="cursor-pointer font-semibold text-[var(--m3-danger)] hover:underline"
+                  >
+                    {t(`确认删除 ${selectedIds.size} 张`, `Confirm delete (${selectedIds.size})`)}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmBatchDelete(false)}
+                    className="cursor-pointer text-[var(--ink-secondary)]"
+                  >
+                    {t('取消', 'Cancel')}
+                  </button>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={selectedIds.size === 0}
+                  onClick={() => setConfirmBatchDelete(true)}
+                  className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-full bg-[var(--m3-danger-soft)] px-3 text-[11.5px] font-semibold text-[var(--m3-danger)] disabled:opacity-40"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>{t('批量删除', 'Delete')}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </section>
 
       {filtered.length === 0 ? (
         <section className="glass-panel flex flex-col items-center p-10 text-center">
           <p className="text-[15px] font-semibold text-[var(--ink-primary)]">
-            {t('暂无符合条件的记录', 'No matching entries')}
+            {t('暂无符合条件的复盘卡片', 'No matching review cards')}
           </p>
-          <p className="mt-1.5 text-[13px] text-[var(--ink-muted)]">
-            {sceneMeta.reviewEmptyHint}
+          <p className="mt-1.5 max-w-md text-[13px] leading-relaxed text-[var(--ink-muted)]">
+            {t(
+              '在笔记里点 Toggle 折叠卡的「+ 闪卡」、在 AI 侧栏点「存闪卡」或在 PDF 框选截题，都会自动进入这里按 FSRS 动态排期复习。',
+              'Sync any Toggle card from Notes, click Flashcard in AI Drawer, or snip a PDF problem to schedule it here with FSRS.',
+            )}
           </p>
         </section>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {filtered.map((item) => {
             const imgUrl = mistakeImageUrl(mediaOrigin, item.imageFile);
-            const isDue = !item.mastered && item.nextReviewDate <= today;
+            const isDue = isMistakeDue(item, today);
+            const retention = computeCardRetentionPercent(item, today);
+            const intervals = previewFsrsIntervals(item, today);
+            const answerContent = [item.answer?.trim(), item.note?.trim()]
+              .filter((s, i, arr) => Boolean(s) && arr.indexOf(s) === i)
+              .join('\n\n');
+            const isFlashcard = item.cardKind === 'flashcard';
+            const isRevealed = !isFlashcard || Boolean(revealedIds[item.id]);
+            const isHighlighted = highlightedId === item.id;
+            const isSelected = selectedIds.has(item.id);
+
             return (
-              <article key={item.id} className="glass-panel flex flex-col gap-3 p-5">
+              <article
+                key={item.id}
+                ref={(el) => {
+                  if (el) cardRefs.current.set(item.id, el);
+                  else cardRefs.current.delete(item.id);
+                }}
+                className={`glass-panel flex flex-col gap-3 p-5 transition-shadow duration-300 ${
+                  isHighlighted || (batchMode && isSelected) ? 'ring-2 ring-[var(--accent-primary)]' : ''
+                }`}
+              >
+                {/* Card Header */}
                 <div className="flex items-start justify-between gap-3">
+                  {batchMode && (
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => {
+                        setSelectedIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(item.id)) next.delete(item.id);
+                          else next.add(item.id);
+                          return next;
+                        });
+                      }}
+                      className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-[var(--accent-primary)]"
+                      aria-label={t(`选择卡片：${item.title}`, `Select card: ${item.title}`)}
+                    />
+                  )}
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <span className="soft-pill-inset rounded-full px-2 py-0.5 text-[var(--ink-secondary)]">
-                        {displayCategory(item.category)}
+                      <span
+                        className="rounded-full px-2 py-0.5 font-medium"
+                        style={{
+                          backgroundColor: isFlashcard
+                            ? 'var(--accent-soft)'
+                            : 'var(--surface-subtle)',
+                          color: isFlashcard ? 'var(--accent-primary)' : 'var(--ink-secondary)',
+                        }}
+                      >
+                        {isFlashcard ? t('闪卡', 'Flashcard') : t('错题', 'Mistake')}
                       </span>
-                      <span className="soft-pill-inset rounded-full px-2 py-0.5 text-[var(--ink-muted)]">
-                        {getStageMeta(item.stage, lang)?.shortLabel ?? t('基础', 'Foundation')} ·{' '}
-                        {sourceLabel(item.source, isEn)}
+                      <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[var(--ink-secondary)]">
+                        {displayCategory(item.category)}
                       </span>
                       {isDue && (
                         <span
                           className="rounded-full px-2 py-0.5 font-medium"
                           style={{
                             backgroundColor: 'var(--m3-danger-soft)',
-                            color: 'var(--tone-terracotta)',
+                            color: 'var(--m3-danger)',
                           }}
                         >
-                          {t('今日待复盘', 'Due Today')}
+                          {t('今日待复习', 'Due Today')}
+                        </span>
+                      )}
+                      {retention !== null && (
+                        <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 tabular-nums text-[var(--ink-muted)]">
+                          {t(`保持 ${retention}%`, `${retention}%`)}
                         </span>
                       )}
                     </div>
-                    <h2 className="mt-2 text-[15px] font-semibold text-[var(--ink-primary)]">
-                      {item.title}
-                    </h2>
+
+                    <div className="mt-2 text-[14.5px] font-semibold leading-snug text-[var(--ink-primary)]">
+                      <RichContent text={item.title} compact onWikiLinkClick={onWikiLinkClick} />
+                    </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const confirmed = window.confirm(
-                        t(
-                          `确定删除「${item.title}」吗？此操作不可撤销。`,
-                          `Delete "${item.title}"? This cannot be undone.`,
-                        ),
-                      );
-                      if (confirmed) onDeleteMistake(item.id);
-                    }}
-                    className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--tone-terracotta)]"
-                    title={t('删除', 'Delete')}
-                    aria-label={t('删除', 'Delete')}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  {armedDeleteId === item.id ? (
+                    <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--m3-danger-soft)] px-2 py-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setArmedDeleteId(null);
+                          onDeleteMistake(item.id);
+                        }}
+                        className="cursor-pointer font-semibold text-[var(--m3-danger)] hover:underline"
+                      >
+                        {t('确认删', 'Delete')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setArmedDeleteId(null)}
+                        className="cursor-pointer text-[var(--ink-secondary)]"
+                      >
+                        {t('取消', 'No')}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setArmedDeleteId(item.id);
+                        window.setTimeout(() => {
+                          setArmedDeleteId((cur) => (cur === item.id ? null : cur));
+                        }, 3200);
+                      }}
+                      className="pressable flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--m3-danger)]"
+                      title={t('删除卡片', 'Delete card')}
+                      aria-label={t('删除卡片', 'Delete card')}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
+
+                {/* Clickable Cross-Module Backlinks */}
+                {(item.sourceNotePageId || item.sourceBookId || item.sourceVideoId || item.sourceWebUrl) && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {item.sourceNotePageId && onJumpToNote && (
+                      <button
+                        type="button"
+                        onClick={() => onJumpToNote(item.sourceNotePageId!, item.sourceNoteBlockId)}
+                        className="pressable inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 text-[11px] text-[var(--ink-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+                      >
+                        <FileText className="h-3 w-3" />
+                        <span>{t('跳回原笔记', 'Source Note')}</span>
+                        <ArrowUpRight className="h-3 w-3" />
+                      </button>
+                    )}
+                    {item.sourceBookId && onJumpToPdf && (
+                      <button
+                        type="button"
+                        onClick={() => onJumpToPdf(item.sourceBookId!, item.sourcePdfPage ?? 1)}
+                        className="pressable inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 text-[11px] text-[var(--ink-secondary)] hover:border-[var(--tone-ochre)] hover:text-[var(--tone-ochre)]"
+                      >
+                        <BookOpen className="h-3 w-3 text-[var(--tone-ochre)]" />
+                        <span>PDF · P.{item.sourcePdfPage ?? 1}</span>
+                      </button>
+                    )}
+                    {(item.sourceVideoId || item.sourceWebUrl) && onJumpToVideo && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onJumpToVideo({
+                            videoId: item.sourceVideoId,
+                            webUrl: item.sourceWebUrl,
+                            seekSec: item.sourceVideoSec,
+                          })
+                        }
+                        className="pressable inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 text-[11px] text-[var(--ink-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+                      >
+                        <Play className="h-3 w-3" />
+                        <span>
+                          {typeof item.sourceVideoSec === 'number'
+                            ? formatTimecode(item.sourceVideoSec)
+                            : t('原视频', 'Video')}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {imgUrl && (
                   <img
@@ -262,53 +611,86 @@ export function MistakesView({
                   />
                 )}
 
-                {item.note && (
-                  <p className="text-[12.5px] leading-relaxed text-[var(--ink-secondary)] whitespace-pre-wrap">
-                    {item.note}
-                  </p>
+                {/* Answer / Note Body (Collapsible for flashcards to preserve active recall) */}
+                {answerContent && (
+                  <div>
+                    {isFlashcard && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRevealedIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
+                        }
+                        className="mb-1 inline-flex cursor-pointer items-center gap-1 text-[11.5px] font-medium text-[var(--accent-primary)] hover:opacity-80"
+                      >
+                        <ChevronDown
+                          className="h-3.5 w-3.5 transition-transform duration-150"
+                          style={{ transform: isRevealed ? 'rotate(0deg)' : 'rotate(-90deg)' }}
+                        />
+                        <span>{isRevealed ? t('隐藏答案', 'Hide answer') : t('点击核对答案', 'Reveal answer')}</span>
+                      </button>
+                    )}
+                    {isRevealed && (
+                      <div className="rounded-[10px] bg-[var(--surface-base)]/70 px-3 py-2 text-[12.5px] leading-relaxed text-[var(--ink-secondary)]">
+                        <RichContent text={answerContent} compact onWikiLinkClick={onWikiLinkClick} />
+                      </div>
+                    )}
+                  </div>
                 )}
 
-                <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
-                  <span className="tabular-nums text-[11.5px] text-[var(--ink-muted)]">
-                    {t(
-                      `已复盘 ${item.reviewCount} 次 · 下次 ${formatDateShort(item.nextReviewDate, lang)}`,
-                      `Reviewed ${item.reviewCount} ${item.reviewCount === 1 ? 'time' : 'times'} · Next ${formatDateShort(item.nextReviewDate, lang)}`,
-                    )}
-                  </span>
-                  <div className="flex items-center gap-1.5">
+                {/* Footer: FSRS 4-Level Quick Rating + Ask AI */}
+                <div className="mt-auto space-y-2.5 border-t border-[var(--border-subtle)] pt-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11.5px] tabular-nums text-[var(--ink-muted)]">
+                      {t(
+                        `已复习 ${item.reviewCount} 次 · 下次 ${formatDateShort(item.nextReviewDate, lang)}`,
+                        `Reviewed ${item.reviewCount}× · Next ${formatDateShort(item.nextReviewDate, lang)}`,
+                      )}
+                    </span>
                     <button
                       type="button"
                       onClick={() =>
                         onAskAi(
                           t(
-                            `请帮我复盘这道错题并出一道同类变式练习：\n标题：${item.title}\n学科：${item.category}\n笔记：${item.note || '无'}`,
-                            `Please help me review this mistake and create a similar practice problem:\nTitle: ${item.title}\nSubject: ${displayCategory(item.category)}\nNotes: ${item.note || 'None'}`,
+                            `请帮我复盘这张卡片并出一道同类变式练习：\n问题：${item.title}\n学科：${item.category}\n参考：${answerContent || '无'}`,
+                            `Please help me review this card and create a variation:\nPrompt: ${item.title}\nSubject: ${displayCategory(item.category)}\nNotes: ${answerContent || 'None'}`,
                           ),
                         )
                       }
-                      className="pressable soft-pill-inset inline-flex h-7.5 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px]"
+                      className="pressable soft-pill-inset inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11px]"
                     >
                       <Sparkles className="h-3 w-3" />
                       <span>{t('问 AI', 'Ask AI')}</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateMistake(item.id, {
-                          reviewCount: item.reviewCount + 1,
-                          nextReviewDate: nextReviewIso(item.reviewCount + 1),
-                          mastered: item.reviewCount + 1 >= 3,
-                        })
-                      }
-                      className="pressable soft-pill-raised inline-flex h-7.5 cursor-pointer items-center gap-1 rounded-full px-3 text-[11.5px] font-medium"
-                    >
-                      <CheckCircle2 className="h-3 w-3 text-[var(--tone-sage)]" />
-                      <span>
-                        {item.mastered
-                          ? t('已掌握', 'Mastered')
-                          : t('完成一次复盘', 'Mark Reviewed')}
-                      </span>
-                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {ratingMeta.map((meta) => (
+                      <button
+                        key={meta.rating}
+                        type="button"
+                        onClick={() => handleRateMistake(item, meta.rating)}
+                        className="pressable flex cursor-pointer flex-col items-center rounded-[9px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] py-1.5 text-[11px] transition-colors hover:border-[var(--accent-primary)]"
+                      >
+                        <span
+                          className="font-medium"
+                          style={{
+                            color:
+                              meta.tone === 'danger'
+                                ? 'var(--m3-danger)'
+                                : meta.tone === 'warn'
+                                  ? 'var(--tone-ochre)'
+                                  : meta.tone === 'good'
+                                    ? 'var(--tone-sage)'
+                                    : 'var(--accent-primary)',
+                          }}
+                        >
+                          {meta.label}
+                        </span>
+                        <span className="font-mono text-[10px] tabular-nums text-[var(--ink-muted)]">
+                          {formatFsrsInterval(intervals[meta.rating], lang)}
+                        </span>
+                      </button>
+                    ))}
                   </div>
                 </div>
               </article>
@@ -317,7 +699,21 @@ export function MistakesView({
         </div>
       )}
 
-      {/* Create Mistake Floating Dialog */}
+      {/* Immersive FSRS Active-Recall Session Modal */}
+      <FsrsReviewModal
+        open={reviewOpen}
+        cards={reviewQueue}
+        mediaOrigin={mediaOrigin}
+        onRateCard={handleRateMistake}
+        onAskAi={onAskAi}
+        onJumpToNote={onJumpToNote}
+        onJumpToPdf={onJumpToPdf}
+        onJumpToVideo={onJumpToVideo}
+        onWikiLinkClick={onWikiLinkClick}
+        onClose={() => setReviewOpen(false)}
+      />
+
+      {/* Create Flashcard / Mistake Floating Dialog */}
       {createOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5 backdrop-blur-[2px]"
@@ -329,17 +725,17 @@ export function MistakesView({
             transition={POPOVER_ENTER}
             onSubmit={handleSubmit}
             onClick={(e) => e.stopPropagation()}
-            className="surface-float flex w-full max-w-lg flex-col gap-4 rounded-[20px] p-6"
+            className="surface-float flex w-full max-w-lg flex-col gap-3.5 rounded-[20px] p-6"
           >
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-[17px] font-semibold text-[var(--ink-primary)]">
-                  {t('手动录入错题', 'Add Mistake Entry')}
+                  {t('新建 FSRS 闪卡 / 错题', 'New FSRS Flashcard / Mistake')}
                 </h2>
                 <p className="mt-0.5 text-[12px] text-[var(--ink-muted)]">
                   {t(
-                    '自动排入 3 天 → 7 天 → 14 天艾宾浩斯复盘节奏',
-                    'Automatically scheduled on a 3 → 7 → 14 day Ebbinghaus review rhythm',
+                    '支持 Markdown 与 LaTeX 公式（$...$），自动接入 FSRS 动态遗忘曲线',
+                    'Supports Markdown & LaTeX ($...$), scheduled automatically with FSRS',
                   )}
                 </p>
               </div>
@@ -354,19 +750,60 @@ export function MistakesView({
               </button>
             </div>
 
+            <div className="inline-flex w-fit items-center gap-1 rounded-full bg-[var(--surface-subtle)] p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setCardKind('flashcard')}
+                className={`cursor-pointer rounded-full px-3 py-1 transition-colors ${
+                  cardKind === 'flashcard'
+                    ? 'bg-[var(--surface-solid)] font-medium text-[var(--ink-primary)]'
+                    : 'text-[var(--ink-muted)]'
+                }`}
+              >
+                {t('主动回忆闪卡', 'Flashcard')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCardKind('mistake')}
+                className={`cursor-pointer rounded-full px-3 py-1 transition-colors ${
+                  cardKind === 'mistake'
+                    ? 'bg-[var(--surface-solid)] font-medium text-[var(--ink-primary)]'
+                    : 'text-[var(--ink-muted)]'
+                }`}
+              >
+                {t('错题复盘', 'Mistake')}
+              </button>
+            </div>
+
             <input
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder={t('错题标题或考点简述', 'Mistake title or a short summary of the concept')}
+              placeholder={
+                cardKind === 'flashcard'
+                  ? t('正面提问（例：CAPM 模型的核心假设有哪些？）', 'Front prompt / question…')
+                  : t('错题标题或考点简述', 'Mistake title or concept summary…')
+              }
               className="soft-pill-inset h-10 rounded-[12px] px-3.5 text-sm text-[var(--ink-primary)] outline-none"
+            />
+
+            <textarea
+              rows={3}
+              value={answer}
+              onChange={(e) => setAnswer(e.target.value)}
+              placeholder={
+                cardKind === 'flashcard'
+                  ? t('背面答案（支持 $公式$ 与要点列表，刷卡时先隐藏）…', 'Back answer (supports $LaTeX$ and bullets, hidden until flip)…')
+                  : t('正确解法 / 错因要点…', 'Correct approach / key pitfall…')
+              }
+              className="soft-pill-inset rounded-[12px] p-3 text-xs text-[var(--ink-primary)] outline-none"
             />
 
             <div className="grid grid-cols-3 gap-2.5">
               <input
                 value={displayCategory(category)}
                 onChange={(e) => setCategory(e.target.value)}
-                placeholder={t('学科/分类', 'Subject / Category')}
+                placeholder={t('学科/分类', 'Subject')}
                 className="soft-pill-inset h-9 rounded-[10px] px-3 text-xs text-[var(--ink-primary)] outline-none"
               />
               <select
@@ -396,18 +833,15 @@ export function MistakesView({
             <input
               value={tagsText}
               onChange={(e) => setTagsText(e.target.value)}
-              placeholder={t('标签（空格或逗号分隔，可选）', 'Tags (space or comma separated, optional)')}
+              placeholder={t('标签（空格或逗号分隔，可选）', 'Tags (optional)')}
               className="soft-pill-inset h-9 rounded-[10px] px-3 text-xs text-[var(--ink-primary)] outline-none"
             />
 
             <textarea
-              rows={3}
+              rows={2}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder={t(
-                '错因复盘、正确思路或易错提醒…',
-                'What went wrong, the correct approach, or pitfalls to remember…',
-              )}
+              placeholder={t('补充备注或易错提醒（可选）…', 'Extra notes or pitfalls (optional)…')}
               className="soft-pill-inset rounded-[12px] p-3 text-xs text-[var(--ink-primary)] outline-none"
             />
 
@@ -420,7 +854,7 @@ export function MistakesView({
                 {t('取消', 'Cancel')}
               </button>
               <button type="submit" className="cta-pill pressable h-9 cursor-pointer px-5 text-xs">
-                {t('保存错题', 'Save Mistake')}
+                {t('保存卡片', 'Save Card')}
               </button>
             </div>
           </motion.form>

@@ -5,6 +5,8 @@ import {
   createDefaultConfig,
   createDefaultDshBridgeConfig,
   createDefaultPluginsConfig,
+  normalizeMistakesList,
+  normalizeNotesWorkspaceData,
 } from '../electron/store';
 import {
   buildScheduleFromTaskDraft,
@@ -37,14 +39,46 @@ import {
   getLocalizedPluginManifest,
   registerBuiltinPlugins,
 } from '../src/plugins/builtinPlugins';
+import {
+  applyFsrsReviewToMistake,
+  computeCardRetentionPercent,
+  createInitialFsrsState,
+  formatFsrsInterval,
+  getFsrsRatingMeta,
+  hydrateFsrsFromMistake,
+  isMistakeDue,
+  previewFsrsIntervals,
+  reviewFsrsState,
+} from '../src/lib/fsrs';
+import {
+  buildGlobalSearchItems,
+  buildPageConnections,
+  extractWikiLinks,
+  resolveWikiTargetPage,
+} from '../src/lib/knowledgeGraph';
+import {
+  appendDistilledBlocksToWorkspace,
+  heuristicDistillQaToBlocks,
+} from '../src/lib/aiDistill';
+import {
+  buildAiMemoryPromptBlock,
+  createDefaultAiMemory,
+  extractMemoryCandidateFromText,
+  normalizeAiMemoryData,
+  selectRelevantMemories,
+  upsertAiMemoryItem,
+} from '../src/lib/aiMemory';
 import type {
   BiliCoursePreview,
+  MistakeItem,
+  NotePage,
+  NotesWorkspaceData,
   StudySceneId,
   TaskImportCommitOptions,
   UserPluginRecord,
 } from '../src/types/studio';
 
-test('createSampleSchedule generates 7 days across all 5 universal scenes & attaches demo video', () => {
+test('createSampleSchedule generates 7 days across all 5 universal scenes & attaches Bilibili demo video', () => {
   const scenes: StudySceneId[] = ['general', 'language', 'skill', 'exam', 'research'];
   for (const scene of scenes) {
     const cfg = { ...createDefaultConfig(), scene, startDate: '2026-12-27', targetDate: '2027-04-27' };
@@ -52,7 +86,9 @@ test('createSampleSchedule generates 7 days across all 5 universal scenes & atta
     assert.equal(sched.days.length, 7, `scene ${scene} should produce 7 days`);
     const lectureBlock = sched.days.flatMap((d) => d.blocks).find((b) => b.type === 'lecture');
     assert.ok(lectureBlock, `scene ${scene} should contain at least one lecture block`);
-    assert.deepEqual(lectureBlock.videoIds, ['sample_demo_video_01']);
+    assert.equal(lectureBlock.videoIds, undefined);
+    assert.equal(lectureBlock.webUrl, 'https://www.bilibili.com/video/BV1xE2tzoEfa');
+    assert.equal(lectureBlock.biliBvid, 'BV1xE2tzoEfa');
   }
 });
 
@@ -258,7 +294,7 @@ test('pluginRegistry enables builtin plugins by default except optional dsh-brid
   assert.equal(byId('custom-boards')?.enabled, true);
   assert.equal(byId('web-embeds')?.enabled, true);
   assert.equal(byId('ai-assistant')?.enabled, true);
-  assert.equal(byId('timestamp-notes')?.enabled, true);
+  assert.equal(byId('timestamp-notes')?.enabled, false);
   assert.equal(byId('dsh-bridge')?.enabled, false);
   assert.deepEqual(
     registry
@@ -411,4 +447,274 @@ test('English localization helpers emit zero CJK characters across scenes, stage
   for (const manifest of BUILTIN_PLUGIN_MANIFESTS) {
     assertNoCjk(`plugin.${manifest.id}`, JSON.stringify(getLocalizedPluginManifest(manifest, 'en')));
   }
+  assertNoCjk('fsrsRatingMeta(en)', JSON.stringify(getFsrsRatingMeta('en')));
+  assertNoCjk('formatFsrsInterval(en)', `${formatFsrsInterval(1, 'en')} ${formatFsrsInterval(45, 'en')}`);
+});
+
+test('FSRS engine enforces rating monotonicity, handles lapses & migrates legacy 3/7/14/30 cards', () => {
+  const today = '2027-01-02';
+  const fresh = createInitialFsrsState();
+  const rAgain = reviewFsrsState(fresh, 1, today);
+  const rHard = reviewFsrsState(fresh, 2, today);
+  const rGood = reviewFsrsState(fresh, 3, today);
+  const rEasy = reviewFsrsState(fresh, 4, today);
+
+  assert.equal(rAgain.intervalDays, 1);
+  assert.equal(rAgain.nextState.lapses, 1);
+  assert.ok(rAgain.intervalDays <= rHard.intervalDays);
+  assert.ok(rHard.intervalDays <= rGood.intervalDays);
+  assert.ok(rGood.intervalDays < rEasy.intervalDays);
+
+  // Subsequent Good review grows stability & interval; Again resets interval to 1 and increments lapses
+  const afterGood = reviewFsrsState(rGood.nextState, 3, rGood.nextReviewDate);
+  assert.ok(afterGood.intervalDays > rGood.intervalDays);
+  const afterLapse = reviewFsrsState(afterGood.nextState, 1, afterGood.nextReviewDate);
+  assert.equal(afterLapse.intervalDays, 1);
+  assert.equal(afterLapse.nextState.lapses, 1);
+  assert.equal(afterLapse.nextState.state, 'relearning');
+
+  // Legacy card without `fsrs` migrates transparently
+  const legacyCard: MistakeItem = {
+    id: 'mis_legacy_1',
+    createdAt: '2026-12-20T00:00:00.000Z',
+    title: '泰勒展开余项估计',
+    stage: 'foundation',
+    category: '数学',
+    unitLabel: '',
+    source: '课后练习',
+    tags: ['高数'],
+    note: '注意佩亚诺与拉格朗日余项区分',
+    reviewCount: 2,
+    nextReviewDate: '2027-01-01',
+    mastered: false,
+  };
+  const hydrated = hydrateFsrsFromMistake(legacyCard, today);
+  assert.equal(hydrated.reps, 2);
+  assert.ok(hydrated.stability >= 7);
+  assert.equal(isMistakeDue(legacyCard, today), true);
+
+  const preview = previewFsrsIntervals(legacyCard, today);
+  assert.equal(preview[1], 1);
+  assert.ok(preview[2] <= preview[3]);
+  assert.ok(preview[3] < preview[4]);
+
+  const retention = computeCardRetentionPercent(legacyCard, today);
+  assert.ok(retention !== null && retention >= 0 && retention <= 100);
+
+  const { patch } = applyFsrsReviewToMistake(legacyCard, 3, today);
+  assert.equal(patch.reviewCount, 3);
+  assert.ok((patch.nextReviewDate ?? '') > today);
+});
+
+test('knowledgeGraph extracts [[wiki-links]] ignoring code, builds backlinks & global search index', () => {
+  const text = '复习 [[CAPM 模型]] 和 [[有效市场假说|EMH]]，不要匹配 `[[代码里的双括号]]` 或 ```\n[[Fence]]\n```';
+  const links = extractWikiLinks(text);
+  assert.equal(links.length, 2);
+  assert.equal(links[0].target, 'CAPM 模型');
+  assert.equal(links[1].target, '有效市场假说');
+  assert.equal(links[1].alias, 'EMH');
+
+  const now = '2027-01-02T10:00:00.000Z';
+  const pageA: NotePage = {
+    id: 'page_capm',
+    parentId: null,
+    title: 'CAPM 模型',
+    icon: '📐',
+    tags: ['金融'],
+    blocks: [
+      { id: 'b1', type: 'paragraph', content: '参考 [[有效市场假说]]' },
+      { id: 'b2', type: 'bookmark', content: '431讲义 P.42', bookId: 'book_1', bookTitle: '431讲义', pdfPage: 42 },
+      { id: 'b3', type: 'toggle', content: 'Beta 系数的定义？', childrenText: '$\\beta_i = \\frac{Cov(R_i, R_m)}{Var(R_m)}$', mistakeId: 'card_1' },
+    ],
+    createdAt: now,
+    updatedAt: now,
+  };
+  const pageB: NotePage = {
+    id: 'page_emh',
+    parentId: null,
+    title: '有效市场假说',
+    icon: '📝',
+    tags: ['金融'],
+    blocks: [{ id: 'b4', type: 'paragraph', content: '与 [[CAPM 模型]] 联合检验' }],
+    createdAt: now,
+    updatedAt: now,
+  };
+  const card: MistakeItem = {
+    id: 'card_1',
+    createdAt: now,
+    title: 'Beta 系数的定义？',
+    answer: '$\\beta_i = \\frac{Cov(R_i, R_m)}{Var(R_m)}$',
+    cardKind: 'flashcard',
+    stage: 'foundation',
+    category: '金融',
+    unitLabel: 'CAPM 模型',
+    source: '其他',
+    tags: ['金融'],
+    note: '',
+    reviewCount: 0,
+    nextReviewDate: '2027-01-02',
+    mastered: false,
+    sourceNotePageId: 'page_capm',
+    sourceNoteBlockId: 'b3',
+  };
+
+  assert.equal(resolveWikiTargetPage('capm 模型', [pageA, pageB])?.id, 'page_capm');
+
+  const conn = buildPageConnections(pageA, [pageA, pageB], [card]);
+  assert.equal(conn.incomingBacklinks.length, 1);
+  assert.equal(conn.incomingBacklinks[0].sourcePageId, 'page_emh');
+  assert.equal(conn.linkedMistakes.length, 1);
+  assert.equal(conn.linkedMistakes[0].id, 'card_1');
+  assert.ok(conn.outgoingResources.some((r) => r.kind === 'pdf' && r.pdfPage === 42));
+  assert.ok(conn.outgoingResources.some((r) => r.kind === 'page' && r.targetPageId === 'page_emh'));
+
+  const searchResults = buildGlobalSearchItems({
+    pages: [pageA, pageB],
+    books: [],
+    mistakes: [card],
+    schedule: null,
+    todayIso: '2027-01-02',
+    query: 'beta',
+  });
+  assert.ok(searchResults.some((item) => item.kind === 'card' && item.id === 'card:card_1'));
+});
+
+test('aiDistill strips conversational fluff, builds toggle card + PDF anchor & merges cleanly', () => {
+  const distilled = heuristicDistillQaToBlocks({
+    question: '什么是无风险套利？',
+    answer: [
+      '好的，这是一个很好的问题！下面我为你详细解答：',
+      '- 零初始投入即可构造正现金流组合',
+      '- 不承担任何系统性或非系统性风险',
+      '- 一价定律要求无套利均衡下相同现金流资产价格相等',
+      '希望以上回答对你有帮助！',
+    ].join('\n'),
+    source: { bookId: 'bk_431', bookTitle: '公司理财讲义', pdfPage: 18 },
+    lang: 'zh-CN',
+  });
+
+  assert.equal(distilled.topic, '什么是无风险套利？');
+  assert.ok(distilled.blocks.some((b) => b.type === 'toggle'));
+  assert.ok(distilled.blocks.some((b) => b.type === 'bookmark' && b.bookId === 'bk_431' && b.pdfPage === 18));
+  assert.equal(
+    distilled.blocks.some((b) => b.content.includes('希望以上回答对你有帮助')),
+    false,
+  );
+
+  const emptyWs: NotesWorkspaceData = { pages: [] };
+  const mergedInbox = appendDistilledBlocksToWorkspace(emptyWs, {
+    blocks: distilled.blocks,
+    targetMode: 'ai-inbox',
+    lang: 'zh-CN',
+  });
+  assert.equal(mergedInbox.nextWorkspace.pages.length, 1);
+  assert.equal(mergedInbox.targetPageTitle, 'AI 答疑复盘');
+  assert.ok(mergedInbox.nextWorkspace.pages[0].blocks.length >= distilled.blocks.length);
+});
+
+test('store sanitizers defend against malformed mistakes & notes payloads without crashing', () => {
+  const dirtyMistakes = normalizeMistakesList([
+    null,
+    42,
+    { id: 'dup', title: '有效卡', stage: 'invalid_stage', nextReviewDate: 'bad-date', fsrs: { stability: -5, difficulty: 99, state: 'weird' } },
+    { id: 'dup', title: '重复 ID 应被忽略' },
+  ]);
+  assert.equal(dirtyMistakes.length, 1);
+  assert.equal(dirtyMistakes[0].stage, 'foundation');
+  assert.match(dirtyMistakes[0].nextReviewDate, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(dirtyMistakes[0].fsrs?.stability, 1);
+  assert.equal(dirtyMistakes[0].fsrs?.difficulty, 10);
+  assert.equal(dirtyMistakes[0].fsrs?.state, 'new');
+
+  const dirtyNotes = normalizeNotesWorkspaceData({
+    pages: [
+      { id: 'p1', title: '测试页', blocks: [{ id: 'b1', type: 'unknown_type', content: 'hello' }] },
+      { id: 'p1', title: '重复页应被去重', blocks: [] },
+    ],
+    activePageId: 'non_existent',
+  });
+  assert.ok(dirtyNotes);
+  assert.equal(dirtyNotes.pages.length, 1);
+  assert.equal(dirtyNotes.activePageId, 'p1');
+  assert.equal(dirtyNotes.pages[0].blocks[0].type, 'paragraph');
+});
+
+test('aiMemory engine sanitizes, deduplicates, ranks by pin + relevance, and respects prompt budget', () => {
+  const clean = normalizeAiMemoryData({
+    items: [
+      null,
+      { id: 'm1', category: 'invalid', content: '  ' },
+      { id: 'm2', category: 'profile', content: '金融本科在读，正在备考431金融专硕', pinned: true },
+    ],
+  });
+  assert.equal(clean.items.length, 1);
+  assert.equal(clean.items[0].id, 'm2');
+
+  let state = createDefaultAiMemory();
+  const r1 = upsertAiMemoryItem(state, {
+    category: 'preference',
+    content: '讲解数学或金融推导时先给直观直觉，再给公式推导',
+    pinned: true,
+  });
+  state = r1.data;
+  const rDup = upsertAiMemoryItem(state, {
+    category: 'preference',
+    content: '讲解数学或金融推导时，先给直观直觉再给公式推导。',
+  });
+  assert.equal(rDup.deduplicated, true);
+  assert.equal(rDup.data.items.length, 1);
+
+  state = upsertAiMemoryItem(rDup.data, {
+    category: 'weakness',
+    content: '货币乘数与超额准备金率变动方向容易混淆',
+  }).data;
+  state = upsertAiMemoryItem(state, {
+    category: 'knowledge',
+    content: '英语二阅读细节题先定位题干关键词再回原文比对',
+  }).data;
+
+  const ranked = selectRelevantMemories(state.items, '帮我讲讲货币乘数公式怎么推导', 2);
+  assert.equal(ranked.length, 2);
+  assert.equal(ranked[0].pinned, true);
+  assert.ok(ranked[1].content.includes('货币乘数'));
+
+  const promptBlock = buildAiMemoryPromptBlock(state.items, '货币乘数', 180, 'zh-CN');
+  assert.ok(promptBlock.length > 0 && promptBlock.length <= 185);
+  assert.ok(promptBlock.includes('偏好'));
+
+  const extracted = extractMemoryCandidateFromText('好的，你在货币乘数推导这里总是错，建议多练。', 'assistant');
+  assert.equal(extracted.category, 'weakness');
+  assert.equal(extracted.content.startsWith('好的'), false);
+});
+
+test('mutateSchedulePlan supports batch delete_blocks, set_blocks_done, delete_day, and clear_schedule', () => {
+  const cfg = { ...createDefaultConfig(), startDate: '2026-12-27', targetDate: '2027-04-27' };
+  let sched = createSampleSchedule(cfg, true);
+  const firstDay = sched.days[0];
+  const secondDay = sched.days[1];
+  const totalBefore = sched.summary.totalBlocks;
+
+  sched = mutateSchedulePlan(sched, cfg, {
+    kind: 'set_blocks_done',
+    items: [{ date: firstDay.date, blockId: firstDay.blocks[0].id }],
+    done: true,
+  });
+  assert.equal(sched.days[0].blocks[0].done, true);
+
+  sched = mutateSchedulePlan(sched, cfg, {
+    kind: 'delete_blocks',
+    items: [
+      { date: firstDay.date, blockId: firstDay.blocks[1].id },
+      { date: secondDay.date, blockId: secondDay.blocks[0].id },
+    ],
+  });
+  assert.equal(sched.summary.totalBlocks, totalBefore - 2);
+
+  sched = mutateSchedulePlan(sched, cfg, { kind: 'clear_schedule', keepCompleted: true });
+  assert.equal(sched.summary.totalBlocks, 1);
+  assert.equal(sched.summary.completedBlocks, 1);
+
+  sched = mutateSchedulePlan(sched, cfg, { kind: 'clear_schedule', keepCompleted: false });
+  assert.equal(sched.days.length, 0);
+  assert.equal(sched.summary.totalBlocks, 0);
 });

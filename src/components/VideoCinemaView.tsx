@@ -30,10 +30,13 @@ import {
   FolderPlus,
   Globe,
   ListVideo,
+  Maximize2,
+  Minimize2,
   NotebookPen,
   PanelRightClose,
   PanelRightOpen,
   Pause,
+  PictureInPicture2,
   Play,
   RefreshCw,
   SkipForward,
@@ -46,6 +49,7 @@ import {
 import type {
   AskAiPayload,
   BiliCoursePreview,
+  CaptureRect,
   CatalogData,
   CourseUnit,
   FocusTarget,
@@ -68,6 +72,8 @@ import { useI18n } from '../lib/i18n';
 import { PAGE_COURSE_EXTRACT_SCRIPT, buildBiliAmbientScript } from '../lib/bilibiliAmbient';
 import { studyEventBus } from '../core/eventBus';
 import { useStudyContext } from '../core/studyContext';
+import { CinemaFullscreenHud } from './cinema/CinemaFullscreenHud';
+import { InfoHint } from './common/InfoHint';
 
 export interface VideoCinemaViewProps {
   isVisible: boolean;
@@ -102,6 +108,19 @@ export interface VideoCinemaViewProps {
   ) => Promise<void> | void;
   /** 统一时间戳笔记：按 noteId 删除 */
   onDeleteVideoNote?: (noteId: string) => Promise<void> | void;
+  /** 是否启用时间戳笔记插件（默认 false，可在工坊按需开启） */
+  timestampNotesEnabled?: boolean;
+  /** 主窗口是否处于全屏模式（全屏时自动隐藏顶部工具栏并启用贴顶悬浮操作条） */
+  isFullScreen?: boolean;
+  onSetAppFullScreen?: (enable: boolean) => void;
+  /** 外部请求一步退出网页全屏/全屏的递增信号（如在 B 站内按 Esc） */
+  exitFullScreenSignal?: number;
+  /** 外部请求触发当前视频框选截屏的递增信号（如在 B 站内按 Ctrl+Shift+S） */
+  captureSignal?: number;
+  /** 直接在当前视频画面上拉起框选截屏层（可选附带探测到的纯视频矩形供一键套框） */
+  onOpenRegionCapture?: (videoRect?: CaptureRect | null) => void;
+  onToggleQuickNote?: () => void;
+  onToggleAiDrawer?: () => void;
   /** 预留 player-toolbar 插件插槽：渲染在放映室顶部工具栏 */
   extraToolbarActions?: ReactNode;
 }
@@ -227,6 +246,14 @@ export function VideoCinemaView({
   onOpenBiliImport,
   onAddVideoNote,
   onDeleteVideoNote,
+  timestampNotesEnabled = false,
+  isFullScreen = false,
+  onSetAppFullScreen,
+  exitFullScreenSignal = 0,
+  captureSignal = 0,
+  onOpenRegionCapture,
+  onToggleQuickNote,
+  onToggleAiDrawer,
   extraToolbarActions,
 }: VideoCinemaViewProps) {
   const { setActiveLesson } = useStudyContext();
@@ -309,16 +336,20 @@ export function VideoCinemaView({
   const [webMounted, setWebMounted] = useState(false);
   const [webUrlDraft, setWebUrlDraft] = useState('https://www.bilibili.com/');
   const [webActiveUrl, setWebActiveUrl] = useState('https://www.bilibili.com/');
+  const webActiveUrlRef = useRef('https://www.bilibili.com/');
+  webActiveUrlRef.current = webActiveUrl;
   const [biliAmbientOn, setBiliAmbientOn] = useState<boolean>(
     () => config.appearance?.cinemaAmbient ?? true,
   );
   const [biliFocusOn, setBiliFocusOn] = useState<boolean>(true);
+  /** B 站页内点击「网页全屏」时自动收起外层地址栏，铺满整个工作区 */
+  const [biliWebFs, setBiliWebFs] = useState<boolean>(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [currentSec, setCurrentSec] = useState(0);
   const [sidePanelTab, setSidePanelTab] = useState<'queue' | 'notes'>('queue');
-  const [showSidePanel, setShowSidePanel] = useState(true);
+  const [showSidePanel, setShowSidePanel] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
   const [noteTarget, setNoteTarget] = useState<CapturedNoteTarget | null>(null);
   const [noteSaving, setNoteSaving] = useState(false);
@@ -361,7 +392,7 @@ export function VideoCinemaView({
   const injectBiliEnhance = useCallback(() => {
     const el = webviewRef.current;
     if (!el || !webDomReadyRef.current) return;
-    let curUrl = webActiveUrl;
+    let curUrl = webActiveUrlRef.current;
     try {
       const u = el.getURL();
       if (u) curUrl = u;
@@ -379,7 +410,7 @@ export function VideoCinemaView({
     } catch {
       // ignore while guest is transitioning
     }
-  }, [biliAmbientOn, biliFocusOn, biliAmbientStrength, webActiveUrl]);
+  }, [biliAmbientOn, biliFocusOn, biliAmbientStrength]);
 
   const handleExtractCurrentWebPage = useCallback(async () => {
     if (!onOpenBiliImport) return;
@@ -803,17 +834,31 @@ export function VideoCinemaView({
       // 页面（重新）加载完成：消费一次 target.seekSec / 跨页笔记带来的精准空降
       flushPendingWebSeek();
     };
+    const handleConsoleMsg = (evt: Event) => {
+      const msg = String((evt as Event & { message?: string }).message ?? '');
+      if (msg === '__SS_BILI_WEB_FS__:1') setBiliWebFs(true);
+      else if (msg === '__SS_BILI_WEB_FS__:0') setBiliWebFs(false);
+      else if (msg === '__SS_BILI_APP_FS__:1') {
+        setBiliWebFs(true);
+        onSetAppFullScreen?.(true);
+      } else if (msg === '__SS_BILI_APP_FS__:0') {
+        setBiliWebFs(false);
+        onSetAppFullScreen?.(false);
+      }
+    };
     el.addEventListener('dom-ready', handleReady);
     el.addEventListener('did-finish-load', handleReady);
     el.addEventListener('did-navigate', handleNav);
     el.addEventListener('did-navigate-in-page', handleNav);
+    el.addEventListener('console-message', handleConsoleMsg);
     return () => {
       el.removeEventListener('dom-ready', handleReady);
       el.removeEventListener('did-finish-load', handleReady);
       el.removeEventListener('did-navigate', handleNav);
       el.removeEventListener('did-navigate-in-page', handleNav);
+      el.removeEventListener('console-message', handleConsoleMsg);
     };
-  }, [webMounted, injectBiliEnhance, flushPendingWebSeek]);
+  }, [webMounted, injectBiliEnhance, flushPendingWebSeek, onSetAppFullScreen]);
 
   // Live hot-toggle ambient light & focus mode without reloading Bilibili
   useEffect(() => {
@@ -987,6 +1032,7 @@ export function VideoCinemaView({
         Boolean(targetEl?.isContentEditable);
       if (isEditable) return;
       if (
+        timestampNotesEnabled &&
         (e.key === 'n' || e.key === 'N') &&
         !e.ctrlKey &&
         !e.metaKey &&
@@ -998,7 +1044,7 @@ export function VideoCinemaView({
         return;
       }
       const v = videoRef.current;
-      if (!v) return;
+      if (isWebMode || !v) return;
       if (e.code === 'Space') {
         e.preventDefault();
         handleTogglePlay();
@@ -1008,11 +1054,28 @@ export function VideoCinemaView({
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
         v.currentTime = Math.min(v.duration || Infinity, v.currentTime + 5);
+      } else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        onSetAppFullScreen?.(!isFullScreen);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isVisible, handleTogglePlay, openNotesPanel]);
+  }, [isVisible, isWebMode, isFullScreen, handleTogglePlay, onSetAppFullScreen, openNotesPanel]);
+
+  const handleToggleLocalPiP = useCallback(async () => {
+    const v = videoRef.current;
+    if (!v) return;
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+      } else if (typeof v.requestPictureInPicture === 'function') {
+        await v.requestPictureInPicture();
+      }
+    } catch {
+      // ignore when browser blocks PiP before metadata loads
+    }
+  }, []);
 
   const handleCaptureFrameToAi = () => {
     const video = videoRef.current;
@@ -1233,9 +1296,10 @@ export function VideoCinemaView({
   const pct = durationSec > 0 ? Math.min(100, (currentSec / durationSec) * 100) : 0;
   const showAmbient = ambientEnabled && !isWebMode && Boolean(activeVideo);
 
-  /** 右侧轻侧栏：本地模式 = 选集 / 时间戳笔记；B 站 / 网页模式 = 时间戳笔记 */
+  /** 右侧轻侧栏：本地模式 = 选集（+ 可选时间戳笔记）；B 站 / 网页模式 = 可选时间戳笔记 */
   const renderSideAside = (withQueue: boolean) => {
-    const effectiveTab: 'queue' | 'notes' = withQueue ? sidePanelTab : 'notes';
+    const effectiveTab: 'queue' | 'notes' =
+      withQueue && (!timestampNotesEnabled || sidePanelTab === 'queue') ? 'queue' : 'notes';
     const glassClass = ambientEnabled && !isWebMode ? 'cinema-glass' : 'glass-panel';
     const currentLocalId = activeVideo?.id;
     return (
@@ -1260,24 +1324,26 @@ export function VideoCinemaView({
                 <span>{t('选集', 'Playlist')}</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setSidePanelTab('notes');
-                void refreshNoteTarget();
-              }}
-              aria-pressed={effectiveTab === 'notes'}
-              className={`pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] tabular-nums ${
-                effectiveTab === 'notes'
-                  ? 'soft-pill-raised font-semibold'
-                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
-              }`}
-            >
-              <NotebookPen className="h-3 w-3" />
-              <span>
-                {t('笔记', 'Notes')} {lessonNotes.length}
-              </span>
-            </button>
+            {timestampNotesEnabled && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSidePanelTab('notes');
+                  void refreshNoteTarget();
+                }}
+                aria-pressed={effectiveTab === 'notes'}
+                className={`pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] tabular-nums ${
+                  effectiveTab === 'notes'
+                    ? 'soft-pill-raised font-semibold'
+                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                <NotebookPen className="h-3 w-3" />
+                <span>
+                  {t('笔记', 'Notes')} {lessonNotes.length}
+                </span>
+              </button>
+            )}
           </div>
           <button
             type="button"
@@ -1503,10 +1569,115 @@ export function VideoCinemaView({
     );
   };
 
+  /** 探测当前网页视频 / 本地视频的纯画面矩形（供框选截屏一键套框，不含 B 站侧栏/弹幕条） */
+  const handleStartVideoRegionCapture = useCallback(async () => {
+    if (!onOpenRegionCapture) {
+      if (isWebMode) handleCaptureWebFrame();
+      else handleCaptureFrameToAi();
+      return;
+    }
+    if (!isWebMode && videoRef.current) {
+      const r = videoRef.current.getBoundingClientRect();
+      const preset =
+        r.width >= 32 && r.height >= 32
+          ? {
+              x: Math.round(r.x),
+              y: Math.round(r.y),
+              width: Math.round(r.width),
+              height: Math.round(r.height),
+            }
+          : null;
+      onOpenRegionCapture(preset);
+      return;
+    }
+
+    let videoRect: CaptureRect | null = null;
+    const stage = webStageRef.current?.getBoundingClientRect();
+    const el = webviewRef.current;
+    if (stage && el && webDomReadyRef.current) {
+      try {
+        const inner = (await withTimeout(
+          el.executeJavaScript(
+            "(() => { const v = document.querySelector('#bilibili-player video, .bpx-player-video-wrap video, video'); if (!v) return null; const r = v.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()",
+            false,
+          ) as Promise<{ x: number; y: number; w: number; h: number } | null>,
+          600,
+          null,
+        )) as { x: number; y: number; w: number; h: number } | null;
+        if (inner && inner.w >= 40 && inner.h >= 40) {
+          const x = Math.max(0, Math.round(stage.left + inner.x));
+          const y = Math.max(0, Math.round(stage.top + inner.y));
+          const maxW = Math.max(0, window.innerWidth - x);
+          const maxH = Math.max(0, window.innerHeight - y);
+          videoRect = {
+            x,
+            y,
+            width: Math.min(Math.round(inner.w), maxW),
+            height: Math.min(Math.round(inner.h), maxH),
+          };
+        }
+      } catch {
+        videoRect = null;
+      }
+    }
+    onOpenRegionCapture(videoRect);
+  }, [handleCaptureWebFrame, isWebMode, onOpenRegionCapture]);
+
+  const handleExitEffectiveFullScreen = useCallback(() => {
+    if (webviewRef.current && webDomReadyRef.current) {
+      void webviewRef.current
+        .executeJavaScript(
+          "(() => { if (typeof window.__studyBiliExitAllFull === 'function') window.__studyBiliExitAllFull(); else { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); if (document.body?.classList.contains('webscreen-fix')) document.querySelector('.bpx-player-ctrl-web')?.click(); } })()",
+          true,
+        )
+        .catch(() => {});
+    }
+    setBiliWebFs(false);
+    if (isFullScreen) {
+      onSetAppFullScreen?.(false);
+    }
+  }, [isFullScreen, onSetAppFullScreen]);
+
+  // 响应来自主进程/全局快捷键的「一步退出全屏」与「直接框选视频截屏」信号
+  const lastExitSigRef = useRef(exitFullScreenSignal);
+  useEffect(() => {
+    if (exitFullScreenSignal && exitFullScreenSignal !== lastExitSigRef.current) {
+      lastExitSigRef.current = exitFullScreenSignal;
+      if (biliWebFs || isFullScreen) {
+        handleExitEffectiveFullScreen();
+      }
+    }
+  }, [biliWebFs, exitFullScreenSignal, handleExitEffectiveFullScreen, isFullScreen]);
+
+  const lastCaptureSigRef = useRef(captureSignal);
+  useEffect(() => {
+    if (captureSignal && captureSignal !== lastCaptureSigRef.current) {
+      lastCaptureSigRef.current = captureSignal;
+      void handleStartVideoRegionCapture();
+    }
+  }, [captureSignal, handleStartVideoRegionCapture]);
+
+  const effectiveFullScreen = isFullScreen || (isWebMode && biliWebFs);
+
   return (
-    <div className="relative flex h-full min-h-0 flex-1 flex-col gap-3 overflow-hidden p-4">
+    <div
+      className={`relative flex h-full min-h-0 flex-1 flex-col overflow-hidden ${
+        effectiveFullScreen ? 'gap-0 p-0 bg-black' : 'gap-3 p-4'
+      }`}
+    >
+      {/* Fullscreen / Web-Fullscreen Quick Study Pill (不遮视频、一步可截屏 / 记笔记 / 问 AI / 退出) */}
+      {effectiveFullScreen && (
+        <CinemaFullscreenHud
+          isAppFullScreen={isFullScreen}
+          onSnip={() => void handleStartVideoRegionCapture()}
+          onToggleQuickNote={onToggleQuickNote}
+          onToggleAiDrawer={onToggleAiDrawer}
+          onExitFullScreen={handleExitEffectiveFullScreen}
+        />
+      )}
+
       {/* Layer 0: Full-Stage Ambient Glow Canvas */}
-      {showAmbient && (
+      {showAmbient && !effectiveFullScreen && (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
           <canvas
             ref={ambientBgCanvasRef}
@@ -1519,7 +1690,7 @@ export function VideoCinemaView({
       )}
 
       {/* Active Task Check-Off & Next-Episode Bar (bridges Screening Room directly to Today/Plan) */}
-      {activeTaskContext && onToggleTaskDone && (
+      {!effectiveFullScreen && activeTaskContext && onToggleTaskDone && (
         <div
           className={`relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-[12px] px-3.5 py-1.5 text-xs ${
             showAmbient ? 'cinema-glass' : 'glass-panel'
@@ -1593,14 +1764,14 @@ export function VideoCinemaView({
         </div>
       )}
 
-      {/* Local Video Control Bar (clean single bar when in local mode with video) */}
-      {!isWebMode && activeVideo && (
+      {/* Unified Local Video Header Bar (aligned with Bilibili Cinema bar) */}
+      {!effectiveFullScreen && !isWebMode && activeVideo && (
         <header
-          className={`relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-[14px] px-3.5 py-2 ${
+          className={`relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-[14px] px-3 py-2 ${
             showAmbient ? 'cinema-glass' : 'glass-panel'
           }`}
         >
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2">
             {catalog.units.length > 0 ? (
               <select
                 value={activeUnit?.id ?? ''}
@@ -1620,7 +1791,7 @@ export function VideoCinemaView({
                     taskBlockId: target?.taskBlockId,
                   });
                 }}
-                className="soft-pill-inset max-w-[340px] cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-semibold outline-none"
+                className="soft-pill-inset h-7.5 max-w-[320px] cursor-pointer rounded-full border px-3 text-[11.5px] font-medium outline-none"
                 style={{ borderColor: 'var(--border-subtle)', color: 'var(--ink-primary)' }}
                 title={t('切换当前单元', 'Switch current unit')}
               >
@@ -1635,9 +1806,22 @@ export function VideoCinemaView({
                 {t('本地放映室', 'Local Cinema')}
               </span>
             )}
+            <button
+              type="button"
+              onClick={() => setShowSidePanel((v) => !v)}
+              className="pressable soft-pill-inset inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] text-[var(--ink-primary)]"
+              style={{
+                boxShadow: showSidePanel ? '0 0 0 1px var(--accent-primary)' : undefined,
+              }}
+              title={showSidePanel ? t('收起选集列表', 'Hide playlist') : t('展开选集列表', 'Show playlist')}
+              aria-pressed={showSidePanel}
+            >
+              {showSidePanel ? <PanelRightClose className="h-3.5 w-3.5" /> : <PanelRightOpen className="h-3.5 w-3.5" />}
+              <span>{t(`选集 (${queueItems.length})`, `Queue (${queueItems.length})`)}</span>
+            </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {extraToolbarActions && (
               <span className="inline-flex shrink-0 items-center gap-1.5">{extraToolbarActions}</span>
             )}
@@ -1653,7 +1837,7 @@ export function VideoCinemaView({
                       companionBookId,
                     )
                   }
-                  className="cta-secondary pressable inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 px-3 text-xs"
+                  className="cta-secondary pressable inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 px-2.5 text-[11.5px]"
                   title={
                     companionBookTitle
                       ? t(
@@ -1673,7 +1857,7 @@ export function VideoCinemaView({
                     onClick={() =>
                       onJumpToStudy(activeUnit.id, 'workbook', activeUnit.workbookId)
                     }
-                    className="pressable inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                    className="pressable inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-[11.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                     title={t('打开本单元配套练习册', "Open this unit's workbook")}
                   >
                     <span>{t('练习册', 'Workbook')}</span>
@@ -1691,26 +1875,30 @@ export function VideoCinemaView({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={openNotesPanel}
-              className="pressable soft-pill-inset inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium text-[var(--ink-primary)]"
-              title={t(
-                '打开本节时间戳笔记（快捷键 N）',
-                'Open timestamp notes for this lesson (shortcut N)',
-              )}
-              aria-label={t(
-                `打开时间戳笔记，当前 ${lessonNotes.length} 条`,
-                `Open timestamp notes, ${lessonNotes.length} total`,
-              )}
-            >
-              <NotebookPen className="h-3.5 w-3.5" />
-              <span className="tabular-nums">
-                {t(`笔记（${lessonNotes.length}）`, `Notes (${lessonNotes.length})`)}
-              </span>
-            </button>
+            {timestampNotesEnabled && (
+              <>
+                <button
+                  type="button"
+                  onClick={openNotesPanel}
+                  className="pressable soft-pill-inset inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium text-[var(--ink-primary)]"
+                  title={t(
+                    '打开本节时间戳笔记（快捷键 N）',
+                    'Open timestamp notes for this lesson (shortcut N)',
+                  )}
+                  aria-label={t(
+                    `打开时间戳笔记，当前 ${lessonNotes.length} 条`,
+                    `Open timestamp notes, ${lessonNotes.length} total`,
+                  )}
+                >
+                  <NotebookPen className="h-3.5 w-3.5" />
+                  <span className="tabular-nums">
+                    {t(`笔记（${lessonNotes.length}）`, `Notes (${lessonNotes.length})`)}
+                  </span>
+                </button>
 
-            <span className="h-3.5 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
+                <span className="h-3.5 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
+              </>
+            )}
 
             <button
               type="button"
@@ -1719,10 +1907,10 @@ export function VideoCinemaView({
                 setAmbientEnabled(next);
                 onToggleCinemaAmbient?.(next);
               }}
-              className="pressable btn-ghost flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium"
+              className="pressable soft-pill-inset inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px]"
               style={{
                 color: ambientEnabled ? 'var(--ink-primary)' : 'var(--ink-muted)',
-                backgroundColor: ambientEnabled ? 'var(--surface-subtle)' : 'transparent',
+                boxShadow: ambientEnabled ? '0 0 0 1px var(--accent-primary)' : undefined,
               }}
               title={
                 ambientEnabled
@@ -1730,27 +1918,52 @@ export function VideoCinemaView({
                   : t('开启边缘环境光晕染', 'Turn on ambient edge glow')
               }
             >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{t('氛围光', 'Ambient Glow')}</span>
+              <Sparkles className="h-3 w-3" />
+              <span>{t('环境光', 'Ambient')}</span>
             </button>
 
             <button
               type="button"
-              onClick={() => setShowSidePanel((v) => !v)}
-              className="pressable btn-ghost flex h-8 w-8 cursor-pointer items-center justify-center rounded-full"
-              title={
-                showSidePanel
-                  ? t('收起侧栏（选集 / 笔记）', 'Collapse sidebar (playlist / notes)')
-                  : t('展开侧栏（选集 / 笔记）', 'Expand sidebar (playlist / notes)')
-              }
-              aria-pressed={showSidePanel}
+              onClick={() => void handleStartVideoRegionCapture()}
+              className="cta-pill pressable inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1.5 px-3 text-xs"
+              title={t('直接框选视频画面，支持问 AI / 贴笔记 / 存复盘 (Ctrl+Shift+S)', 'Snip video region for AI / Notes / Review (Ctrl+Shift+S)')}
             >
-              {showSidePanel ? (
-                <PanelRightClose className="h-4 w-4" />
-              ) : (
-                <PanelRightOpen className="h-4 w-4" />
-              )}
+              <Camera className="h-3.5 w-3.5" />
+              <span>{t('框选视频截屏', 'Snip Video')}</span>
             </button>
+
+            {onToggleQuickNote && (
+              <button
+                type="button"
+                onClick={onToggleQuickNote}
+                className="pressable soft-pill-inset inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium text-[var(--ink-primary)]"
+                title={t('右侧滑出随看随记，直接写入当前块级笔记 (Alt+N)', 'Open Quick Notes drawer into your active note (Alt+N)')}
+              >
+                <NotebookPen className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                <span>{t('随看随记', 'Quick Note')}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onSetAppFullScreen?.(true)}
+              className="pressable flex h-7.5 w-7.5 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+              title={t('沉浸全屏观看 (F / F11，双击视频亦可切换)', 'Immersive fullscreen (F / F11 or double-click video)')}
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+
+            <InfoHint
+              title={t('放映室交互说明', 'Screening Room Tips')}
+              text={t(
+                '本地视频与 B 站共用同一套看课交互：随时框选截屏、随看随记、沉浸全屏和画中画。',
+                'Local and Bilibili share the same study controls: region snip, Quick Notes, fullscreen HUD, and PiP.',
+              )}
+              tips={[
+                t('双击画面或按 F / F11 进出沉浸全屏，全屏下顶边悬停可调出学习悬浮条', 'Double-click or press F/F11 for fullscreen; hover top edge for study HUD'),
+                t('Ctrl+Shift+S 框选视频（可一键框住纯画面），Alt+N 呼出随看随记', 'Ctrl+Shift+S to snip video, Alt+N for Quick Notes'),
+              ]}
+            />
           </div>
         </header>
       )}
@@ -1758,11 +1971,12 @@ export function VideoCinemaView({
       {/* Keep-Alive Web Player Stage (bilibili — stays alive across page switches!) */}
       {webMounted && (
         <div
-          className={`relative z-10 min-h-0 flex-1 gap-2.5 overflow-hidden ${
-            isWebMode ? 'flex' : 'hidden'
-          }`}
+          className={`relative z-10 min-h-0 flex-1 overflow-hidden ${
+            effectiveFullScreen ? 'gap-0' : 'gap-2.5'
+          } ${isWebMode ? 'flex' : 'hidden'}`}
         >
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5">
+          <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${effectiveFullScreen ? 'gap-0' : 'gap-2.5'}`}>
+          {!effectiveFullScreen && (
           <header className="glass-panel flex shrink-0 flex-wrap items-center gap-1.5 rounded-[14px] px-3 py-2">
             <button
               type="button"
@@ -1866,35 +2080,49 @@ export function VideoCinemaView({
                 </button>
               </>
             )}
-            <button
-              type="button"
-              onClick={openNotesPanel}
-              className="pressable soft-pill-inset inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] text-[var(--ink-primary)]"
-              title={t(
-                '记录当前 B 站 / 网页播放时间戳笔记（快捷键 N）',
-                'Take a timestamp note for the current Bilibili / web video (shortcut N)',
-              )}
-              aria-label={t(
-                `打开时间戳笔记，当前 ${lessonNotes.length} 条`,
-                `Open timestamp notes, ${lessonNotes.length} total`,
-              )}
-            >
-              <NotebookPen className="h-3 w-3" />
-              <span className="tabular-nums">
-                {t(`笔记（${lessonNotes.length}）`, `Notes (${lessonNotes.length})`)}
-              </span>
-            </button>
+            {timestampNotesEnabled && (
+              <button
+                type="button"
+                onClick={openNotesPanel}
+                className="pressable soft-pill-inset inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] text-[var(--ink-primary)]"
+                title={t(
+                  '记录当前 B 站 / 网页播放时间戳笔记（快捷键 N）',
+                  'Take a timestamp note for the current Bilibili / web video (shortcut N)',
+                )}
+                aria-label={t(
+                  `打开时间戳笔记，当前 ${lessonNotes.length} 条`,
+                  `Open timestamp notes, ${lessonNotes.length} total`,
+                )}
+              >
+                <NotebookPen className="h-3 w-3" />
+                <span className="tabular-nums">
+                  {t(`笔记（${lessonNotes.length}）`, `Notes (${lessonNotes.length})`)}
+                </span>
+              </button>
+            )}
             {extraToolbarActions && (
               <span className="inline-flex shrink-0 items-center gap-1.5">{extraToolbarActions}</span>
             )}
             <button
               type="button"
-              onClick={handleCaptureWebFrame}
+              onClick={() => void handleStartVideoRegionCapture()}
               className="cta-pill pressable inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1.5 px-3 text-xs"
+              title={t('直接框选视频里的题目或公式截屏 (Ctrl+Shift+S)', 'Drag to snip a region of the video (Ctrl+Shift+S)')}
             >
               <Camera className="h-3.5 w-3.5" />
-              <span>{t('截当前帧问 AI', 'Capture Frame to AI')}</span>
+              <span>{t('框选视频截屏', 'Snip Video')}</span>
             </button>
+            {onToggleQuickNote && (
+              <button
+                type="button"
+                onClick={onToggleQuickNote}
+                className="pressable soft-pill-inset inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium text-[var(--ink-primary)]"
+                title={t('右侧滑出随看随记，直接写入当前块级笔记 (Alt+N)', 'Open Quick Notes drawer into your active note (Alt+N)')}
+              >
+                <NotebookPen className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                <span>{t('随看随记', 'Quick Note')}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void window.study.openExternalFile(webActiveUrl)}
@@ -1903,10 +2131,24 @@ export function VideoCinemaView({
             >
               <ExternalLink className="h-3.5 w-3.5" />
             </button>
+            <InfoHint
+              title={t('B 站沉浸看课说明', 'Bilibili Cinema Tips')}
+              text={t(
+                'B 站窗口后台常驻不重载；点击播放器全屏会联动 Study Studio 沉浸全屏，按一次 Esc 即可一步退出。',
+                'Bilibili stays alive across tabs; player fullscreen links with immersive mode and exits in one Esc.',
+              )}
+              tips={[
+                t('全屏时顶边悬停或按 Alt+N 可呼出随看随记，Ctrl+Shift+S 框选截屏', 'In fullscreen, hover top edge or press Alt+N for notes, Ctrl+Shift+S to snip'),
+                t('开启小窗画中画后，切去写笔记或看 PDF 依然持续流畅播放', 'PiP keeps playing smoothly when you switch to Notes or PDFs'),
+              ]}
+            />
           </header>
+          )}
           <div
             ref={webStageRef}
-            className="glass-panel min-h-0 flex-1 overflow-hidden rounded-[16px]"
+            className={`min-h-0 flex-1 overflow-hidden ${
+              effectiveFullScreen ? 'rounded-none border-0 bg-black' : 'glass-panel rounded-[16px]'
+            }`}
           >
             <webview
               ref={webviewRef}
@@ -1917,7 +2159,11 @@ export function VideoCinemaView({
             />
           </div>
           </div>
-          {isWebMode && showSidePanel && sidePanelTab === 'notes' && renderSideAside(false)}
+          {timestampNotesEnabled &&
+            isWebMode &&
+            showSidePanel &&
+            sidePanelTab === 'notes' &&
+            renderSideAside(false)}
         </div>
       )}
 
@@ -1931,8 +2177,8 @@ export function VideoCinemaView({
             </h2>
             <p className="mt-1.5 text-[13px] text-[var(--ink-secondary)]">
               {t(
-                '你可以直接点最顶栏的「bilibili」看网页课程（常驻不重载），也可以载入自带演示视频的 7 天示例，或导入本地视频文件夹。',
-                'Switch to Bilibili in the top bar to watch web courses (kept alive without reloading), load the 7-day sample with demo videos, or import a local video folder.',
+                '你可以直接点最顶栏的「bilibili」看网页课程（常驻不重载），或导入本机已下载的视频课程文件夹。',
+                'Switch to Bilibili in the top bar to watch web courses (kept alive without reloading), or import a local video folder.',
               )}
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
@@ -1951,7 +2197,7 @@ export function VideoCinemaView({
                   className="cta-secondary pressable inline-flex h-10 cursor-pointer items-center gap-2 px-4.5 text-[13px]"
                 >
                   <Play className="h-3.5 w-3.5" />
-                  <span>{t('载入 7 天示例视频', 'Load 7-Day Sample Videos')}</span>
+                  <span>{t('载入 B 站示例课计划', 'Load Bilibili Sample Plan')}</span>
                 </button>
               )}
               <button
@@ -1969,9 +2215,9 @@ export function VideoCinemaView({
 
       {/* Main Cinema Stage + Collapsible Queue */}
       {!isWebMode && activeVideo && (
-      <div className="relative z-10 flex min-h-0 flex-1 gap-3 overflow-visible">
+      <div className={`relative z-10 flex min-h-0 flex-1 overflow-visible ${effectiveFullScreen ? 'gap-0' : 'gap-3'}`}>
         <div className="relative flex min-w-0 flex-1 flex-col">
-          {ambientEnabled && (
+          {ambientEnabled && !effectiveFullScreen && (
             <canvas
               ref={ambientEdgeCanvasRef}
               aria-hidden="true"
@@ -1982,11 +2228,15 @@ export function VideoCinemaView({
           )}
 
           <div
-            className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden rounded-[16px] bg-[#0B0C10]"
+            className={`relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0B0C10] ${
+              effectiveFullScreen ? 'rounded-none' : 'rounded-[16px]'
+            }`}
             style={{
-              boxShadow: ambientEnabled
-                ? '0 0 0 1px rgba(255, 255, 255, 0.12), 0 24px 56px -14px rgba(0, 0, 0, 0.62)'
-                : '0 0 0 1px var(--border-subtle), 0 16px 36px -14px rgba(0, 0, 0, 0.45)',
+              boxShadow: effectiveFullScreen
+                ? 'none'
+                : ambientEnabled
+                  ? '0 0 0 1px rgba(255, 255, 255, 0.12), 0 24px 56px -14px rgba(0, 0, 0, 0.62)'
+                  : '0 0 0 1px var(--border-subtle), 0 16px 36px -14px rgba(0, 0, 0, 0.45)',
             }}
           >
             <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
@@ -1998,6 +2248,7 @@ export function VideoCinemaView({
                 playsInline
                 className="h-full w-full cursor-pointer object-contain"
                 onClick={handleTogglePlay}
+                onDoubleClick={() => onSetAppFullScreen?.(!isFullScreen)}
                 onLoadedData={() => drawAmbientFrame(true)}
                 onSeeked={() => drawAmbientFrame(true)}
                 onLoadedMetadata={(e) => handleLocalLoadedMetadata(e.currentTarget)}
@@ -2150,15 +2401,52 @@ export function VideoCinemaView({
 
                     <button
                       type="button"
-                      onClick={handleCaptureFrameToAi}
+                      onClick={() => void handleStartVideoRegionCapture()}
                       className="pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-white px-3 text-xs font-medium text-black"
                       title={t(
-                        '截取当前视频画面发给 AI 助手讲解',
-                        'Capture the current video frame and send it to the AI assistant for an explanation',
+                        '框选视频画面：可发给 AI、贴入当前笔记或存入复盘库 (Ctrl+Shift+S)',
+                        'Snip video region for AI, Notes, or Review (Ctrl+Shift+S)',
                       )}
                     >
                       <Camera className="h-3.5 w-3.5" />
-                      <span>{t('截当前帧问 AI', 'Capture Frame to AI')}</span>
+                      <span>{t('框选截屏', 'Snip')}</span>
+                    </button>
+
+                    {onToggleQuickNote && (
+                      <button
+                        type="button"
+                        onClick={onToggleQuickNote}
+                        className="pressable flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white/90 hover:bg-white/20"
+                        title={t('随看随记 (Alt+N)', 'Quick Notes (Alt+N)')}
+                      >
+                        <NotebookPen className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleLocalPiP()}
+                      className="pressable flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white/90 hover:bg-white/20"
+                      title={t('画中画小窗（切去写笔记或看 PDF 不中断）', 'Picture-in-Picture')}
+                    >
+                      <PictureInPicture2 className="h-3.5 w-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onSetAppFullScreen?.(!isFullScreen)}
+                      className="pressable flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white/90 hover:bg-white/20"
+                      title={
+                        isFullScreen
+                          ? t('退出沉浸全屏 (Esc / F)', 'Exit fullscreen (Esc / F)')
+                          : t('进入沉浸全屏 (F / 双击画面)', 'Enter fullscreen (F / double-click)')
+                      }
+                    >
+                      {isFullScreen ? (
+                        <Minimize2 className="h-3.5 w-3.5" />
+                      ) : (
+                        <Maximize2 className="h-3.5 w-3.5" />
+                      )}
                     </button>
                   </div>
                 </div>
@@ -2167,8 +2455,8 @@ export function VideoCinemaView({
           </div>
         </div>
 
-        {/* Right Side Panel: Queue + Timestamp Notes (tabbed) */}
-        {showSidePanel && renderSideAside(true)}
+        {/* Right Side Panel: Collapsible Queue (hidden during fullscreen) */}
+        {!effectiveFullScreen && showSidePanel && renderSideAside(true)}
       </div>
       )}
     </div>

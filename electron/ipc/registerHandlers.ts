@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   clipboard,
+  desktopCapturer,
   dialog,
   ipcMain,
   nativeImage,
@@ -33,9 +34,11 @@ import {
 import type {
   ActiveStudyContextState,
   AiChatMessage,
+  AiMemoryData,
   AskAiPayload,
   BiliCoursePreview,
   BiliScheduleImportOptions,
+  CaptureSourceItem,
   CatalogData,
   CustomBoardCard,
   CustomBoardsData,
@@ -58,10 +61,10 @@ import {
   computeScheduleSummary,
   createEmptySchedule,
   createSampleSchedule,
-  ensureSampleVideoInCatalog,
   generateSchedule,
   mutateSchedulePlan,
   parseAndNormalizeAiSchedule,
+  stripLegacySampleVideoFromCatalog,
   toggleBlockDone as applyToggleBlockDone,
   buildScheduleFromTaskDraft,
   toggleLowEnergyDay as applyToggleLowEnergyDay,
@@ -73,6 +76,7 @@ import {
   DATA_DIR,
   ensureDataDirs,
   loadAiMessages,
+  loadAiMemory,
   loadCatalog,
   loadConfig,
   loadCustomBoards,
@@ -84,12 +88,14 @@ import {
   PLUGINS_DIR,
   removeMistakeImageFile,
   saveAiMessages,
+  saveAiMemory,
   saveCatalog,
   saveConfig,
   saveCustomBoards,
   saveMistakeImageBuffer,
   saveMistakeImageDataUrl,
   saveMistakes,
+  saveNoteImageDataUrl,
   saveNotesWorkspace,
   saveProgress,
   saveSchedule,
@@ -111,6 +117,8 @@ export interface RegisterHandlersContext {
   assetsDir: string;
   getMainWindow(): BrowserWindow | null;
   getMediaOrigin(): string;
+  isFullScreen?: () => boolean;
+  setFullScreen?: (enable: boolean) => void;
 }
 
 /** registerAllIpcHandlers 返回的运行态句柄（供 main.ts 生命周期管理） */
@@ -137,6 +145,8 @@ export interface StudioHandlerScope {
   assetsDir: string;
   getMediaOrigin(): string;
   getMainWindow(): BrowserWindow | null;
+  isFullScreen?: () => boolean;
+  setFullScreen?: (enable: boolean) => void;
   sendToRenderer(channel: string, payload: unknown): boolean;
   getConfig(): StudioConfig;
   saveConfig(next: StudioConfig): StudioConfig;
@@ -150,6 +160,8 @@ export interface StudioHandlerScope {
   setMistakes(mistakes: MistakeItem[]): void;
   getAiMessages(): AiChatMessage[];
   setAiMessages(messages: AiChatMessage[]): void;
+  getAiMemory(): AiMemoryData;
+  setAiMemory(data: AiMemoryData): AiMemoryData;
   getCustomBoards(): CustomBoardsData;
   setCustomBoards(boards: CustomBoardsData): void;
   getNotesWorkspace(): NotesWorkspaceData;
@@ -238,6 +250,7 @@ export async function registerAllIpcHandlers(ctx: RegisterHandlersContext): Prom
   let currentProgress: ProgressData = loadProgress();
   let currentMistakes: MistakeItem[] = loadMistakes();
   let currentAiMessages: AiChatMessage[] = loadAiMessages();
+  let currentAiMemory: AiMemoryData = loadAiMemory();
   let currentCustomBoards: CustomBoardsData = loadCustomBoards();
   let currentNotesWorkspace: NotesWorkspaceData = loadNotesWorkspace();
   let currentUserPlugins: UserPluginRecord[] = scanUserPlugins(ctx.getMediaOrigin());
@@ -342,6 +355,7 @@ export async function registerAllIpcHandlers(ctx: RegisterHandlersContext): Prom
       imageFile = saveMistakeImageDataUrl(item.imageDataUrl);
     }
     const today = todayIsoLocal();
+    const isFlashcard = item.cardKind === 'flashcard';
     const mistake: MistakeItem = {
       id: `mis_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       createdAt: new Date().toISOString(),
@@ -354,8 +368,18 @@ export async function registerAllIpcHandlers(ctx: RegisterHandlersContext): Prom
       note: item.note,
       imageFile,
       reviewCount: 0,
-      nextReviewDate: addDaysIso(today, 2),
+      nextReviewDate: isFlashcard ? today : addDaysIso(today, 1),
       mastered: false,
+      ...(item.cardKind ? { cardKind: item.cardKind } : {}),
+      ...(typeof item.answer === 'string' ? { answer: item.answer } : {}),
+      ...(item.fsrs ? { fsrs: item.fsrs } : {}),
+      ...(item.sourceNotePageId ? { sourceNotePageId: item.sourceNotePageId } : {}),
+      ...(item.sourceNoteBlockId ? { sourceNoteBlockId: item.sourceNoteBlockId } : {}),
+      ...(item.sourceBookId ? { sourceBookId: item.sourceBookId } : {}),
+      ...(typeof item.sourcePdfPage === 'number' ? { sourcePdfPage: item.sourcePdfPage } : {}),
+      ...(item.sourceVideoId ? { sourceVideoId: item.sourceVideoId } : {}),
+      ...(typeof item.sourceVideoSec === 'number' ? { sourceVideoSec: item.sourceVideoSec } : {}),
+      ...(item.sourceWebUrl ? { sourceWebUrl: item.sourceWebUrl } : {}),
     };
     currentMistakes = [mistake, ...currentMistakes];
     saveMistakes(currentMistakes);
@@ -397,6 +421,8 @@ export async function registerAllIpcHandlers(ctx: RegisterHandlersContext): Prom
     assetsDir: ctx.assetsDir,
     getMediaOrigin: () => ctx.getMediaOrigin(),
     getMainWindow: () => ctx.getMainWindow(),
+    isFullScreen: ctx.isFullScreen,
+    setFullScreen: ctx.setFullScreen,
     sendToRenderer,
     getConfig: () => currentConfig,
     saveConfig: (next) => {
@@ -428,6 +454,11 @@ export async function registerAllIpcHandlers(ctx: RegisterHandlersContext): Prom
     setAiMessages: (messages) => {
       currentAiMessages = messages;
       saveAiMessages(currentAiMessages);
+    },
+    getAiMemory: () => currentAiMemory,
+    setAiMemory: (data) => {
+      currentAiMemory = saveAiMemory(data);
+      return currentAiMemory;
     },
     getCustomBoards: () => currentCustomBoards,
     setCustomBoards: (boards) => {
@@ -536,6 +567,7 @@ export function registerCoreHandlers(scope: StudioHandlerScope): void {
       progress: scope.getProgress(),
       mistakes: scope.getMistakes(),
       aiMessages: scope.getAiMessages(),
+      aiMemory: scope.getAiMemory(),
       customBoards: scope.getCustomBoards(),
       notesWorkspace: scope.getNotesWorkspace(),
       userPlugins: scope.refreshUserPlugins(),
@@ -593,6 +625,14 @@ export function registerCoreHandlers(scope: StudioHandlerScope): void {
   );
 
   ipcMain.handle(
+    'study:saveNoteImage',
+    async (_event, dataUrl: string): Promise<string | null> => {
+      if (typeof dataUrl !== 'string' || !dataUrl.trim()) return null;
+      return saveNoteImageDataUrl(dataUrl) ?? null;
+    },
+  );
+
+  ipcMain.handle(
     'study:exportNoteMarkdown',
     async (_event, title: string, markdown: string): Promise<{ savedPath: string } | null> => {
       const safeTitle = (title || 'study-note')
@@ -622,14 +662,10 @@ export function registerCoreHandlers(scope: StudioHandlerScope): void {
   });
 
   ipcMain.handle('study:loadSampleSchedule', async () => {
-    const sampleVideoPath = path.join(scope.assetsDir, 'sample-lesson.webm');
-    const hasSampleVideo = fs.existsSync(sampleVideoPath);
     const baseCatalog = scope.getCatalog() ?? createEmptyCatalog();
-    const nextCatalog = hasSampleVideo
-      ? ensureSampleVideoInCatalog(baseCatalog, sampleVideoPath)
-      : baseCatalog;
+    const nextCatalog = stripLegacySampleVideoFromCatalog(baseCatalog);
     scope.setCatalog(nextCatalog);
-    const nextSchedule = createSampleSchedule(scope.getConfig(), hasSampleVideo);
+    const nextSchedule = createSampleSchedule(scope.getConfig(), true);
     scope.setSchedule(nextSchedule, true);
     return { catalog: nextCatalog, schedule: nextSchedule };
   });
@@ -686,6 +722,7 @@ export function registerCoreHandlers(scope: StudioHandlerScope): void {
       progress: scope.getProgress(),
       mistakes: scope.getMistakes(),
       customBoards: scope.getCustomBoards(),
+      aiMemory: scope.getAiMemory(),
     };
     fs.writeFileSync(res.filePath, `${JSON.stringify(bundle, null, 2)}\n`, 'utf8');
     return { savedPath: res.filePath };
@@ -706,6 +743,7 @@ export function registerCoreHandlers(scope: StudioHandlerScope): void {
       progress?: Partial<ProgressData>;
       mistakes?: MistakeItem[];
       customBoards?: CustomBoardsData;
+      aiMemory?: AiMemoryData;
     };
     try {
       parsed = JSON.parse(raw) as typeof parsed;
@@ -757,6 +795,9 @@ export function registerCoreHandlers(scope: StudioHandlerScope): void {
     }
     if (parsed.customBoards && typeof parsed.customBoards === 'object') {
       scope.setCustomBoards(parsed.customBoards);
+    }
+    if (parsed.aiMemory && typeof parsed.aiMemory === 'object') {
+      scope.setAiMemory(parsed.aiMemory);
     }
     return {
       restored: true,
@@ -965,8 +1006,29 @@ export function registerCoreHandlers(scope: StudioHandlerScope): void {
     return scope.getMistakes();
   });
 
+  ipcMain.handle('study:deleteMistakesBatch', async (_event, ids: string[]): Promise<MistakeItem[]> => {
+    const idSet = new Set(Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []);
+    if (idSet.size === 0) return scope.getMistakes();
+    const all = scope.getMistakes();
+    for (const item of all) {
+      if (idSet.has(item.id) && item.imageFile) {
+        removeMistakeImageFile(item.imageFile);
+      }
+    }
+    scope.setMistakes(all.filter((m) => !idSet.has(m.id)));
+    return scope.getMistakes();
+  });
+
   ipcMain.handle('study:saveAiMessages', async (_event, messages: AiChatMessage[]): Promise<void> => {
     scope.setAiMessages(Array.isArray(messages) ? messages.slice(-80) : []);
+  });
+
+  ipcMain.handle('study:loadAiMemory', async (): Promise<AiMemoryData> => {
+    return scope.getAiMemory();
+  });
+
+  ipcMain.handle('study:saveAiMemory', async (_event, data: AiMemoryData): Promise<AiMemoryData> => {
+    return scope.setAiMemory(data);
   });
 
   ipcMain.handle('study:openExternalFile', async (_event, filePath: string): Promise<void> => {
@@ -1052,6 +1114,14 @@ export function registerCoreHandlers(scope: StudioHandlerScope): void {
     clipboard.writeText(typeof text === 'string' ? text : '');
   });
 
+  ipcMain.handle('study:readClipboardText', async (): Promise<string> => {
+    try {
+      return clipboard.readText() || '';
+    } catch {
+      return '';
+    }
+  });
+
   ipcMain.handle('study:restoreClipboard', async (): Promise<void> => {
     if (savedClipboardText !== null) {
       try {
@@ -1063,19 +1133,91 @@ export function registerCoreHandlers(scope: StudioHandlerScope): void {
     }
   });
 
-  ipcMain.handle('study:windowControl', async (_event, action: 'minimize' | 'maximize' | 'close') => {
-    const win = scope.getMainWindow();
-    if (!win || win.isDestroyed()) return;
-    if (action === 'minimize') win.minimize();
-    else if (action === 'maximize') {
-      if (win.isMaximized()) win.unmaximize();
-      else win.maximize();
-    } else if (action === 'close') win.close();
+  ipcMain.handle('study:listCaptureSources', async (): Promise<CaptureSourceItem[]> => {
+    try {
+      const sources = await desktopCapturer.getSources({
+        types: ['window', 'screen'],
+        thumbnailSize: { width: 440, height: 260 },
+        fetchWindowIcons: true,
+      });
+      return sources
+        .filter((s) => Boolean(s.name && s.name.trim()) && !s.thumbnail.isEmpty())
+        .map((s) => {
+          const icon = s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : undefined;
+          return {
+            id: s.id,
+            name: s.name.trim(),
+            kind: s.id.startsWith('screen:') ? ('screen' as const) : ('window' as const),
+            thumbnailDataUrl: s.thumbnail.toDataURL(),
+            ...(icon ? { appIconDataUrl: icon } : {}),
+          };
+        });
+    } catch (err) {
+      console.warn('[Study Studio] 获取可截取窗口列表失败：', err);
+      return [];
+    }
   });
+
+  ipcMain.handle(
+    'study:captureSourceImage',
+    async (_event, sourceId: string): Promise<string | null> => {
+      if (typeof sourceId !== 'string' || !sourceId.trim()) return null;
+      try {
+        const isScreen = sourceId.startsWith('screen:');
+        const sources = await desktopCapturer.getSources({
+          types: [isScreen ? 'screen' : 'window'],
+          thumbnailSize: { width: 2560, height: 1440 },
+          fetchWindowIcons: false,
+        });
+        const matched = sources.find((s) => s.id === sourceId);
+        if (!matched || matched.thumbnail.isEmpty()) return null;
+        return matched.thumbnail.toDataURL();
+      } catch (err) {
+        console.warn('[Study Studio] 截取目标窗口高清图失败：', err);
+        return null;
+      }
+    },
+  );
+
+  ipcMain.handle(
+    'study:windowControl',
+    async (
+      _event,
+      action: 'minimize' | 'maximize' | 'close' | 'toggle-fullscreen' | 'enter-fullscreen' | 'exit-fullscreen' | 'focus-main',
+    ) => {
+      const win = scope.getMainWindow();
+      if (!win || win.isDestroyed()) return;
+      if (action === 'minimize') win.minimize();
+      else if (action === 'maximize') {
+        if (win.isMaximized()) win.unmaximize();
+        else win.maximize();
+      } else if (action === 'enter-fullscreen') {
+        if (scope.setFullScreen) scope.setFullScreen(true);
+        else win.setFullScreen(true);
+      } else if (action === 'toggle-fullscreen') {
+        const curFs = scope.isFullScreen
+          ? scope.isFullScreen()
+          : win.isFullScreen() || win.isSimpleFullScreen();
+        if (scope.setFullScreen) scope.setFullScreen(!curFs);
+        else win.setFullScreen(!curFs);
+      } else if (action === 'exit-fullscreen') {
+        if (scope.setFullScreen) scope.setFullScreen(false);
+        else if (win.isFullScreen() || win.isSimpleFullScreen()) win.setFullScreen(false);
+      } else if (action === 'focus-main') {
+        win.webContents.focus();
+      } else if (action === 'close') win.close();
+    },
+  );
 
   ipcMain.handle('study:getWindowState', async () => {
     const win = scope.getMainWindow();
-    return { isMaximized: Boolean(win && !win.isDestroyed() && win.isMaximized()) };
+    const alive = Boolean(win && !win.isDestroyed());
+    return {
+      isMaximized: Boolean(alive && win!.isMaximized()),
+      isFullScreen: scope.isFullScreen
+        ? scope.isFullScreen()
+        : Boolean(alive && (win!.isFullScreen() || win!.isSimpleFullScreen())),
+    };
   });
 }
 

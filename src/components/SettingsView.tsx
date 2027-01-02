@@ -78,6 +78,7 @@ import { getSceneList } from '../lib/scenes';
 import { daysBetween, formatDateShort } from '../lib/format';
 import { POPOVER_ENTER } from '../lib/motion';
 import { useI18n } from '../lib/i18n';
+import { InfoHint } from './common/InfoHint';
 
 export type SettingsSectionId = 'appearance' | 'schedule' | 'library' | 'ai';
 
@@ -674,9 +675,17 @@ export function SettingsModal({
             }}
           >
             <p className="text-[var(--ink-muted)]">Study Studio</p>
-            <p className="mt-0.5 truncate font-medium text-[var(--ink-primary)]">
-              MIT Open Source
-            </p>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenOnboarding();
+              }}
+              className="mt-1 inline-flex cursor-pointer items-center gap-1 font-medium text-[var(--accent-primary)] hover:underline"
+            >
+              <Compass className="h-3 w-3" />
+              <span>{t('重看 5 模块导览', 'Replay 5-Module Tour')}</span>
+            </button>
           </div>
         </aside>
 
@@ -687,9 +696,63 @@ export function SettingsModal({
             style={{ borderColor: 'var(--border-subtle)' }}
           >
             <div className="min-w-0">
-              <h2 className="truncate text-[14.5px] font-semibold text-[var(--ink-primary)]">
-                {activeMeta.label}
-              </h2>
+              <div className="flex items-center gap-1.5">
+                <h2 className="truncate text-[14.5px] font-semibold text-[var(--ink-primary)]">
+                  {activeMeta.label}
+                </h2>
+                {activeSection === 'appearance' && (
+                  <InfoHint
+                    title={t('外观细调说明', 'Appearance Fine-Tuning')}
+                    text={t(
+                      '所有配色、强调色、圆角、紧凑度与氛围光都即时生效并保存在本机 config.json，点右侧「按住预览」可透视背后页面效果。',
+                      'All themes, accents, radii, density, and ambient glow save locally and apply live. Hold Preview to peek behind.',
+                    )}
+                    tips={[
+                      t('日常使用无需频繁调整，随时可一键恢复默认外观', 'Reset to calm defaults anytime with one click'),
+                      t('放映室环境光强度支持柔和 / 标准 / 强烈三档，低性能设备可开启减弱动效', 'Choose Subtle / Standard / Vivid cinema glow or toggle reduced motion'),
+                    ]}
+                  />
+                )}
+                {activeSection === 'schedule' && (
+                  <InfoHint
+                    title={t('排期与节奏说明', 'Schedule & Pace')}
+                    text={t(
+                      '学习场景决定默认模块文案与示例；每日学习时长、倍速与三段占比仅影响自动排期分配，不会删除你已勾选的历史记录。',
+                      'Scene sets workspace wording; daily budget, playback speed, and ratios guide auto-scheduling without losing completed logs.',
+                    )}
+                    tips={[
+                      t('留 1 天作为每周缓冲日，防止计划连续积压引发焦虑', 'Keep one weekly buffer day to absorb unexpected delays'),
+                      t('每次改期或重算都会自动留存撤销快照，可一键退回', 'Every schedule update saves an undo snapshot'),
+                    ]}
+                  />
+                )}
+                {activeSection === 'library' && (
+                  <InfoHint
+                    title={t('本地资料与备份说明', 'Local Library & Backups')}
+                    text={t(
+                      'Study Studio 只建立本地索引，绝不移动或修改你的原视频与 PDF 文件。全部个人数据都在 data/ 目录，支持导出单个 JSON 备份迁移。',
+                      'Your videos and PDFs are indexed in place and never moved. All study data stays in data/ and exports cleanly as one JSON backup.',
+                    )}
+                    tips={[
+                      t('备份导出时会自动剔除 API 密钥，保护隐私安全', 'API keys are automatically stripped when exporting backups'),
+                      t('所有关键数据写入前自动保留 .bak 副本，防意外断电损坏', 'Atomic writes keep rolling .bak copies to prevent corruption'),
+                    ]}
+                  />
+                )}
+                {activeSection === 'ai' && (
+                  <InfoHint
+                    title={t('AI 接入与记忆说明', 'AI Modes & Memory')}
+                    text={t(
+                      '网页版免配置直接可用；填写 OpenAI 兼容 API Key 后，将同时解锁右侧流式问答与笔记原地 AI 写作。密钥经系统级加密存在本机。',
+                      'Web AI works with zero keys; adding an OpenAI-compatible API key unlocks both streaming chat and inline note AI.',
+                    )}
+                    tips={[
+                      t('长期伴学记忆以独立插件运行，可在「工作台工坊」随时开关或管理', 'Long-term Study Memory runs as an optional plugin in Workshop'),
+                      t('修改系统提示词可永久调整 AI 的回答语气与结构', 'Customize the system prompt to shape tone and response structure'),
+                    ]}
+                  />
+                )}
+              </div>
               <p className="truncate text-[11.5px] text-[var(--ink-muted)]">{activeMeta.subtitle}</p>
             </div>
 

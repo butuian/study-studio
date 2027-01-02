@@ -10,7 +10,7 @@
 
 import React from 'react';
 import { motion } from 'motion/react';
-import { Minus, Moon, PanelRight, Square, Sun, X } from 'lucide-react';
+import { Camera, Minus, Moon, PanelRight, Search, Square, Sun, X } from 'lucide-react';
 import type { TopBarTabItem } from '../types/studio';
 import { SPRING_PILL } from '../lib/motion';
 import { useI18n } from '../lib/i18n';
@@ -28,6 +28,8 @@ export interface TitleBarProps {
   aiOpen: boolean;
   assistantName: string;
   onToggleAi: () => void;
+  onOpenCommandPalette?: () => void;
+  onOpenCapture?: () => void;
   sidebarWidth: number;
 }
 
@@ -42,6 +44,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   aiOpen,
   assistantName,
   onToggleAi,
+  onOpenCommandPalette,
+  onOpenCapture,
   sidebarWidth,
 }) => {
   const { isEn, t } = useI18n();
@@ -143,6 +147,30 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
       {/* Far Right: Clean Frameless Controls */}
       <div className="titlebar-no-drag flex shrink-0 items-center gap-0.5">
+        {onOpenCapture && (
+          <button
+            type="button"
+            onClick={onOpenCapture}
+            className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-secondary)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+            title={t('选择窗口 / 框选截屏 (Ctrl+Shift+S)', 'Capture Window / Region (Ctrl+Shift+S)')}
+            aria-label={t('截屏', 'Capture screenshot')}
+          >
+            <Camera className="h-3.5 w-3.5" />
+          </button>
+        )}
+
+        {onOpenCommandPalette && (
+          <button
+            type="button"
+            onClick={onOpenCommandPalette}
+            className="pressable flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-secondary)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+            title={t('全局极速跳转 (Ctrl+K)', 'Quick Jump (Ctrl+K)')}
+            aria-label={t('全局极速跳转', 'Quick Jump')}
+          >
+            <Search className="h-3.5 w-3.5" />
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onCycleTheme}

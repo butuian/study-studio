@@ -56,6 +56,7 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
   const initialSrcRef = useRef<string>(tab.url || 'https://excalidraw.com');
   const [urlDraft, setUrlDraft] = useState(tab.url || 'https://excalidraw.com');
   const [activeUrl, setActiveUrl] = useState(tab.url || 'https://excalidraw.com');
+  const [confirmClearDone, setConfirmClearDone] = useState(false);
 
   useEffect(() => {
     const nextUrl = tab.url || 'https://excalidraw.com';
@@ -345,6 +346,38 @@ export const CustomTabView: React.FC<CustomTabViewProps> = ({
               </button>
             )}
           </div>
+
+          {statusCounts.done > 0 &&
+            (confirmClearDone ? (
+              <div className="inline-flex h-8.5 items-center gap-1.5 rounded-[9px] border border-[var(--tone-terracotta)]/40 bg-[var(--m3-danger-soft)] px-2.5 text-[11.5px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmClearDone(false);
+                    onSaveCards(cards.filter((c) => !c.done));
+                  }}
+                  className="cursor-pointer font-semibold text-[var(--m3-danger)] hover:underline"
+                >
+                  {t(`确认清理 ${statusCounts.done} 项？`, `Clear ${statusCounts.done} done?`)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearDone(false)}
+                  className="cursor-pointer text-[var(--ink-secondary)]"
+                >
+                  {t('取消', 'Cancel')}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmClearDone(true)}
+                className="pressable inline-flex h-8.5 cursor-pointer items-center gap-1.5 rounded-[9px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3 text-[12px] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{t(`清理已完成 (${statusCounts.done})`, `Clear Done (${statusCounts.done})`)}</span>
+              </button>
+            ))}
 
           <button
             type="button"
