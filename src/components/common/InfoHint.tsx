@@ -47,9 +47,19 @@ export const API_KEY_GUIDE_LINKS: InfoHintLink[] = [
     note: 'api.siliconflow.cn/v1',
   },
   {
+    label: '智谱 GLM BigModel',
+    url: 'https://open.bigmodel.cn/usercenter/apikeys',
+    note: 'open.bigmodel.cn/api/paas/v4 · glm-4-flash',
+  },
+  {
     label: 'OpenRouter / OpenAI',
     url: 'https://openrouter.ai/keys',
     note: 'openrouter.ai/api/v1 或 api.openai.com/v1',
+  },
+  {
+    label: 'Ollama（本地免 Key 纯离线）',
+    url: 'https://ollama.com/download',
+    note: 'http://127.0.0.1:11434/v1 · API Key 留空',
   },
 ];
 

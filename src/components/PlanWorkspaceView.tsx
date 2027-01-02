@@ -1063,6 +1063,7 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
   const [selectedRowKeys, setSelectedRowKeys] = useState<Set<string>>(() => new Set());
   const [confirmClearPlan, setConfirmClearPlan] = useState(false);
   const [armedDeleteGroupKey, setArmedDeleteGroupKey] = useState<string | null>(null);
+  const [confirmClearToday, setConfirmClearToday] = useState(false);
 
   const toggleSelectRow = useCallback((key: string) => {
     setSelectedRowKeys((prev) => {
@@ -2147,6 +2148,41 @@ export const PlanWorkspaceView: React.FC<PlanWorkspaceViewProps> = ({
                 );
               })}
             </div>
+            {blocks.length > 0 &&
+              (confirmClearToday ? (
+                <span className="inline-flex h-7 items-center gap-1 rounded-[7px] bg-[var(--m3-danger-soft)] px-2 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setConfirmClearToday(false);
+                      await runMutation(
+                        { kind: 'delete_day', date: activeDate, onlyUndone: false },
+                        t(`已清空 ${formatDateShort(activeDate, lang)} 的 ${blocks.length} 项任务`, `Cleared ${blocks.length} tasks on ${formatDateShort(activeDate, lang)}`),
+                      );
+                    }}
+                    className="cursor-pointer font-semibold text-[var(--m3-danger)] hover:underline"
+                  >
+                    {t(`确认清空今日 (${blocks.length})？`, `Clear ${blocks.length}?`)}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearToday(false)}
+                    className="cursor-pointer text-[var(--ink-secondary)]"
+                  >
+                    {t('取消', 'Cancel')}
+                  </button>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearToday(true)}
+                  className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-[7px] border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2 text-[11px] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--m3-danger)]"
+                  title={t('清空当前日期全部任务（自动保留撤销快照）', 'Clear all tasks on this day (undoable)')}
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>{t('清空本日', 'Clear Day')}</span>
+                </button>
+              ))}
           </div>
         </div>
 

@@ -96,6 +96,8 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
   // Single block custom move date
   const [movingBlockId, setMovingBlockId] = useState<string | null>(null);
   const [moveTargetDate, setMoveTargetDate] = useState(() => addDaysIso(initialDate || todayIso(), 1));
+  const [confirmDayClear, setConfirmDayClear] = useState(false);
+  const [confirmAllClear, setConfirmAllClear] = useState(false);
 
   // Add new block form
   const [newTitle, setNewTitle] = useState('');
@@ -395,9 +397,89 @@ export const TaskRescheduleModal: React.FC<TaskRescheduleModalProps> = ({
 
           {/* Per-Task Edit & Individual Postpone List */}
           <section className="space-y-2.5">
-            <h3 className="text-[13px] font-semibold text-[var(--ink-primary)]">
-              {t('当日任务列表（可单条修改或单独推后）', "Today's task list (edit or postpone individually)")}
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-[13px] font-semibold text-[var(--ink-primary)]">
+                {t('当日任务列表（可单条修改、清空当日或清空全部）', "Day's task list (edit, clear day, or clear all)")}
+              </h3>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                {dayPlan && dayPlan.blocks.length > 0 && (
+                  confirmDayClear ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--m3-danger-soft)] px-2.5 py-1">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setConfirmDayClear(false);
+                          await onMutate(
+                            { kind: 'delete_day', date: curDate, onlyUndone: false },
+                            t(`已清空 ${formatDateShort(curDate, lang)} 全部任务（可撤销）`, `Cleared ${formatDateShort(curDate, lang)} (undoable)`),
+                          );
+                        }}
+                        className="cursor-pointer font-semibold text-[var(--m3-danger)] hover:underline"
+                      >
+                        {t(`确认清空当日 ${dayPlan.blocks.length} 项？`, `Clear ${dayPlan.blocks.length} tasks?`)}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDayClear(false)}
+                        className="cursor-pointer text-[var(--ink-secondary)]"
+                      >
+                        {t('取消', 'Cancel')}
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmDayClear(true);
+                        setConfirmAllClear(false);
+                      }}
+                      className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2.5 text-[var(--ink-secondary)] hover:text-[var(--m3-danger)]"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>{t('清空当日', 'Clear Day')}</span>
+                    </button>
+                  )
+                )}
+                {schedule.days.length > 0 && (
+                  confirmAllClear ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--m3-danger-soft)] px-2.5 py-1">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setConfirmAllClear(false);
+                          await onMutate(
+                            { kind: 'clear_schedule', keepCompleted: false },
+                            t('已清空全部排期（可点左下撤销恢复）', 'Cleared entire schedule (click Undo to restore)'),
+                          );
+                        }}
+                        className="cursor-pointer font-semibold text-[var(--m3-danger)] hover:underline"
+                      >
+                        {t('确认清空全部计划？', 'Clear entire plan?')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmAllClear(false)}
+                        className="cursor-pointer text-[var(--ink-secondary)]"
+                      >
+                        {t('取消', 'Cancel')}
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmAllClear(true);
+                        setConfirmDayClear(false);
+                      }}
+                      className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-2.5 text-[var(--ink-muted)] hover:text-[var(--m3-danger)]"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>{t('清空全部计划', 'Clear All')}</span>
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
 
             {!dayPlan || dayPlan.blocks.length === 0 ? (
               <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-6 text-center text-xs text-[var(--ink-muted)]">

@@ -19,6 +19,7 @@ import {
   ALargeSmall,
   Calendar,
   Check,
+  CheckSquare,
   ChevronRight,
   Copy,
   Download,
@@ -387,6 +388,31 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [pageBatchMode, setPageBatchMode] = useState(false);
+  const [selectedPageIds, setSelectedPageIds] = useState<Set<string>>(() => new Set());
+
+  const handleBatchDeletePages = useCallback(() => {
+    if (selectedPageIds.size === 0) return;
+    const idSet = new Set(selectedPageIds);
+    const snapshotBefore = workspaceRef.current;
+    const count = idSet.size;
+    commitWorkspace((prev) => {
+      const remaining = prev.pages
+        .filter((p) => !idSet.has(p.id))
+        .map((p) => (p.parentId && idSet.has(p.parentId) ? { ...p, parentId: null } : p));
+      const nextActive =
+        prev.activePageId && idSet.has(prev.activePageId) ? remaining[0]?.id : prev.activePageId;
+      return { pages: remaining, activePageId: nextActive };
+    }, true);
+    setSelectedPageIds(new Set());
+    setPageBatchMode(false);
+    toast.success(t(`已批量删除 ${count} 篇笔记`, `Deleted ${count} notes`), {
+      action: {
+        label: t('撤销', 'Undo'),
+        onClick: () => commitWorkspace(() => snapshotBefore, true),
+      },
+    });
+  }, [commitWorkspace, selectedPageIds, t]);
   const [pageMenuState, setPageMenuState] = useState<{
     pageId: string;
     top: number;
@@ -1023,18 +1049,41 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
     const hasChildren = children.length > 0;
     const isExpanded = expandedIds[page.id] ?? depth < 2;
     const isActive = activePage?.id === page.id;
+    const isPicked = selectedPageIds.has(page.id);
 
     return (
       <div key={page.id}>
         <div
-          onClick={() => selectPage(page.id)}
+          onClick={() => {
+            if (pageBatchMode) {
+              setSelectedPageIds((prev) => {
+                const next = new Set(prev);
+                if (next.has(page.id)) next.delete(page.id);
+                else next.add(page.id);
+                return next;
+              });
+            } else {
+              selectPage(page.id);
+            }
+          }}
           style={{ paddingLeft: `${8 + depth * 14}px` }}
           className={`group/item relative flex h-[31px] cursor-pointer items-center gap-1 rounded-[8px] pr-1.5 text-[12.5px] transition-colors ${
-            isActive
+            pageBatchMode && isPicked
+              ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-primary)]'
+              : isActive
               ? 'bg-[var(--sidebar-active)] font-medium text-[var(--ink-primary)]'
               : 'text-[var(--ink-nav)] hover:bg-[var(--sidebar-hover)] hover:text-[var(--ink-primary)]'
           }`}
         >
+          {pageBatchMode && (
+            <input
+              type="checkbox"
+              checked={isPicked}
+              onChange={() => {}}
+              className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-[var(--accent-primary)]"
+              aria-label={t(`选择笔记：${page.title}`, `Select note: ${page.title}`)}
+            />
+          )}
           {/* Expand/collapse chevron */}
           <button
             type="button"
@@ -1223,10 +1272,57 @@ export const NotionNotesView: React.FC<NotionNotesViewProps> = ({
                     {pages.length}
                   </span>
                 </span>
-                <span className="text-[10.5px] text-[var(--ink-muted)]">
-                  {t('支持 [[双链]]', '[[Links]]')}
-                </span>
+                {pages.length > 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPageBatchMode((v) => !v);
+                      setSelectedPageIds(new Set());
+                    }}
+                    className={`inline-flex cursor-pointer items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[10.5px] transition-colors ${
+                      pageBatchMode
+                        ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-primary)]'
+                        : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
+                    }`}
+                    title={t('批量勾选删除多篇笔记（支持撤销）', 'Select multiple notes to delete (undoable)')}
+                  >
+                    <CheckSquare className="h-3 w-3" />
+                    <span>{pageBatchMode ? t('完成', 'Done') : t('批量', 'Batch')}</span>
+                  </button>
+                ) : (
+                  <span className="text-[10.5px] text-[var(--ink-muted)]">
+                    {t('支持 [[双链]]', '[[Links]]')}
+                  </span>
+                )}
               </div>
+
+              {pageBatchMode && (
+                <div className="flex items-center justify-between gap-1.5 border-b border-[var(--border-subtle)] bg-[var(--accent-soft)]/50 px-2.5 py-1.5 text-[11px]">
+                  <span className="tabular-nums text-[var(--ink-primary)]">
+                    {t(`已选 ${selectedPageIds.size} 篇`, `${selectedPageIds.size} selected`)}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectedPageIds.size === pages.length) setSelectedPageIds(new Set());
+                        else setSelectedPageIds(new Set(pages.map((p) => p.id)));
+                      }}
+                      className="cursor-pointer rounded bg-[var(--surface-solid)] px-1.5 py-0.5 text-[10.5px] text-[var(--ink-primary)]"
+                    >
+                      {selectedPageIds.size === pages.length ? t('全不选', 'None') : t('全选', 'All')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedPageIds.size === 0}
+                      onClick={handleBatchDeletePages}
+                      className="cursor-pointer rounded bg-[var(--m3-danger-soft)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--m3-danger)] disabled:opacity-40"
+                    >
+                      {t('删除', 'Delete')}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Sidebar Body */}
               <div className="scroll-thin flex-1 space-y-3 p-2">

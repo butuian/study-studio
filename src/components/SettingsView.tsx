@@ -431,6 +431,8 @@ export function SettingsModal({
   const [startDate, setStartDate] = useState(config.startDate);
   const [targetDate, setTargetDate] = useState(config.targetDate);
   const [dailyMinutes, setDailyMinutes] = useState(config.dailyMinutes);
+  const [lowEnergyMinutes, setLowEnergyMinutes] = useState(config.lowEnergyMinutes ?? 60);
+  const [showExcluded, setShowExcluded] = useState(Boolean(config.showExcluded));
   const [playbackSpeed, setPlaybackSpeed] = useState(config.playbackSpeed);
   const [lectureRatio, setLectureRatio] = useState(config.ratios.lecture);
   const [exerciseRatio, setExerciseRatio] = useState(config.ratios.exercise);
@@ -612,6 +614,8 @@ export function SettingsModal({
           startDate,
           targetDate,
           dailyMinutes,
+          lowEnergyMinutes,
+          showExcluded,
           playbackSpeed,
           ratios: { lecture: lec, exercise: ex, drill: Math.max(0, 100 - lec - ex) },
           bufferWeekday,
@@ -1590,6 +1594,57 @@ export function SettingsModal({
                   ))}
                 </div>
 
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 p-3">
+                    <div className="flex items-center justify-between text-xs font-medium text-[var(--ink-primary)]">
+                      <span className="inline-flex items-center gap-1">
+                        <span>{t('低能量日保底时长', 'Low-energy day budget')}</span>
+                        <InfoHint
+                          text={t(
+                            '状态不好、犯困或临时有事时，在计划页切到「低能量日」后每天只保留这个保底学习时长，不断节奏。',
+                            'Keeps your streak alive with a lighter study load on tired or busy days.',
+                          )}
+                        />
+                      </span>
+                      <span className="font-mono text-[11.5px] tabular-nums text-[var(--accent-primary)]">
+                        {t(`${lowEnergyMinutes} 分钟`, `${lowEnergyMinutes} min`)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={20}
+                      max={150}
+                      step={10}
+                      value={lowEnergyMinutes}
+                      onChange={(e) => setLowEnergyMinutes(Number(e.target.value))}
+                      className="mt-2 w-full cursor-pointer accent-[var(--accent-primary)]"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 p-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1 text-xs font-medium text-[var(--ink-primary)]">
+                        <span>{t('显示已自动过滤的导学视频', 'Show auto-excluded intro clips')}</span>
+                        <InfoHint
+                          text={t(
+                            '扫描本地课程文件夹时，默认自动隐藏宣讲/广告/极短试听片；开启后在列表中显示它们。',
+                            'Local scans auto-skip short promos/intros by default; enable to include them.',
+                          )}
+                        />
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                        {t('仅影响本地视频扫描列表', 'Applies to local folder scans')}
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={showExcluded}
+                      onChange={(e) => setShowExcluded(e.target.checked)}
+                      className="h-4 w-4 shrink-0 cursor-pointer accent-[var(--accent-primary)]"
+                    />
+                  </div>
+                </div>
+
                 <div className="flex items-center gap-3 pt-1">
                   <button
                     type="button"
@@ -2131,7 +2186,15 @@ export function SettingsModal({
 
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <label className="flex flex-col gap-1">
-                        <span className="text-xs font-medium text-[var(--ink-primary)]">API Base URL</span>
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--ink-primary)]">
+                          <span>API Base URL</span>
+                          <InfoHint
+                            text={t(
+                              'OpenAI 兼容接口根地址（通常以 /v1 结尾）。点上方平台胶囊会自动填好，无需手打。',
+                              'OpenAI-compatible base endpoint (usually ending in /v1). Clicking any preset fills this automatically.',
+                            )}
+                          />
+                        </span>
                         <input
                           value={apiBaseUrl}
                           onChange={(e) => setApiBaseUrl(e.target.value)}
@@ -2140,8 +2203,14 @@ export function SettingsModal({
                         />
                       </label>
                       <label className="flex flex-col gap-1">
-                        <span className="text-xs font-medium text-[var(--ink-primary)]">
-                          {t('模型名称 (Model)', 'Model name')}
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--ink-primary)]">
+                          <span>{t('模型名称 (Model)', 'Model name')}</span>
+                          <InfoHint
+                            text={t(
+                              '填写对应平台控制台里的准确模型 ID（如 deepseek-chat、qwen-plus、moonshot-v1-8k；火山方舟需填推理接入点 ID ep-...）。',
+                              'Exact model ID from your provider console (e.g. deepseek-chat, gpt-4o-mini, or Ollama model name).',
+                            )}
+                          />
                         </span>
                         <input
                           value={model}

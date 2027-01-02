@@ -808,6 +808,24 @@ export const AiDrawer: React.FC<AiDrawerProps> = ({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {ai.mode === 'api' && (
+            <button
+              type="button"
+              onClick={() =>
+                setInputText(
+                  t(
+                    '我想咨询 Study Studio 的用法或设置问题：',
+                    'I have a Study Studio usage or settings question: ',
+                  ),
+                )
+              }
+              className="pressable inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-[var(--surface-subtle)] px-2 text-[11px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              title={t('提问 Study Studio 怎么用、设置在哪或排障，AI 会自动查阅内置软件操作手册', 'Ask about Study Studio settings, shortcuts, or troubleshooting with built-in manual')}
+            >
+              <Sparkles className="h-3 w-3 text-[var(--accent-primary)]" />
+              <span>{t('软件答疑', 'App Help')}</span>
+            </button>
+          )}
           {aiMemoryEnabled && onOpenMemoryModal && (
             <button
               type="button"
